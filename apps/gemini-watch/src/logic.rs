@@ -31,7 +31,7 @@ impl GeminiLogic {
         }
     }
 
-    pub fn on_crown(&mut self, delta: i32) -> bool {
+    pub fn on_crown(&mut self, delta: i16) -> bool {
         match self.state {
             AppState::SelectPrompt => {
                 if delta > 0 && self.selected + 1 < PROMPTS.len() {
