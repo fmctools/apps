@@ -1,0 +1,14 @@
+[package]
+name = "markets"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+cmf-wp2-ui.workspace = true
+companion-rpc.workspace = true
+
+[[bin]]
+name = "markets"
+bench = false
