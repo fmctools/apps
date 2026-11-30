@@ -1,0 +1,5 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Site Calculator"
+summary = "A calculator with site unit conversions: m/ft, mm/in, m2/ft2, m3/L/yd3, kg/lb, L/gal"
+version = "0.1.0"
+author = "Seerouven"

@@ -45,6 +45,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "metrolist"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+ "wp2-core",
+]
+
+[[package]]
 name = "metronome"
 version = "0.1.0"
 dependencies = [
@@ -57,6 +65,14 @@ version = "0.1.0"
 dependencies = [
  "cmf-wp2-app",
  "wp2-core",
+]
+
+[[package]]
+name = "music-controller"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+ "cmf-wp2-ui",
 ]
 
 [[package]]
@@ -85,6 +101,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "snake"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+]
+
+[[package]]
+name = "storage"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+ "wp2-core",
+]
+
+[[package]]
+name = "tetris"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "twenty48"
 version = "0.1.0"
 dependencies = [
@@ -101,6 +140,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "v-maps"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "vela-nav"
 version = "0.1.0"
 dependencies = [
@@ -113,6 +160,15 @@ name = "vibration-lab"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app",
+]
+
+[[package]]
+name = "weather"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app",
+ "companion-rpc",
+ "wp2-core",
 ]
 
 [[package]]
