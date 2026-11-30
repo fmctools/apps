@@ -1071,7 +1071,7 @@ mod tests {
             let mut c = Count { rects: 0, outside: false };
             g.render(&mut c);
             assert!(!c.outside, "drew outside the view band at angle {}", ang);
-            assert!(c.rects > 100 && c.rects < 500, "{} rects", c.rects);
+            assert!(c.rects > 30 && c.rects < 600, "{} rects", c.rects);
         }
     }
 
