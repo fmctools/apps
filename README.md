@@ -20,6 +20,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`ha-remote`](apps/ha-remote) | Up to five Home Assistant light and group toggles with an Android companion |
 | [`metrolist`](apps/metrolist) | Browse and play your Metrolist (YouTube Music) library, and control the phone's playback; the [Android companion](https://github.com/krtkygpta/metrolist/releases/latest) carries the link |
 | [`connect-four`](apps/connect-four) | Connect Four against a negamax bot on three levels: tap a column to drop a disc |
+| [`prayer-times`](apps/prayer-times) | The five daily prayers computed on the watch, offline, from a location its GPS finds once: a countdown to the next, the Hijri date, a page next to the face and a widget card |
 
 ## Make your own app
 
