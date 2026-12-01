@@ -29,7 +29,7 @@ mod device {
     use crate::format::Line;
     use crate::model::{BLOB_MAX, Model, wall_min};
     use crate::screen::{self, Hit, Ui};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
     use cmf_wp2_ui::haptic::{Motor, TICK};
     use core::ptr::addr_of_mut;
 
@@ -39,6 +39,8 @@ mod device {
 
     /// How often to look at the clock: the status line ages, quotes go stale.
     const TICK_MS: u32 = 30_000;
+    /// Longest press that still counts as a tap.
+    const TAP_MS: u32 = 600;
 
     // the model holds a 2 KiB body buffer: off the 8 KiB stack
     static mut MODEL: Model = Model::new();
@@ -104,6 +106,7 @@ mod device {
         app.m.refresh(api.now());
         let mut paused = false;
         let mut redraw = true;
+        let mut touch: Option<(i32, i32, u32)> = None;
         let mut msg = [0u8; MSG_MAX];
         loop {
             motor.update();
@@ -135,6 +138,7 @@ mod device {
                         return 0;
                     }
                     PAUSE => {
+                        touch = None;
                         motor.off();
                         app.m.flush(); // swiped away or a popup: the app may not come back
                         paused = true;
@@ -145,8 +149,14 @@ mod device {
                         redraw = true; // the loader repainted the old frame
                     }
                     CROWN if !paused && !app.on_page => redraw |= app.ui.crown(e.delta),
-                    TOUCH_DOWN if !paused => {
-                        let (x, y) = (e.x as i32, e.y as i32);
+                    // A tap acts on the finger's lift, at the place it went down (UP's x/y are unreliable). A swipe
+                    // away from the page starts with a DOWN on a row and ends in PAUSE, which drops it: no stray pin.
+                    TOUCH_DOWN if !paused => touch = Some((e.x as i32, e.y as i32, api.now())),
+                    TOUCH_UP if !paused => {
+                        let Some((x, y, at)) = touch.take() else { continue };
+                        if api.now().wrapping_sub(at) > TAP_MS {
+                            continue;
+                        }
                         let hit =
                             if app.on_page { screen::page_hit(app.m, x, y) } else { screen::menu_hit(app.m, &app.ui, x, y) };
                         match hit {
