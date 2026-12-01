@@ -1,6 +1,6 @@
 A speedometer and trip computer on the watch's own GPS. Open it outdoors, wait a moment for the satellites, and go:
 
-- **Speed screen**: your speed in big digits, the GPS status, the trip distance and moving time, and the average
+- **Speed screen**: your speed in big dot-matrix digits, the GPS status, the trip distance and moving time, and the average
   (while moving) and top speed. Before the first fix it says **Waiting for GPS** with the number of satellites in
   use; if the fix drops it says **GPS signal lost** and the speed shows `--`.
 - **Details**: turn the crown or tap the speed screen. Altitude, ascent, elapsed time, moving time, average and top

@@ -1,18 +1,20 @@
 //! The screens, drawn through `cmf_wp2_ui::Surface` so host tests see the watch's pixels. Black background, the
-//! loader's system font, the stock colours (`cmf_wp2_app::stock`): white values, grey captions, the accent for
+//! system font's family (`cmf_wp2_ui::font`, Inter 20 px) for all text, the speed in dot-matrix figures (the watch's
+//! own style for big numbers), the stock colours (`cmf_wp2_app::stock`): white values, grey captions, the accent for
 //! warnings and the destructive button.
 //!
-//! Layout on the round 466×466 panel (visible half-width at row `y` is `isqrt(233² - (y - 233)²)`):
+//! Layout on the round 466×466 panel (visible half-width at row `y` is `isqrt(233² - (y - 233)²)`). Text `y` is the
+//! top of its caps (`font`: where the old 16 px cell started); the loader's status bar keeps the top 30 px.
 //!
 //! ```text
 //! Speed (menu)                      Details                        Reset?
-//!  y  56 GPS status       (16 px)    y  52 "Trip" title (accent)    y 130 "Reset trip?" (24 px)
-//!  y  78 satellites       (16 px)    y  92..288 six rows,           y 180 / 200 what it clears
-//!  y 108 speed digits     (88 px)          label left, value right  y 250 Cancel | Reset pills
-//!  y 204 km/h                        y 318 Units | Reset pills
+//!  y  56 GPS status                  y  52 "Trip" title (accent)    y 134 "Reset trip?"
+//!  y  80 satellites                  y  92..272 six rows,           y 180 / 204 what it clears
+//!  y 108 speed dots  (11 px pitch)         label left, value right  y 250 Cancel | Reset pills
+//!  y 200 km/h                        y 318 Units | Reset pills
 //!  y 232 divider                     y 412 page dots
-//!  y 248 / 268 trip | moving (24 px)
-//!  y 306 / 326 avg | max   (24 px)
+//!  y 248 / 272 trip | moving
+//!  y 306 / 330 avg | max
 //!  y 412 page dots
 //! ```
 //!
@@ -21,7 +23,8 @@
 use crate::fmt::{self, Text};
 use crate::trip::{Status, Totals, Trip};
 use cmf_wp2_ui::color::Rgb;
-use cmf_wp2_ui::text::{big, chars};
+use cmf_wp2_ui::font;
+use cmf_wp2_ui::text::{chars, dots_opaque};
 use cmf_wp2_ui::widget::{page_dots, Button};
 use cmf_wp2_ui::{Surface, SIZE};
 
@@ -32,17 +35,23 @@ pub const GREY: u16 = 0x8C92;
 pub const ACCENT: u16 = 0xFA23;
 pub const ROW_BG: u16 = 0x2966;
 
+/// Caps of [`font`] text start `CAP_TOP` below its `y` and are `CAP` tall.
+const CAP_TOP: i32 = 2;
+const CAP: i32 = 14;
+
 const STATUS_Y: i32 = 56;
-const SATS_Y: i32 = 78;
+const SATS_Y: i32 = 80;
 const SPEED_Y: i32 = 108;
-const SPEED_SCALE: i32 = 11;
-const UNIT_Y: i32 = 204;
+/// The speed's dot matrix: one font pixel = a `SPEED_DOT` px square every `SPEED_PITCH` px (88 px per char, as the
+/// old 11× digits, so "1000" still fits; the gaps make the dot look).
+pub const SPEED_PITCH: i32 = 11;
+pub const SPEED_DOT: i32 = 8;
+const UNIT_Y: i32 = 200;
 const RULE_Y: i32 = 232;
 const ROW1_CAPTION_Y: i32 = 248;
-const ROW1_Y: i32 = 268;
+const ROW1_Y: i32 = 272;
 const ROW2_CAPTION_Y: i32 = 306;
-const ROW2_Y: i32 = 326;
-const VALUE_SCALE: i32 = 3;
+const ROW2_Y: i32 = 330;
 const LEFT_CX: i32 = 140;
 const RIGHT_CX: i32 = 326;
 const DOTS_Y: i32 = 412;
@@ -63,6 +72,10 @@ const PILL_LEFT_X: i32 = 64;
 const PILL_RIGHT_X: i32 = 242;
 const SETTINGS_Y: i32 = 318;
 const CONFIRM_Y: i32 = 250;
+const CONFIRM_TITLE_Y: i32 = 134;
+const CONFIRM_TEXT_Y: i32 = 180;
+/// Line pitch of [`font`] text in a paragraph.
+const LINE: i32 = 24;
 
 const UNITS_KM: &str = "Units km";
 const UNITS_MI: &str = "Units mi";
@@ -73,21 +86,62 @@ pub enum Align {
     Right,
 }
 
+/// How a [`Cell`] draws its text.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Style {
+    /// [`font`]: Inter 20 px.
+    Inter,
+    /// Dot matrix ([`dots_opaque`]): `pitch` px per font pixel, `dot` px squares.
+    Dots { pitch: i32, dot: i32 },
+}
+
+/// A box `(x, y, w, h)`.
+type Box4 = (i32, i32, i32, i32);
+
+/// Forwards to a surface and keeps the bounding box of what was drawn (proportional glyphs reach a little above
+/// their `y` and below the line box: clearing exactly this leaves nothing behind).
+struct Bounds<'a, S: Surface> {
+    s: &'a mut S,
+    /// Corners `(x0, y0, x1, y1)`, not a [`Box4`].
+    b: Option<(i32, i32, i32, i32)>,
+}
+
+impl<S: Surface> Surface for Bounds<'_, S> {
+    fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u16) {
+        if w > 0 && h > 0 {
+            self.s.rect(x, y, w, h, c);
+            let (x0, y0, x1, y1) = self.b.unwrap_or((x, y, x + w, y + h));
+            self.b = Some((x0.min(x), y0.min(y), x1.max(x + w), y1.max(y + h)));
+        }
+    }
+
+    fn text(&mut self, x: i32, y: i32, s: &str, c: u16) {
+        self.s.text(x, y, s, c);
+    }
+}
+
+/// [`font::draw`]; returns the box it painted.
+fn inter(s: &mut impl Surface, x: i32, y: i32, text: &str, c: u16) -> Option<Box4> {
+    let mut b = Bounds { s, b: None };
+    font::draw(&mut b, x, y, text, c);
+    b.b.map(|(x0, y0, x1, y1)| (x0, y0, x1 - x0, y1 - y0))
+}
+
 /// A piece of text at a fixed spot that repaints only when it changes, clearing just what it drew before.
 pub struct Cell<const N: usize> {
     x: i32,
     y: i32,
-    scale: i32,
+    style: Style,
     align: Align,
     fg: u16,
     text: Text<N>,
-    drawn: Option<(i32, i32)>,
+    drawn: Option<Box4>,
     dirty: bool,
 }
 
 impl<const N: usize> Cell<N> {
-    pub const fn new(x: i32, y: i32, scale: i32, align: Align, fg: u16) -> Self {
-        Cell { x, y, scale, align, fg, text: Text::new(), drawn: None, dirty: true }
+    pub const fn new(x: i32, y: i32, style: Style, align: Align, fg: u16) -> Self {
+        Cell { x, y, style, align, fg, text: Text::new(), drawn: None, dirty: true }
     }
 
     pub fn set(&mut self, s: &str, fg: u16) {
@@ -107,10 +161,14 @@ impl<const N: usize> Cell<N> {
 
     /// Left x and width of `text` as this cell lays it out.
     fn place(&self, text: &str) -> (i32, i32) {
-        let w = chars(text) as i32 * 8 * self.scale;
+        let (w, ink) = match self.style {
+            Style::Inter => (font::width(text), font::width(text)),
+            // the 8×8 glyphs leave their right column (or two) empty: centre the ink, not the cells
+            Style::Dots { pitch, .. } => (chars(text) as i32 * 8 * pitch, (chars(text) as i32 * 8 - 1) * pitch),
+        };
         let x = match self.align {
-            Align::Centre => self.x - w / 2,
-            Align::Right => self.x - w,
+            Align::Centre => self.x - ink / 2,
+            Align::Right => self.x - ink,
         };
         (x, w)
     }
@@ -120,17 +178,29 @@ impl<const N: usize> Cell<N> {
             return false;
         }
         self.dirty = false;
-        if let Some((x, w)) = self.drawn.take() {
-            s.rect(x, self.y, w, 8 * self.scale, BG);
-        }
+        let old = self.drawn.take();
         let text = self.text.as_str();
         let (x, w) = self.place(text);
-        if self.scale == 2 {
-            s.text(x, self.y, text, self.fg);
-        } else {
-            big(s, x, self.y, text, self.scale, self.fg);
+        match self.style {
+            Style::Inter => {
+                if let Some((ox, oy, ow, oh)) = old {
+                    s.rect(ox, oy, ow, oh, BG);
+                }
+                self.drawn = inter(s, x, self.y, text, self.fg);
+            }
+            Style::Dots { pitch, dot } => {
+                // the new figures paint their off dots too, so they replace the old ones without a clear (no
+                // flicker); only the old cells left or right of the new text are cleared
+                let h = 8 * pitch;
+                if let Some((ox, oy, ow, _)) = old {
+                    s.rect(ox, oy, ow.min(x - ox), h, BG);
+                    let r = (x + w).max(ox);
+                    s.rect(r, oy, ox + ow - r, h, BG);
+                }
+                dots_opaque(s, x, self.y, text, pitch, dot, self.fg, BG);
+                self.drawn = (w > 0).then_some((x, self.y, w, h));
+            }
         }
-        self.drawn = (w > 0).then_some((x, w));
         true
     }
 }
@@ -211,33 +281,74 @@ pub struct View {
     unit: Cell<8>,
     values: [Cell<10>; 4],
     rows: [Cell<12>; 6],
-    units: Button,
-    reset: Button,
-    cancel: Button,
-    confirm: Button,
+    units: Pill,
+    reset: Pill,
+    cancel: Pill,
+    confirm: Pill,
+}
+
+/// A stock pill button ([`Button`]: shape, pressed look, hit box) with its caption in [`font`].
+struct Pill {
+    b: Button,
+    label: &'static str,
+}
+
+impl Pill {
+    fn new(x: i32, y: i32, label: &'static str, c: u16) -> Self {
+        // Button's own caption would be the cell font: it gets none, the label is drawn over it
+        Pill { b: Button::new(x, y, PILL_W, PILL_H, "", Rgb::from565(c), Rgb::from565(BG)), label }
+    }
+
+    fn tap(&mut self, x: i32, y: i32, now: u32) -> bool {
+        self.b.tap(x, y, now)
+    }
+
+    fn wait(&self, now: u32) -> Option<u32> {
+        self.b.wait(now)
+    }
+
+    fn invalidate(&mut self) {
+        self.b.invalidate();
+    }
+
+    fn set_label(&mut self, label: &'static str) {
+        if label != self.label {
+            self.label = label;
+            self.b.invalidate();
+        }
+    }
+
+    fn draw(&mut self, s: &mut impl Surface, now: u32) -> bool {
+        if !self.b.draw(s, now) {
+            return false;
+        }
+        font::centre(s, self.b.x + self.b.w / 2, self.b.y + (self.b.h - CAP) / 2 - CAP_TOP, self.label, self.b.fg);
+        true
+    }
 }
 
 const ROW_LABELS: [&str; 6] = ["Altitude", "Ascent", "Elapsed", "Moving", "Average", "Max"];
 
 impl View {
     pub fn new(page: bool) -> Self {
-        let pill = |x, y, label, c: u16| Button::new(x, y, PILL_W, PILL_H, label, Rgb::from565(c), Rgb::from565(BG));
-        let row = |i: i32| Cell::new(VALUE_RIGHT, ROWS_Y + i * ROW_PITCH, 2, Align::Right, WHITE);
+        let pill = Pill::new;
+        let row = |i: i32| Cell::new(VALUE_RIGHT, ROWS_Y + i * ROW_PITCH, Style::Inter, Align::Right, WHITE);
+        let speed = Style::Dots { pitch: SPEED_PITCH, dot: SPEED_DOT };
         let dy = if page { PAGE_DY } else { 0 };
         View {
             screen: Screen::Speed,
             page,
             full: true,
             imperial: None,
-            status: Cell::new(SIZE / 2, STATUS_Y + dy, 2, Align::Centre, WHITE),
-            sats: Cell::new(SIZE / 2, SATS_Y + dy, 2, Align::Centre, GREY),
-            speed: Cell::new(SIZE / 2, SPEED_Y + dy, SPEED_SCALE, Align::Centre, WHITE),
-            unit: Cell::new(SIZE / 2, UNIT_Y + dy, 2, Align::Centre, GREY),
+            status: Cell::new(SIZE / 2, STATUS_Y + dy, Style::Inter, Align::Centre, WHITE),
+            sats: Cell::new(SIZE / 2, SATS_Y + dy, Style::Inter, Align::Centre, GREY),
+            speed: Cell::new(SIZE / 2, SPEED_Y + dy, speed, Align::Centre, WHITE),
+            unit: Cell::new(SIZE / 2, UNIT_Y + dy, Style::Inter, Align::Centre, GREY),
             values: [
-                Cell::new(LEFT_CX, ROW1_Y + dy, VALUE_SCALE, Align::Centre, WHITE),
-                Cell::new(RIGHT_CX, ROW1_Y + dy, VALUE_SCALE, Align::Centre, WHITE),
-                Cell::new(LEFT_CX, ROW2_Y, VALUE_SCALE, Align::Centre, WHITE),
-                Cell::new(RIGHT_CX, ROW2_Y, VALUE_SCALE, Align::Centre, WHITE),
+                Cell::new(LEFT_CX, ROW1_Y + dy, Style::Inter, Align::Centre, WHITE),
+                Cell::new(RIGHT_CX, ROW1_Y + dy, Style::Inter, Align::Centre, WHITE),
+                Cell::new(LEFT_CX, ROW2_Y, Style::Inter, Align::Centre, WHITE),
+                Cell::new(RIGHT_CX, ROW2_Y, Style::Inter, Align::Centre, WHITE),
             ],
             rows: [row(0), row(1), row(2), row(3), row(4), row(5)],
             units: pill(PILL_LEFT_X, SETTINGS_Y, UNITS_KM, ROW_BG),
@@ -261,7 +372,7 @@ impl View {
 
     /// ms until a pressed button must be drawn released again.
     pub fn wait(&self, now: u32) -> Option<u32> {
-        [&self.units, &self.reset, &self.cancel, &self.confirm].iter().filter_map(|b| b.wait(now)).min()
+        [&self.units, &self.reset, &self.cancel, &self.confirm].iter().filter_map(|p| p.wait(now)).min()
     }
 
     pub fn tap(&mut self, x: i32, y: i32, now: u32) -> Action {
@@ -305,7 +416,7 @@ impl View {
     pub fn draw(&mut self, s: &mut impl Surface, f: &Frame, now: u32) -> bool {
         if self.imperial != Some(f.imperial) {
             self.imperial = Some(f.imperial);
-            self.units.label = if f.imperial { UNITS_MI } else { UNITS_KM };
+            self.units.set_label(if f.imperial { UNITS_MI } else { UNITS_KM });
             self.full = true; // captions carry the units
         }
         let full = core::mem::take(&mut self.full);
@@ -368,10 +479,9 @@ impl View {
     fn draw_details(&mut self, s: &mut impl Surface, f: &Frame, full: bool, now: u32) -> bool {
         let imp = f.imperial;
         if full {
-            let w = chars("Trip") as i32 * 16;
-            s.text(SIZE / 2 - w / 2, TITLE_Y, "Trip", ACCENT);
+            font::centre(s, SIZE / 2, TITLE_Y, "Trip", ACCENT);
             for (i, l) in ROW_LABELS.iter().enumerate() {
-                s.text(LABEL_X, ROWS_Y + i as i32 * ROW_PITCH, l, GREY);
+                font::draw(s, LABEL_X, ROWS_Y + i as i32 * ROW_PITCH, l, GREY);
             }
             page_dots(s, DOTS_Y, 2, 1, Rgb::from565(WHITE), Rgb::from565(ROW_BG));
         }
@@ -405,10 +515,9 @@ impl View {
 
     fn draw_confirm(&mut self, s: &mut impl Surface, full: bool, now: u32) -> bool {
         if full {
-            let q = "Reset trip?";
-            big(s, SIZE / 2 - chars(q) as i32 * 12, 130, q, 3, WHITE);
-            for (y, l) in [(180, "Distance, times and"), (200, "speeds go back to 0")] {
-                s.text(SIZE / 2 - chars(l) as i32 * 8, y, l, GREY);
+            font::centre(s, SIZE / 2, CONFIRM_TITLE_Y, "Reset trip?", WHITE);
+            for (y, l) in [(CONFIRM_TEXT_Y, "Distance, times and"), (CONFIRM_TEXT_Y + LINE, "speeds go back to 0")] {
+                font::centre(s, SIZE / 2, y, l, GREY);
             }
         }
         let mut drew = self.cancel.draw(s, now);
@@ -418,7 +527,7 @@ impl View {
 }
 
 fn caption(s: &mut impl Surface, cx: i32, y: i32, text: &str) {
-    s.text(cx - chars(text) as i32 * 8, y, text, GREY);
+    font::centre(s, cx, y, text, GREY);
 }
 
 #[cfg(test)]
@@ -451,6 +560,32 @@ mod tests {
         Frame { gps: Gps::On(Status::Searching(3)), speed: None, totals: Totals::default(), alt_dm: None, imperial: false }
     }
 
+    /// The widest text every cell can get: "1000" km/h, "99999" km, "999:59:59", "-3000 m".
+    fn widest() -> Frame {
+        Frame {
+            gps: Gps::On(Status::Fix(22)),
+            speed: Some(u32::MAX),
+            totals: Totals {
+                distance_mm: 999_999_000_000, // capped at "99999"
+                moving_ms: 3_599_999_000,
+                elapsed_ms: 3_599_999_000,
+                max_mm_s: 1_000_000,
+                ascent_dm: 9_999_990,
+                started: true,
+            },
+            alt_dm: Some(-30_000),
+            imperial: false,
+        }
+    }
+
+    /// Every frame the tests draw, in both units.
+    fn frames() -> Vec<Frame> {
+        let base = [busy(), waiting(), widest(), Frame { gps: Gps::Unavailable, ..waiting() }, Frame { gps: Gps::On(Status::Lost(2)), ..busy() }];
+        [false, true].iter().flat_map(|&imperial| base.iter().map(move |f| Frame { imperial, ..*f })).collect()
+    }
+
+    const SCREENS: [(bool, Screen); 4] = [(false, Screen::Speed), (false, Screen::Details), (false, Screen::Confirm), (true, Screen::Speed)];
+
     fn render(v: &mut View, f: &Frame) -> Vec<u16> {
         let mut px = vec![0u16; (SIZE * SIZE) as usize];
         let mut fb = Fb::new(&mut px);
@@ -472,14 +607,50 @@ mod tests {
 
     #[test]
     fn every_screen_stays_inside_the_circle() {
-        for imperial in [false, true] {
-            for f in [busy(), waiting(), Frame { gps: Gps::Unavailable, ..waiting() }, Frame { gps: Gps::On(Status::Lost(2)), ..busy() }] {
-                let f = Frame { imperial, ..f };
-                for (page, screen) in [(false, Screen::Speed), (false, Screen::Details), (false, Screen::Confirm), (true, Screen::Speed)] {
-                    let mut v = View::new(page);
-                    v.go(screen);
-                    assert_inside(&render(&mut v, &f), &format!("{screen:?} page={page} {f:?}"));
-                }
+        for f in frames() {
+            for (page, screen) in SCREENS {
+                let mut v = View::new(page);
+                v.go(screen);
+                assert_inside(&render(&mut v, &f), &format!("{screen:?} page={page} {f:?}"));
+            }
+        }
+    }
+
+    /// The loader's status bar (time and GPS bars, centred at y = 4) keeps the top of the panel.
+    const STATUS_BAR_H: i32 = 30;
+
+    #[test]
+    fn the_status_bar_stays_clear() {
+        // the loader draws the time and the GPS bars at the top: nothing of the app's up there
+        for f in frames() {
+            for (page, screen) in SCREENS {
+                let mut v = View::new(page);
+                v.go(screen);
+                let px = render(&mut v, &f);
+                let top = px[..(STATUS_BAR_H * SIZE) as usize].iter().position(|&p| p != BG);
+                assert_eq!(top, None, "{screen:?} page={page} {f:?}");
+            }
+        }
+    }
+
+    /// Counts the loader's cell-font text calls (a `Button` passes its empty caption, which draws nothing).
+    struct CellText(u32);
+    impl Surface for CellText {
+        fn rect(&mut self, _: i32, _: i32, _: i32, _: i32, _: u16) {}
+        fn text(&mut self, _: i32, _: i32, s: &str, _: u16) {
+            self.0 += !s.is_empty() as u32;
+        }
+    }
+
+    #[test]
+    fn no_cell_font_text() {
+        for f in frames() {
+            for (page, screen) in SCREENS {
+                let mut v = View::new(page);
+                v.go(screen);
+                let mut c = CellText(0);
+                v.draw(&mut c, &f, 0);
+                assert_eq!(c.0, 0, "{screen:?} page={page}");
             }
         }
     }
@@ -490,30 +661,62 @@ mod tests {
         let v = View::new(false);
         let (lx, lw) = v.values[0].place("99999");
         let (rx, _) = v.values[1].place("999:59:59");
-        assert!(lx + lw < rx, "trip {lx}+{lw} vs moving {rx}");
+        assert!(lx + lw + 16 < rx, "trip {lx}+{lw} vs moving {rx}");
+        assert!(font::width("Avg km/h") / 2 + font::width("Max km/h") / 2 + 16 < RIGHT_CX - LEFT_CX, "captions touch");
         let (sx, sw) = v.speed.place("1000");
-        assert!(sx >= 20 && sx + sw <= SIZE - 20);
+        assert!(sx >= 20 && sx + sw <= SIZE - 20, "speed {sx}+{sw}");
         for (i, r) in v.rows.iter().enumerate() {
-            let (x, _) = r.place("999:59:59 xx");
-            assert!(x > LABEL_X + chars(ROW_LABELS[i]) as i32 * 16, "row {i}");
+            for widest in ["999999 ft", "-3000 m", "999:59:59", "1000 km/h"] {
+                let (x, _) = r.place(widest);
+                assert!(x > LABEL_X + font::width(ROW_LABELS[i]) + 16, "row {i}: {widest}");
+            }
+        }
+        // the pill captions fit their pills with room to spare
+        for l in [UNITS_KM, UNITS_MI, "Reset", "Cancel"] {
+            assert!(font::width(l) + 32 <= PILL_W, "{l}");
         }
     }
 
     #[test]
-    fn partial_redraw_matches_a_full_one() {
+    fn speed_figures_replace_each_other_without_a_clear() {
+        // a new speed of the same length paints over the old one: no rect clears the figures' box first
         let mut v = View::new(false);
         let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        let mut fb = Fb::new(&mut px);
-        v.draw(&mut fb, &waiting(), 0);
-        let before = fb.rects;
-        assert!(v.draw(&mut fb, &busy(), 0));
-        assert!(!v.draw(&mut fb, &busy(), 0), "nothing changed: nothing drawn");
-        let partial = fb.rects - before;
-        drop(fb);
-        let mut w = View::new(false);
-        let fresh = render(&mut w, &busy());
-        assert_eq!(px, fresh);
-        assert!(partial > 0);
+        v.draw(&mut Fb::new(&mut px), &busy(), 0);
+        struct Clears(u32);
+        impl Surface for Clears {
+            fn rect(&mut self, _: i32, _: i32, w: i32, h: i32, c: u16) {
+                self.0 += (c == BG && w > SPEED_PITCH && h >= 8 * SPEED_PITCH) as u32;
+            }
+            fn text(&mut self, _: i32, _: i32, _: &str, _: u16) {}
+        }
+        let mut c = Clears(0);
+        assert!(v.draw(&mut c, &Frame { speed: Some(20_000), ..busy() }, 0));
+        assert_eq!(c.0, 0);
+    }
+
+    #[test]
+    fn partial_redraw_matches_a_full_one() {
+        // longer and shorter texts both ways ("--", "97.2", "9.0", "1000"), every value and status line changing
+        let slow = Frame { speed: Some(2_500), gps: Gps::On(Status::Lost(1)), ..widest() };
+        let steps = [waiting(), busy(), slow, waiting(), widest(), busy()];
+        for page in [false, true] {
+            for (i, pair) in steps.windows(2).enumerate() {
+                let mut v = View::new(page);
+                let mut px = vec![0u16; (SIZE * SIZE) as usize];
+                let mut fb = Fb::new(&mut px);
+                v.draw(&mut fb, &pair[0], 0);
+                let before = fb.rects;
+                assert!(v.draw(&mut fb, &pair[1], 0));
+                assert!(!v.draw(&mut fb, &pair[1], 0), "nothing changed: nothing drawn");
+                let partial = fb.rects - before;
+                drop(fb);
+                let mut w = View::new(page);
+                let fresh = render(&mut w, &pair[1]);
+                assert!(px == fresh, "step {i} page={page}");
+                assert!(partial > 0);
+            }
+        }
     }
 
     #[test]
@@ -524,6 +727,14 @@ mod tests {
         assert_eq!((a.as_str(), c), ("GPS signal lost", ACCENT));
         let ((a, _), (b, _)) = status_lines(Gps::On(Status::Fix(9)));
         assert_eq!((a.as_str(), b.as_str()), ("GPS 9 satellites", ""));
+    }
+
+    #[test]
+    fn caps_sit_where_the_layout_expects() {
+        // pills centre their caption on CAP; the status bar test relies on nothing reaching far above `y`
+        let mut px = vec![0u16; (SIZE * SIZE) as usize];
+        let b = inter(&mut Fb::new(&mut px), 100, 100, "H", WHITE);
+        assert_eq!(b.map(|(_, y, _, h)| (y, h)), Some((100 + CAP_TOP, CAP)));
     }
 
     #[test]
