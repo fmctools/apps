@@ -20,6 +20,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`markets`](apps/markets) | Stock indices and Bitcoin, Ethereum and Solana prices with the day's change; a page next to the face and a widget card for the pinned one (needs FMC Companion) |
 | [`ha-remote`](apps/ha-remote) | Up to five Home Assistant light and group toggles with an Android companion |
 | [`metrolist`](apps/metrolist) | Browse and play your Metrolist (YouTube Music) library, and control the phone's playback; the [Android companion](https://github.com/krtkygpta/metrolist/releases/latest) carries the link |
+| [`connect-four`](apps/connect-four) | Connect Four against a negamax bot on three levels: tap a column to drop a disc |
 
 ## Make your own app
 
