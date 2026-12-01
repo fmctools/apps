@@ -47,10 +47,11 @@ Worked examples: `sdk/examples/hello` (both, smallest), `sdk/examples/herdr-agen
 
 - **LVGL** (`cmf_wp2_app::lv` + `stock`): lists, buttons, text in stock fonts, crown scrolling. Not in the
   simulator. Verify with host tests that build every batch and with the emulator.
-- **Canvas** (`cmf-wp2-ui`): custom drawing, animation. Runs in `make sim`.
+- **Canvas** (`cmf-wp2-ui`): custom drawing, animation. Runs in `make sim`. Text in `cmf_wp2_ui::font` (Inter, the
+  system font's family), not the 16 px cell font.
 
 The look is always the stock one: `stock::font`, `stock::theme`, the `stock` colours, the system font. Text has to fit
-the round 466×466 panel (`app-guide.md` section 2, Screen table).
+the round 466×466 panel (`app-guide.md` section 2, Screen table) and stay clear of the loader's status bar at the top.
 
 ## 4. Scaffold and build it
 
