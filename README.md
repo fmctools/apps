@@ -20,6 +20,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`ha-remote`](apps/ha-remote) | Up to five Home Assistant light and group toggles with an Android companion |
 | [`metrolist`](apps/metrolist) | Browse and play your Metrolist (YouTube Music) library, and control the phone's playback; the [Android companion](https://github.com/krtkygpta/metrolist/releases/latest) carries the link |
 | [`connect-four`](apps/connect-four) | Connect Four against a negamax bot on three levels: tap a column to drop a disc |
+| [`tech-news`](apps/tech-news) | The Hacker News front page: top headlines with points, comments and age, a page next to the face and a widget card (needs FMC Companion) |
 
 ## Make your own app
 
