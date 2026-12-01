@@ -13,6 +13,9 @@ use companion_rpc as rpc;
 
 /// A new round this often while the app or its page is shown.
 pub const PERIOD_MS: u32 = 5 * 60_000;
+/// Characters per widget card line that the stock card draws without wrapping: it fits about 17 of its font, and a
+/// wider line wraps and is cut with "..." (seen in the emulator).
+pub const WIDGET_LINE_MAX: usize = 15;
 /// While the phone waits for the user to allow a host.
 pub const ASK_AGAIN_MS: u32 = 10_000;
 /// After a round in which a host was denied or every answer failed.
@@ -450,39 +453,50 @@ impl Model {
     }
 
     /// The widget card: title (≤ 23 bytes) and value (≤ 39 bytes, two lines), e.g. "S&P 500 +0.65%" and
-    /// "7,344.73\nBTC 58,893 -0.70%".
+    /// "7,344.73\nBTC 58,893". Every line stays within [`WIDGET_LINE_MAX`] characters.
     pub fn widget(&self) -> (Line, Line) {
-        const TITLE: usize = 23;
-        const VALUE: usize = 39;
         let p = self.pinned;
+        let (name, short) = (INSTRUMENTS[p].name, INSTRUMENTS[p].short);
         if self.quotes[p].is_none() {
-            return (Line::of(INSTRUMENTS[p].name), Line::of("No price yet\nOpen to load"));
+            return (Line::of(name), Line::of("No price yet\nOpen to load"));
         }
-        let mut title = Line::of(INSTRUMENTS[p].name);
+        // the first line that fits: "Nikkei 225 +1.23%" is too wide, "N225 +1.23%" is not
         let ch = self.change_text(p);
-        if !ch.is_empty() && title.len() + 1 + ch.len() <= TITLE {
+        let mut title = Line::new();
+        if !ch.is_empty() && name.len() + 1 + ch.len() <= WIDGET_LINE_MAX {
+            title.push(name);
             title.push(" ");
             title.push(ch.as_str());
+        } else if !ch.is_empty() && short.len() + 1 + ch.len() <= WIDGET_LINE_MAX {
+            title.push(short);
+            title.push(" ");
+            title.push(ch.as_str());
+        } else {
+            title.push(if name.len() <= WIDGET_LINE_MAX { name } else { short });
         }
         let mut value = self.price_text(p);
         let s = self.second();
         if self.quotes[s].is_some() {
+            // "BTC 59,105 -0.27%" is too wide: the price, else the change
             let (name, price, ch) = (INSTRUMENTS[s].short, self.price_text(s), self.change_text(s));
-            let full = name.len() + 1 + price.len() + if ch.is_empty() { 0 } else { 1 + ch.len() };
-            if value.len() + 1 + full <= VALUE {
+            let full = !ch.is_empty() && name.len() + 1 + price.len() + 1 + ch.len() <= WIDGET_LINE_MAX;
+            let (a, b) = if full {
+                (price.as_str(), ch.as_str())
+            } else if name.len() + 1 + price.len() <= WIDGET_LINE_MAX {
+                (price.as_str(), "")
+            } else {
+                (ch.as_str(), "")
+            };
+            let len = name.len() + 1 + a.len() + if b.is_empty() { 0 } else { 1 + b.len() };
+            if !a.is_empty() && len <= WIDGET_LINE_MAX && value.len() + 1 + len <= 39 {
                 value.push("\n");
                 value.push(name);
                 value.push(" ");
-                value.push(price.as_str());
-                if !ch.is_empty() {
+                value.push(a);
+                if !b.is_empty() {
                     value.push(" ");
-                    value.push(ch.as_str());
+                    value.push(b);
                 }
-            } else if value.len() + 1 + name.len() + 1 + price.len() <= VALUE {
-                value.push("\n");
-                value.push(name);
-                value.push(" ");
-                value.push(price.as_str());
             }
         }
         (title, value)

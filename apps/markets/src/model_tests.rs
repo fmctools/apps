@@ -336,11 +336,29 @@ fn widget_text_fits() {
     full_round(&mut m, 0);
     let (t, v) = m.widget();
     assert_eq!(t.as_str(), "S&P 500 +0.65%");
-    assert_eq!(v.as_str(), "7,344.73\nBTC 59,105 -0.27%");
+    assert_eq!(v.as_str(), "7,344.73\nBTC 59,105");
     m.pin(BTC);
     let (t, v) = m.widget();
     assert_eq!(t.as_str(), "Bitcoin -0.27%");
-    assert_eq!(v.as_str(), "59,105\nS&P 7,344.73 +0.65%");
+    assert_eq!(v.as_str(), "59,105\nS&P 7,344.73");
+    // every line fits the card's width for any price up to 9,999,999.99 and any change down to -99.99%
+    for (price, change) in [(99_999_999_900, -9_999), (73_447_300, 65), (10_000, 0), (1, -1)] {
+        for i in 0..N {
+            m.quotes[i] = Some(Quote { price, change: Some(change), at: 0 });
+        }
+        for p in 0..N {
+            m.pin(p);
+            let (t, v) = m.widget();
+            for line in core::iter::once(t.as_str()).chain(v.as_str().split('\n')) {
+                assert!(line.len() <= WIDGET_LINE_MAX, "{line:?} is wider than the card");
+            }
+        }
+    }
+    m.pin(5);
+    for i in 0..N {
+        m.quotes[i] = Some(Quote { price: 999_999_999_900, change: Some(123), at: 0 });
+    }
+    assert_eq!(m.widget().0.as_str(), "N225 +1.23%");
     // the longest texts there can be stay inside the card's limits
     for i in 0..N {
         m.quotes[i] = Some(Quote { price: i64::MAX, change: Some(i32::MIN), at: 0 });
