@@ -24,7 +24,7 @@ use crate::fmt::{self, Text};
 use crate::trip::{Status, Totals, Trip};
 use cmf_wp2_ui::color::Rgb;
 use cmf_wp2_ui::font;
-use cmf_wp2_ui::text::{chars, dots_opaque};
+use cmf_wp2_ui::text::dots_opaque;
 use cmf_wp2_ui::widget::{page_dots, Button};
 use cmf_wp2_ui::{Surface, SIZE};
 
@@ -127,6 +127,35 @@ fn inter(s: &mut impl Surface, x: i32, y: i32, text: &str, c: u16) -> Option<Box
     b.b.map(|(x0, y0, x1, y1)| (x0, y0, x1 - x0, y1 - y0))
 }
 
+/// Columns of the dot-matrix point: two lit, one gap. A full 8-column cell made "29.9" read as "29 . 9".
+const POINT_COLS: i32 = 3;
+
+/// Width of `text` in dot-matrix columns: 8 per figure, [`POINT_COLS`] for a decimal point.
+fn dot_cols(text: &str) -> i32 {
+    text.chars().map(|c| if c == '.' { POINT_COLS } else { 8 }).sum()
+}
+
+/// `text` in opaque dot-matrix figures from `x` (off dots painted [`BG`], so new figures replace old ones without a
+/// clear). The point is drawn here, two dots square on the font's rows 5 and 6, in a narrow cell of its own.
+fn dot_figures(s: &mut impl Surface, x: i32, y: i32, text: &str, pitch: i32, dot: i32, fg: u16) {
+    let mut x = x;
+    let mut b = [0u8; 4];
+    for ch in text.chars() {
+        if ch == '.' {
+            for col in 0..POINT_COLS {
+                for row in 0..8 {
+                    let on = col < 2 && (5..=6).contains(&row);
+                    s.rect(x + col * pitch, y + row * pitch, dot, dot, if on { fg } else { BG });
+                }
+            }
+            x += POINT_COLS * pitch;
+        } else {
+            dots_opaque(s, x, y, ch.encode_utf8(&mut b), pitch, dot, fg, BG);
+            x += 8 * pitch;
+        }
+    }
+}
+
 /// A piece of text at a fixed spot that repaints only when it changes, clearing just what it drew before.
 pub struct Cell<const N: usize> {
     x: i32,
@@ -164,7 +193,17 @@ impl<const N: usize> Cell<N> {
         let (w, ink) = match self.style {
             Style::Inter => (font::width(text), font::width(text)),
             // the 8×8 glyphs leave their right column (or two) empty: centre the ink, not the cells
-            Style::Dots { pitch, .. } => (chars(text) as i32 * 8 * pitch, (chars(text) as i32 * 8 - 1) * pitch),
+            Style::Dots { pitch, .. } => {
+                // centred in whole columns: the dots stay on one grid whatever the text, so new figures paint
+                // exactly over old ones (a point is 3 columns, a figure 8: half a width is not a column)
+                let cols = dot_cols(text);
+                let ink = (cols - 1).max(0);
+                let x = match self.align {
+                    Align::Centre => self.x - ink / 2 * pitch,
+                    Align::Right => self.x - ink * pitch,
+                };
+                return (x, cols * pitch);
+            }
         };
         let x = match self.align {
             Align::Centre => self.x - ink / 2,
@@ -197,7 +236,7 @@ impl<const N: usize> Cell<N> {
                     let r = (x + w).max(ox);
                     s.rect(r, oy, ox + ow - r, h, BG);
                 }
-                dots_opaque(s, x, self.y, text, pitch, dot, self.fg, BG);
+                dot_figures(s, x, self.y, text, pitch, dot, self.fg);
                 self.drawn = (w > 0).then_some((x, self.y, w, h));
             }
         }
