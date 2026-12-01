@@ -180,22 +180,25 @@ pub fn height(dm: i64, imperial: bool) -> Text<10> {
     t
 }
 
-/// The card left of the watch face: `Trip 12.4 km` over `Moving 0:42 avg 21\nMax 54 km/h`.
+/// Characters per card line that the stock card draws without wrapping: it fits about 17 of its font, and a wider
+/// line wraps and is cut with "..." (seen in the emulator: "Moving 0:00 avg 80" lost the whole second line).
+pub const WIDGET_LINE_MAX: usize = 15;
+
+/// The card left of the watch face: `Trip 12.4 km` over `0:42 avg 21\nmax 54 km/h` (moving time first).
 pub fn widget(t: &Totals, imperial: bool) -> (Text<24>, Text<40>) {
     let mut title = Text::new();
     let mut value = Text::new();
     if !t.started && t.distance_mm == 0 {
         title.push("Trip Computer");
-        value.push("No trip yet\nOpen it to start");
+        value.push("No trip yet\nOpen to start");
         return (title, value);
     }
     title.push("Trip ").push(distance_short(t.distance_mm, imperial).as_str()).push(" ").push(distance_unit(imperial));
     value
-        .push("Moving ")
         .push(hours_minutes(t.moving_ms).as_str())
         .push(" avg ")
         .num(speed_int(t.avg_mm_s(), imperial))
-        .push("\nMax ")
+        .push("\nmax ")
         .num(speed_int(t.max_mm_s, imperial))
         .push(" ")
         .push(speed_unit(imperial));
@@ -294,7 +297,7 @@ mod tests {
     fn widget_text_fits_the_card() {
         let empty = widget(&Totals::default(), false);
         assert_eq!(empty.0.as_str(), "Trip Computer");
-        assert_eq!(empty.1.as_str(), "No trip yet\nOpen it to start");
+        assert_eq!(empty.1.as_str(), "No trip yet\nOpen to start");
         let t = Totals {
             distance_mm: 12_400_000,
             moving_ms: 2_520_000,
@@ -305,10 +308,10 @@ mod tests {
         };
         let (title, value) = widget(&t, false);
         assert_eq!(title.as_str(), "Trip 12.4 km");
-        assert_eq!(value.as_str(), "Moving 0:42 avg 18\nMax 54 km/h");
+        assert_eq!(value.as_str(), "0:42 avg 18\nmax 54 km/h");
         let (title, value) = widget(&t, true);
         assert_eq!(title.as_str(), "Trip 7.7 mi");
-        assert_eq!(value.as_str(), "Moving 0:42 avg 11\nMax 34 mph");
+        assert_eq!(value.as_str(), "0:42 avg 11\nmax 34 mph");
         // the longest anything can get
         let max = Totals {
             distance_mm: u64::MAX / 1_000,
@@ -325,6 +328,9 @@ mod tests {
                 assert!(value.len() <= WIDGET_VALUE_MAX, "{value:?}");
                 assert_eq!(value.as_str().matches('\n').count(), 1);
                 assert!(title.as_str().is_ascii() && value.as_str().is_ascii());
+                for line in core::iter::once(title.as_str()).chain(value.as_str().split('\n')) {
+                    assert!(line.len() <= WIDGET_LINE_MAX, "{line:?} is wider than the card");
+                }
             }
         }
     }
