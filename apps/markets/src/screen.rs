@@ -1,56 +1,62 @@
 //! What the screens draw, through `cmf_wp2_ui::Surface` so host tests see the watch's pixels. Two screens:
 //!
-//! - the menu app ([`menu`]): the title, a status line, the nine instruments in a list the crown scrolls (name, price,
-//!   change; the pinned one on the stock row grey) and a Refresh pill;
-//! - the page next to the watch face ([`page`]): the pinned instrument big, four others under it, the status line.
+//! - the menu app ([`menu`]): the title, a status line, the nine instruments in a list the crown scrolls (name and
+//!   price, the change under the price; the pinned one on the stock row grey), the stock round scroll bar and a
+//!   Refresh pill;
+//! - the page next to the watch face ([`page`]): the pinned instrument's price big in dot-matrix figures (the
+//!   watch's own style for big numbers), four others under it, the status line.
 //!
-//! Stock colours (`cmf_wp2_app::stock`) and the system font; up and down in the status green and red the app guide
-//! names. Each screen is drawn whole: it changes on a reply, a crown detent or a tap, never per frame.
+//! Text is Inter (`cmf_wp2_ui::font`, the system font's family) in the stock colours (`cmf_wp2_app::stock`); up and
+//! down in the status green and red the app guide names. Each screen is drawn whole: it changes on a reply, a crown
+//! detent or a tap, never per frame.
 
 use crate::format::{self, Line};
 use crate::model::{INSTRUMENTS, Model, N, STALE_MIN, Status};
 use cmf_wp2_app::stock;
 use cmf_wp2_ui::color::{BLACK as BLACK_RGB, Rgb, rgb565};
-use cmf_wp2_ui::draw::rrect;
+use cmf_wp2_ui::draw::{rrect, scroll_bar};
+use cmf_wp2_ui::font::{self, HEIGHT, width};
 use cmf_wp2_ui::geom::chord;
-use cmf_wp2_ui::text::{big, big_width, centre, fitted, width};
-use cmf_wp2_ui::{C, CHAR, SIZE, Surface};
+use cmf_wp2_ui::{C, SIZE, Surface};
 
 pub const BLACK: u16 = stock::BLACK as u16;
 pub const WHITE: u16 = stock::WHITE as u16;
 pub const GREY: u16 = stock::GREY as u16;
 pub const ACCENT: u16 = stock::ACCENT as u16;
 pub const ROW_BG: u16 = stock::ROW_BG as u16;
-/// Inactive parts: the scroll track.
-pub const DIM: u16 = stock::LETTER_BG as u16;
 /// Up and down: the status green and red of the app guide (herdr-agents).
 pub const UP: u16 = rgb565(60, 220, 110);
 pub const DOWN: u16 = rgb565(255, 80, 40);
 
-// the menu
-const TITLE_Y: i32 = 30;
-const STATUS_Y: i32 = 62;
-pub const LIST_TOP: i32 = 92;
+/// The change's arrow: a triangle `6 · ARROW_U` px square, `ARROW_GAP` px before the change.
+const ARROW_U: i32 = 2;
+const ARROW_GAP: i32 = 5;
+/// Between two texts on one line.
+const GAP: i32 = 12;
+
+// the menu: clear of the loader's status bar (the time, centred at y 4)
+const TITLE_Y: i32 = 38;
+const STATUS_Y: i32 = 66;
+pub const LIST_TOP: i32 = 94;
 pub const ROW_H: i32 = 60;
 pub const ROWS: usize = 5;
 const ROW_MARGIN: i32 = 10;
-const PAD: i32 = 14;
+const PAD: i32 = 22;
 pub const PILL_Y: i32 = 400;
 const PILL_W: i32 = 160;
 const PILL_H: i32 = 36;
-const TRACK_X: i32 = 446;
-const TRACK_Y: i32 = 196;
-const TRACK_H: i32 = 74;
 
 // the page
-const NAME_Y: i32 = 62;
-const PRICE_Y: i32 = 94;
+const NAME_Y: i32 = 52;
+/// The pinned price: dot-matrix figures, the largest pitch from [`PITCHES`] that fits.
+pub const PRICE_Y: i32 = 84;
+const PITCHES: [i32; 5] = [6, 5, 4, 3, 2];
 const CHANGE_Y: i32 = 146;
-pub const OTHERS_Y: i32 = 196;
+pub const OTHERS_Y: i32 = 190;
 pub const OTHER_H: i32 = 40;
 pub const OTHERS: usize = 4;
 const OTHER_MARGIN: i32 = 8;
-const PAGE_STATUS_Y: i32 = 376;
+const PAGE_STATUS_Y: i32 = 370;
 /// The instruments under the pinned one, in this order: indices and coins mixed.
 const PAGE_ORDER: [usize; N] = [0, 6, 1, 7, 2, 3, 4, 5, 8];
 
@@ -155,17 +161,25 @@ fn arrow(s: &mut impl Surface, x: i32, y: i32, u: i32, up: bool, c: u16) {
     }
 }
 
+/// The room the change of `i` takes: its text, and the arrow before it if `with_arrow`.
+fn change_width(m: &Model, i: usize, with_arrow: bool) -> i32 {
+    let ch = m.change_text(i);
+    let arrowed = with_arrow && m.quotes[i].and_then(|q| q.change).is_some_and(|v| v != 0);
+    width(ch.as_str()) + if arrowed { 6 * ARROW_U + ARROW_GAP } else { 0 }
+}
+
 /// The change of `i`, right-aligned to end at `right`, with its arrow if `with_arrow`; its left x.
 fn change_at(s: &mut impl Surface, m: &Model, i: usize, right: i32, y: i32, with_arrow: bool) -> i32 {
     let ch = m.change_text(i);
     let change = m.quotes[i].and_then(|q| q.change);
     let c = colour(change);
     let x = right - width(ch.as_str());
-    s.text(x, y, ch.as_str(), c);
+    font::draw(s, x, y, ch.as_str(), c);
     match change {
         Some(v) if with_arrow && v != 0 => {
-            arrow(s, x - 16, y + 2, 2, v > 0, c);
-            x - 16
+            let ax = x - ARROW_GAP - 6 * ARROW_U;
+            arrow(s, ax, y + 2, ARROW_U, v > 0, c);
+            ax
         }
         _ => x,
     }
@@ -177,13 +191,11 @@ fn clear(s: &mut impl Surface) {
 
 /// A centred line, cut at the circle.
 fn line(s: &mut impl Surface, y: i32, t: &str, c: u16) {
-    let (x0, x1) = chord(y, y + CHAR, 6);
-    let cells = ((x1 - x0) / CHAR) as usize;
-    let shown = cmf_wp2_ui::text::clip(t, cells).0;
-    if shown.len() == t.len() {
-        centre(s, C, y, t, c);
+    let (x0, x1) = chord(y - 4, y + HEIGHT, 8);
+    if width(t) <= x1 - x0 {
+        font::centre(s, C, y, t, c);
     } else {
-        fitted(s, x0, y, t, cells, c);
+        font::fitted(s, x0, y, t, x1 - x0, c);
     }
 }
 
@@ -201,35 +213,42 @@ pub fn menu_row(r: usize) -> (i32, i32, i32) {
     (y, x0, x1)
 }
 
-/// One instrument in a menu row.
+/// The text box of a menu row: (left, right) inside the row's pill.
+pub fn menu_text(r: usize) -> (i32, i32) {
+    let (_, x0, x1) = menu_row(r);
+    (x0 + PAD, x1 - PAD)
+}
+
+/// One instrument in a menu row: the name and the price on line 1, the time of an old quote and the change under
+/// the price on line 2. Prices and changes are right-aligned.
 fn menu_item(s: &mut impl Surface, m: &Model, i: usize, r: usize, wall: i32) {
     let (y, x0, x1) = menu_row(r);
     if i == m.pinned {
         rrect(s, x0, y + 3, x1 - x0, ROW_H - 6, (ROW_H - 6) / 2, Rgb::from565(ROW_BG), BLACK_RGB);
     }
-    let (l, rt) = (x0 + PAD + 8, x1 - PAD - 8);
-    // line 1: the name, and the time of an old quote
-    let mut name_cells = ((rt - l) / CHAR) as usize;
-    if let Some(q) = m.quotes[i].filter(|q| wall - q.at > STALE_MIN) {
-        let t = format::hhmm(q.at);
-        s.text(rt - width(t.as_str()), y + 8, t.as_str(), DIM);
-        name_cells = name_cells.saturating_sub(t.len() + 1);
-    }
-    fitted(s, l, y + 8, INSTRUMENTS[i].name, name_cells, GREY);
-    // line 2: the price, the change and its arrow
+    let (l, rt) = menu_text(r);
+    let (y1, y2) = (y + 8, y + 32);
+    // line 1: the price, right; the name in what is left
     let price = m.price_text(i);
-    let ch = m.change_text(i);
-    let need = width(price.as_str()) + CHAR + width(ch.as_str());
-    let with_arrow = need + 16 <= rt - l;
-    let cx = change_at(s, m, i, rt, y + 34, with_arrow);
-    let cells = ((cx - CHAR / 2 - l).max(0) / CHAR) as usize;
-    fitted(s, l, y + 34, price.as_str(), cells, WHITE);
+    let pw = width(price.as_str());
+    if pw > rt - l {
+        font::fitted(s, l, y1, price.as_str(), rt - l, WHITE);
+    } else {
+        font::draw(s, rt - pw, y1, price.as_str(), WHITE);
+        font::fitted(s, l, y1, INSTRUMENTS[i].name, rt - pw - GAP - l, WHITE);
+    }
+    // line 2: the change and its arrow, right; the time of an old quote, left
+    let with_arrow = change_width(m, i, true) <= rt - l;
+    let cx = change_at(s, m, i, rt, y2, with_arrow);
+    if let Some(q) = m.quotes[i].filter(|q| wall - q.at > STALE_MIN) {
+        font::fitted(s, l, y2, format::hhmm(q.at).as_str(), cx - GAP - l, GREY);
+    }
 }
 
 /// The menu screen.
 pub fn menu(s: &mut impl Surface, m: &Model, ui: &Ui, wall: i32) {
     clear(s);
-    centre(s, C, TITLE_Y, "Markets", ACCENT);
+    font::centre(s, C, TITLE_Y, "Markets", ACCENT);
     let (st, c) = status(m, wall);
     line(s, STATUS_Y, st.as_str(), c);
     if let Some(h) = help(m) {
@@ -241,16 +260,12 @@ pub fn menu(s: &mut impl Surface, m: &Model, ui: &Ui, wall: i32) {
                 menu_item(s, m, i, r, wall);
             }
         }
-        // the scroll bar
-        let thumb = TRACK_H * ROWS as i32 / N as i32;
-        let at = TRACK_Y + (TRACK_H - thumb) * ui.scroll as i32 / (N - ROWS) as i32;
-        s.rect(TRACK_X, TRACK_Y, 4, TRACK_H, DIM);
-        s.rect(TRACK_X, at, 4, thumb, GREY);
+        scroll_bar(s, ui.scroll as i32, (N - ROWS) as i32, ROWS as i32, BLACK_RGB);
     }
     let x = C - PILL_W / 2;
     rrect(s, x, PILL_Y, PILL_W, PILL_H, PILL_H / 2, Rgb::from565(ROW_BG), BLACK_RGB);
     let (t, c) = if m.busy() { ("Updating", GREY) } else { ("Refresh", WHITE) };
-    centre(s, C, PILL_Y + (PILL_H - CHAR) / 2, t, c);
+    font::centre(s, C, PILL_Y + (PILL_H - HEIGHT) / 2 + 1, t, c);
 }
 
 /// What a tap at (x, y) on the menu hit.
@@ -275,15 +290,57 @@ pub fn others(m: &Model) -> [usize; OTHERS] {
     out
 }
 
-/// The largest scale (5 down to 2) at which `t` fits the circle from `y`.
-fn fit_scale(t: &str, y: i32) -> i32 {
-    for k in [5, 4, 3] {
-        let (x0, x1) = chord(y, y + 8 * k, 10);
-        if big_width(t, k) <= x1 - x0 {
-            return k;
+/// Dot-matrix figures, set tighter than [`cmf_wp2_ui::text::dots`]: a digit takes its 8 columns (7 lit, 1 gap), a
+/// comma or a point only its lit columns and a gap, so "7,344.73" doesn't fall apart. The x offset of the glyph's
+/// cell from the pen and the advance, in pitches.
+fn dot_cell(ch: char) -> (i32, i32) {
+    match ch {
+        ',' => (-1, 4),
+        '.' => (-2, 3),
+        _ => (0, 8),
+    }
+}
+
+/// Width of `t` in dot-matrix figures at `pitch`, without the gap after the last one.
+pub fn dot_width(t: &str, pitch: i32) -> i32 {
+    let n: i32 = t.chars().map(|ch| dot_cell(ch).1).sum();
+    (n - 1).max(0) * pitch
+}
+
+/// `t` in dot-matrix figures from `x`.
+fn dot_text(s: &mut impl Surface, x: i32, y: i32, t: &str, pitch: i32, dot: i32, c: u16) {
+    let mut x = x;
+    let mut b = [0u8; 4];
+    for ch in t.chars() {
+        let (off, adv) = dot_cell(ch);
+        cmf_wp2_ui::text::dots(s, x + off * pitch, y, ch.encode_utf8(&mut b), pitch, dot, c);
+        x += adv * pitch;
+    }
+}
+
+/// The dot of a pitch: about two thirds of it, a clear gap between dots as on the stock charging screen's clock.
+pub fn dot_size(pitch: i32) -> i32 {
+    ((2 * pitch + 2) / 3).min(pitch - 1).max(1)
+}
+
+/// The largest pitch at which `t` fits the circle from `y`, and how much of `t` shows at it (cut only below the
+/// smallest pitch).
+pub fn fit_pitch(t: &str, y: i32) -> (i32, &str) {
+    let room = |p: i32| {
+        let (x0, x1) = chord(y, y + 8 * p, 10);
+        x1 - x0
+    };
+    for p in PITCHES {
+        if dot_width(t, p) <= room(p) {
+            return (p, t);
         }
     }
-    2
+    let p = PITCHES[PITCHES.len() - 1];
+    let mut end = t.len();
+    while end > 0 && (!t.is_char_boundary(end) || dot_width(&t[..end], p) > room(p)) {
+        end -= 1;
+    }
+    (p, &t[..end])
 }
 
 /// The page next to the watch face.
@@ -292,21 +349,13 @@ pub fn page(s: &mut impl Surface, m: &Model, wall: i32) {
     let p = m.pinned;
     line(s, NAME_Y, INSTRUMENTS[p].name, ACCENT);
     let price = m.price_text(p);
-    let k = fit_scale(price.as_str(), PRICE_Y);
-    let (x0, x1) = chord(PRICE_Y, PRICE_Y + 8 * k, 10);
-    let shown = cmf_wp2_ui::text::clip(price.as_str(), ((x1 - x0) / (8 * k)) as usize).0;
-    big(s, C - big_width(shown, k) / 2, PRICE_Y, shown, k, WHITE);
-    let change = m.quotes[p].and_then(|q| q.change);
-    if let Some(v) = change {
-        let ch = format::change(v);
-        let c = colour(change);
-        let w = big_width(ch.as_str(), 3);
-        let with = if v != 0 { 18 + 10 } else { 0 };
-        let x = C - (w + with) / 2;
-        if v != 0 {
-            arrow(s, x, CHANGE_Y + 3, 3, v > 0, c);
-        }
-        big(s, x + with, CHANGE_Y, ch.as_str(), 3, c);
+    let (pitch, shown) = fit_pitch(price.as_str(), PRICE_Y);
+    // the figures are 7 rows high: centred in the band of the largest pitch
+    let y = PRICE_Y + (PITCHES[0] - pitch) * 7 / 2;
+    dot_text(s, C - dot_width(shown, pitch) / 2, y, shown, pitch, dot_size(pitch), WHITE);
+    if m.quotes[p].and_then(|q| q.change).is_some() {
+        let right = C + change_width(m, p, true) / 2;
+        change_at(s, m, p, right, CHANGE_Y, true);
     }
     if let Some(h) = help(m) {
         lines(s, OTHERS_Y + 10, h);
@@ -319,33 +368,41 @@ pub fn page(s: &mut impl Surface, m: &Model, wall: i32) {
     line(s, PAGE_STATUS_Y, st.as_str(), c);
 }
 
-/// One of the others on the page: name, price if it fits, change.
+/// The text box of the others on the page: as wide as the narrowest row, so the columns line up.
+pub fn page_text() -> (i32, i32) {
+    chord(OTHERS_Y, OTHERS_Y + OTHERS as i32 * OTHER_H, OTHER_MARGIN)
+}
+
+/// The room the change column keeps: prices end at one x, changes at another.
+fn change_column() -> i32 {
+    width("+0.00%")
+}
+
+/// One of the others on the page: name, price if it fits (right-aligned), change (right-aligned).
 fn page_item(s: &mut impl Surface, m: &Model, i: usize, r: usize) {
     let y = OTHERS_Y + r as i32 * OTHER_H;
-    // as wide as the narrowest row, so the columns line up
-    let (x0, x1) = chord(OTHERS_Y, OTHERS_Y + OTHERS as i32 * OTHER_H, OTHER_MARGIN);
-    let ty = y + (OTHER_H - CHAR) / 2;
-    let cells = ((x1 - x0) / CHAR) as usize;
+    let (x0, x1) = page_text();
+    let ty = y + (OTHER_H - HEIGHT) / 2 + 1;
     let (price, ch) = (m.price_text(i), m.change_text(i));
     let ins = &INSTRUMENTS[i];
-    let n = |name: &str, with_price: bool| {
-        name.len() + 1 + ch.len() + if with_price { 1 + price.len() } else { 0 }
-    };
-    let (name, with_price) = if n(ins.name, true) <= cells {
+    let cw = width(ch.as_str()).max(change_column());
+    let pw = width(price.as_str());
+    let fits = |name: &str| width(name) + GAP + pw + GAP + cw <= x1 - x0;
+    let (name, with_price) = if fits(ins.name) {
         (ins.name, true)
-    } else if n(ins.short, true) <= cells {
+    } else if fits(ins.short) {
         (ins.short, true)
     } else {
-        (ins.name, false)
+        (ins.name, m.quotes[i].is_none())
     };
-    let cx = change_at(s, m, i, x1, ty, false);
-    let mut right = cx - CHAR;
-    if with_price || m.quotes[i].is_none() {
-        let px = right - width(price.as_str());
-        s.text(px, ty, price.as_str(), GREY);
-        right = px - CHAR;
+    change_at(s, m, i, x1, ty, false);
+    let mut right = x1 - cw - GAP;
+    if with_price {
+        let px = right - pw;
+        font::draw(s, px, ty, price.as_str(), GREY);
+        right = px - GAP;
     }
-    fitted(s, x0, ty, name, ((right - x0).max(0) / CHAR) as usize, WHITE);
+    font::fitted(s, x0, ty, name, right - x0, WHITE);
 }
 
 /// What a tap at (x, y) on the page hit: one of the others pins it, anything else refreshes.

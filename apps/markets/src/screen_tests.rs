@@ -91,16 +91,68 @@ fn page_stays_inside_the_circle() {
 }
 
 #[test]
-fn every_row_shows_its_price_and_change_in_full() {
-    // with the real prices nothing is cut: price, gap, arrow, change fit each row's chord
+fn every_row_shows_its_name_price_and_change_in_full() {
+    // with the real prices nothing is cut: name, gap, price on line 1; arrow and change on line 2
     let m = real();
     for scroll in 0..=N - ROWS {
         for r in 0..ROWS {
             let i = scroll + r;
-            let (_, x0, x1) = menu_row(r);
-            let need = width(m.price_text(i).as_str()) + CHAR + 16 + width(m.change_text(i).as_str());
-            assert!(need <= x1 - x0 - 2 * (PAD + 8), "row {r} item {i}: {need} > {}", x1 - x0 - 2 * (PAD + 8));
+            let (l, rt) = menu_text(r);
+            let need = width(INSTRUMENTS[i].name) + GAP + width(m.price_text(i).as_str());
+            assert!(need <= rt - l, "row {r} item {i}: {need} > {}", rt - l);
+            assert!(change_width(&m, i, true) <= rt - l);
         }
+    }
+    // the page's others: full name, price and change on one line
+    let (x0, x1) = page_text();
+    for i in 0..N {
+        let need = width(INSTRUMENTS[i].name) + GAP + width(m.price_text(i).as_str()) + GAP + change_column();
+        assert!(need <= x1 - x0, "item {i}: {need} > {}", x1 - x0);
+    }
+}
+
+/// The columns of lit pixels in rows y0..y1, as (first, last).
+fn lit_x(fb: &Fb, y0: i32, y1: i32, x0: i32, x1: i32, c: u16) -> Option<(i32, i32)> {
+    let xs = (x0..x1).filter(|&x| (y0..y1).any(|y| fb.at(x, y) == c));
+    let v: std::vec::Vec<i32> = xs.collect();
+    Some((*v.first()?, *v.last()?))
+}
+
+#[test]
+fn prices_and_changes_are_right_aligned() {
+    let m = real();
+    let ui = Ui::new();
+    let mut px = vec![0u16; (SIZE * SIZE) as usize];
+    let mut fb = Fb::new(&mut px);
+    menu(&mut fb, &m, &ui, WALL + 1);
+    let mut ends = std::vec::Vec::new();
+    for r in 0..ROWS {
+        let (y, _, x1) = menu_row(r);
+        let (l, _) = menu_text(r);
+        let mid = (l + x1) / 2;
+        // the price on line 1 (white, right half) and the change on line 2 (green or red)
+        let price = lit_x(&fb, y + 6, y + 28, mid, x1, WHITE).unwrap();
+        let c = colour(m.quotes[r].unwrap().change);
+        let change = lit_x(&fb, y + 30, y + 54, mid, x1, c).unwrap();
+        ends.push((price.1, change.1));
+    }
+    for w in ends.windows(2) {
+        assert!((w[0].0 - w[1].0).abs() <= 2 && (w[0].1 - w[1].1).abs() <= 2, "{ends:?}");
+    }
+}
+
+#[test]
+fn title_and_page_name_clear_the_status_bar() {
+    // the loader's clock sits at the top centre, about 72 px wide from y 4: nothing lit above y 30 near it
+    for m in states() {
+        let mut px = vec![0u16; (SIZE * SIZE) as usize];
+        let mut fb = Fb::new(&mut px);
+        menu(&mut fb, &m, &Ui::new(), WALL + 1);
+        assert!(lit_x(&fb, 0, 32, C - 60, C + 60, ACCENT).is_none());
+        let mut px = vec![0u16; (SIZE * SIZE) as usize];
+        let mut fb = Fb::new(&mut px);
+        page(&mut fb, &m, WALL + 1);
+        assert!((0..32).all(|y| (0..SIZE).all(|x| fb.at(x, y) == BLACK)));
     }
 }
 
@@ -138,7 +190,7 @@ fn page_taps_pin_the_others() {
     for (r, &i) in o.iter().enumerate() {
         assert_eq!(page_hit(&m, C, OTHERS_Y + r as i32 * OTHER_H + 5), Hit::Pin(i));
     }
-    assert_eq!(page_hit(&m, C, 100), Hit::Refresh);
+    assert_eq!(page_hit(&m, C, PRICE_Y + 10), Hit::Refresh);
     assert_eq!(page_hit(&m, C, OTHERS_Y - 1), Hit::Refresh);
     m.pinned = 0;
     assert_eq!(others(&m), [6, 1, 7, 2]);
@@ -170,8 +222,16 @@ fn status_lines() {
 }
 
 #[test]
-fn page_price_scale() {
-    assert_eq!(fit_scale("7,344.73", PRICE_Y), 5);
-    assert_eq!(fit_scale("60,070.75", PRICE_Y), 4);
-    assert!(fit_scale("92,233,720,368,547,758.07", PRICE_Y) == 2);
+fn page_price_pitch() {
+    assert_eq!(fit_pitch("7,344.73", PRICE_Y), (6, "7,344.73"));
+    assert_eq!(fit_pitch("59,105", PRICE_Y), (6, "59,105"));
+    assert_eq!(fit_pitch("60,070.75", PRICE_Y), (5, "60,070.75"));
+    let (p, shown) = fit_pitch("92,233,720,368,547,758.07", PRICE_Y);
+    assert_eq!(p, 2);
+    assert!(shown.len() < 26 && "92,233,720,368,547,758.07".starts_with(shown));
+    // a comma and a point take less room than a digit; gaps stay between the dots
+    assert_eq!(dot_width("1,2.3", 1), 8 + 4 + 8 + 3 + 8 - 1);
+    for p in PITCHES {
+        assert!((1..p).contains(&dot_size(p)), "{p}");
+    }
 }
