@@ -161,7 +161,7 @@ impl Difficulty {
                 jump_min: 0,
                 jump_max: 0,
             },
-            // True 50/50 midpoint between Easy and Hard.
+            // Balanced 50/50 midpoint: strictly between Easy and Hard for every species.
             Difficulty::Medium => DifficultyTuning {
                 start_progress: 280,
                 gain_per_s: 198,
@@ -170,8 +170,8 @@ impl Difficulty {
                 accel_mul: 5,
                 min_accel_dv: 3,
                 overlap_pad: 3,
-                jump_min: 28,
-                jump_max: 92,
+                jump_min: 24,
+                jump_max: 76,
             },
             // Tight bar & darting fish balance.
             Difficulty::Hard => DifficultyTuning {
@@ -269,19 +269,29 @@ impl Species {
     }
 
     /// Difficulty-tuned bar duel parameters: `(bar_h_px, fish_speed_px_s, ai_min_ms, ai_max_ms)`.
+    /// Bands never overlap across difficulties: every fish on Easy stays gentle, Medium balanced, Hard intense.
     pub const fn fight(self, diff: Difficulty) -> (i32, i32, i32, i32) {
-        let (eb, es, elo, ehi, hb, hs, hlo, hhi) = match self {
-            Species::Roach => (58, 42, 750, 1250, 42, 66, 420, 820),
-            Species::Perch => (54, 52, 650, 1100, 38, 82, 340, 700),
-            Species::Trout => (48, 72, 480, 900, 34, 108, 240, 560),
-            Species::Carp => (46, 60, 550, 1000, 32, 94, 280, 620),
-            Species::Pike => (42, 92, 380, 760, 28, 134, 180, 450),
-            Species::GoldenKoi => (38, 106, 340, 680, 25, 154, 150, 380),
-        };
-        match diff {
-            Difficulty::Easy => (eb, es, elo, ehi),
-            Difficulty::Medium => ((eb + hb) / 2, (es + hs) / 2, (elo + hlo) / 2, (ehi + hhi) / 2),
-            Difficulty::Hard => (hb, hs, hlo, hhi),
+        match (self, diff) {
+            (Species::Roach, Difficulty::Easy) => (60, 38, 850, 1300),
+            (Species::Perch, Difficulty::Easy) => (58, 42, 800, 1220),
+            (Species::Carp, Difficulty::Easy) => (55, 46, 740, 1140),
+            (Species::Trout, Difficulty::Easy) => (54, 50, 700, 1080),
+            (Species::Pike, Difficulty::Easy) => (52, 54, 660, 1020),
+            (Species::GoldenKoi, Difficulty::Easy) => (50, 58, 620, 980),
+
+            (Species::Roach, Difficulty::Medium) => (48, 64, 520, 920),
+            (Species::Perch, Difficulty::Medium) => (46, 70, 490, 860),
+            (Species::Carp, Difficulty::Medium) => (44, 74, 460, 810),
+            (Species::Trout, Difficulty::Medium) => (42, 80, 430, 760),
+            (Species::Pike, Difficulty::Medium) => (40, 84, 400, 720),
+            (Species::GoldenKoi, Difficulty::Medium) => (38, 88, 380, 680),
+
+            (Species::Roach, Difficulty::Hard) => (36, 92, 320, 620),
+            (Species::Perch, Difficulty::Hard) => (34, 98, 290, 560),
+            (Species::Carp, Difficulty::Hard) => (32, 106, 260, 520),
+            (Species::Trout, Difficulty::Hard) => (30, 114, 220, 460),
+            (Species::Pike, Difficulty::Hard) => (28, 124, 190, 420),
+            (Species::GoldenKoi, Difficulty::Hard) => (26, 134, 160, 380),
         }
     }
 
@@ -1558,12 +1568,31 @@ mod tests {
         assert_eq!(g.mode, Mode::Derby);
         assert_eq!(g.difficulty, Difficulty::Easy);
 
-        for sp in SPECIES_ALL {
-            let (eb, es, ..) = sp.fight(Difficulty::Easy);
-            let (mb, ms, ..) = sp.fight(Difficulty::Medium);
-            let (hb, hs, ..) = sp.fight(Difficulty::Hard);
-            assert!(eb > mb && mb > hb, "{:?}: bar_h should shrink Easy>Medium>Hard", sp);
-            assert!(es < ms && ms < hs, "{:?}: speed should rise Easy<Medium<Hard", sp);
+        for a in SPECIES_ALL {
+            let (eb, es, elo, _) = a.fight(Difficulty::Easy);
+            let (mb, ms, mlo, _) = a.fight(Difficulty::Medium);
+            let (hb, hs, hlo, _) = a.fight(Difficulty::Hard);
+            assert!(eb > mb && mb > hb, "{:?}: bar_h should shrink Easy>Medium>Hard", a);
+            assert!(es < ms && ms < hs, "{:?}: speed should rise Easy<Medium<Hard", a);
+            for b in SPECIES_ALL {
+                let (mb2, ms2, mlo2, _) = b.fight(Difficulty::Medium);
+                let (hb2, hs2, hlo2, _) = b.fight(Difficulty::Hard);
+                assert!(eb > mb2 && es < ms2 && elo > mlo2, "Easy ({:?}) must stay strictly easier than Medium ({:?})", a, b);
+                assert!(mb > hb2 && ms < hs2 && mlo > hlo2, "Medium ({:?}) must stay strictly easier than Hard ({:?})", a, b);
+            }
+            let _ = (hb, hs, hlo);
+        }
+
+        // Catching multiple fish never changes selected difficulty.
+        let mut rec = Records::default();
+        g.start_with_difficulty(Mode::Relax, Difficulty::Easy);
+        for _ in 0..5 {
+            g.begin_reeling(0);
+            g.record_catch(&mut rec);
+            assert_eq!(g.difficulty, Difficulty::Easy);
+            g.caught_guard_ms = 0;
+            g.dismiss_caught();
+            assert_eq!(g.difficulty, Difficulty::Easy);
         }
 
         let te = Difficulty::Easy.tuning();

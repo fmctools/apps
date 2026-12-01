@@ -719,8 +719,9 @@ fn draw_hud(s: &mut impl Surface, g: &Game, best: Records, clip: Rect) {
     rrect(&mut c, HUD_MENU_X + 2, HUD_Y + 2, HUD_MENU_W - 4, HUD_H - 4, 10, PILL_BG, PILL_BORDER);
     FONT_SM.centre(&mut c, HUD_MENU_X + HUD_MENU_W / 2, HUD_Y + 6, "< MENU", WHITE, PILL_BG);
 
-    rrect(&mut c, HUD_INFO_X, HUD_Y, HUD_INFO_W, HUD_H, 12, PILL_BORDER, scene_rgb(HUD_INFO_X, HUD_Y));
-    rrect(&mut c, HUD_INFO_X + 2, HUD_Y + 2, HUD_INFO_W - 4, HUD_H - 4, 10, PILL_BG, PILL_BORDER);
+    let info_rim = g.difficulty.accent();
+    rrect(&mut c, HUD_INFO_X, HUD_Y, HUD_INFO_W, HUD_H, 12, info_rim, scene_rgb(HUD_INFO_X, HUD_Y));
+    rrect(&mut c, HUD_INFO_X + 2, HUD_Y + 2, HUD_INFO_W - 4, HUD_H - 4, 10, PILL_BG, info_rim);
 
     let mut line_buf = [0u8; 24];
     let mut len = 0usize;
