@@ -1,6 +1,6 @@
 # The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
 name = "Prayer Times"
-summary = "The five daily prayers worked out on the watch, offline, with a countdown, a page next to the face and a widget"
+summary = "The five daily prayers worked out on the watch from your phone's location, with a countdown, a page next to the face and a widget"
 version = "0.1.0"
 author = "Ziyad Eslam"
 screenshots = ["shots/main.png", "shots/page.png", "shots/settings.png"]

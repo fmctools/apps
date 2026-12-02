@@ -1,16 +1,23 @@
-//! prayer-times: the day's five prayers worked out on the watch, offline, from a location its own GPS found once.
+//! prayer-times: the day's five prayers worked out on the watch, offline, from a location the phone gives.
 //!
 //! - Menu app: the next prayer and a dot-matrix countdown to it, the day's six times (passed ones dimmed, the next
-//!   on the stock row grey), the Hijri and the Gregorian date. A tap or a crown turn opens the settings: method,
-//!   Asr school, the high-latitude rule, the Hijri day, a minute adjustment per time, the location. BUTTON exits.
+//!   on the stock row grey), the Hijri and the Gregorian date, where the location is from. A tap or a crown turn
+//!   opens the settings: method, Asr school, the high-latitude rule, the Hijri day, a minute adjustment per time, the
+//!   location and "Update location". BUTTON exits.
 //! - Page next to the watch face (`app_features!(PAGE)`): the next prayer, the countdown and the day's remaining
 //!   times. No settings there. Swiped away = `PAUSE`: nothing is drawn, the card is kept current.
 //! - Widget card (`WIDGET`): the next prayer as the title, the two after it below; written at start and whenever it
 //!   changes (the next prayer came), also while the page waits behind the face.
 //!
+//! The location comes from FMC Companion on the phone (`phone.rs`, its `location` method): asked at start and on
+//! `RESUME` when there is none or it is a day old, and from the settings. An answer 0.2° or more from the stored one
+//! is stored with its town and the times change; a nearer one only marks the location as current, without a storage
+//! write. With no answer the times come from the stored location. The watch keeps the 0.1° latitude and longitude
+//! and the town's name (folded to what its font draws) on the watch only, and never logs them.
+//!
 //! At a prayer's minute, while the app or its page is on screen, one short buzz. A watch app can't wake itself, so
 //! there is no alert otherwise. The maths is in `astro.rs` and `hijri.rs`, the plan, storage and card in `model.rs`,
-//! the screens in `view.rs`, all host-tested. The location stays on the watch, rounded to 0.1°.
+//! the screens in `view.rs`, all host-tested.
 #![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
 
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
@@ -19,6 +26,8 @@ mod astro;
 mod hijri;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod model;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod phone;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod text;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
@@ -29,10 +38,11 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
-    use crate::model::{self, Clock, Location, Plan, Stored};
+    use crate::model::{self, Clock, Location, Plan, Stored, Took};
+    use crate::phone::Phone;
     use crate::text::Text;
     use crate::view::{self, Missing, Parts, SetHit, Tap, View, LEFT_PILL, MAX_SCROLL, ONE_PILL, RIGHT_PILL};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, GPS, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
     use cmf_wp2_ui::haptic::{Motor, DONE, TICK};
     use core::ptr::addr_of_mut;
 
@@ -40,10 +50,6 @@ mod device {
     cmf_wp2_app::app_icon!();
     cmf_wp2_app::app_features!(cmf_wp2_app::WIDGET | cmf_wp2_app::PAGE);
 
-    /// Give up looking for a fix after this long.
-    const LOCATE_MS: u32 = 180_000;
-    /// A fix counts with this many satellites.
-    const MIN_SATS: u8 = 4;
     /// While paused, look at the clock at least this often (a zone change, a new day).
     const PAUSED_MAX_MS: u32 = 30 * 60_000;
 
@@ -55,9 +61,8 @@ mod device {
     enum Mode {
         Main,
         Settings,
-        Locating { since: u32, sats: u8 },
-        Failed,
-        NoGps,
+        /// "Update location": what the phone says, Back and Retry.
+        Phone,
     }
 
     /// Local time with a known zone; `None` before the phone set one.
@@ -71,9 +76,9 @@ mod device {
         (t.utc_offset_min != i16::MIN).then(|| Clock::new(t.year as i32, t.month as u32, t.day as u32, t.hour as u32, t.minute as u32, offset))
     }
 
-    /// Today, zone or not (the day a location was found).
-    fn today(api: &Api) -> i64 {
-        api.time().map_or(0, |t| crate::astro::days_from_civil(t.year as i32, t.month as u32, t.day as u32))
+    /// The local wall-clock minute, zone or not.
+    fn wall(api: &Api) -> Option<i64> {
+        api.time().map(|t| model::wall_min(t.year as i32, t.month as u32, t.day as u32, t.hour as u32, t.minute as u32))
     }
 
     /// ms to the next minute on the clock.
@@ -87,6 +92,7 @@ mod device {
         mode: Mode,
         scroll: usize,
         page: bool,
+        phone: Phone,
         /// The card as last written.
         card: Option<(Text<24>, Text<40>)>,
         /// The next prayer's minute (from 1970, local) as last seen: when it changes because the prayer came, a buzz.
@@ -130,25 +136,24 @@ mod device {
             let view = unsafe { &mut *addr_of_mut!(VIEW) };
             let s = self.stored.settings;
             let loc = self.stored.location;
+            let st = self.phone.state();
             let days = clock(self.api).map(|c| c.days);
             if self.page {
                 match (loc, days, plan) {
-                    (None, ..) => view::page_empty(parts, Missing::Location),
+                    (None, ..) => view::page_empty(parts, Missing::Location(st)),
                     (_, None, _) => view::page_empty(parts, Missing::Zone),
                     (_, _, None) => view::page_empty(parts, Missing::Sun),
-                    (_, Some(d), Some(p)) => view::page_screen(parts, p, &s, d),
+                    (Some(l), Some(d), Some(p)) => view::page_screen(parts, p, &s, d, &l),
                 }
             } else {
                 match self.mode {
-                    Mode::Locating { sats, .. } => view::locating(parts, sats),
-                    Mode::Failed => view::failed(parts),
-                    Mode::NoGps => view::no_gps(parts),
+                    Mode::Phone => view::phone_screen(parts, st),
                     Mode::Settings => view::settings_screen(parts, &s, loc.as_ref(), self.scroll),
                     Mode::Main => match (loc, days, plan) {
-                        (None, ..) => view::first_run(parts),
+                        (None, ..) => view::first_run(parts, st),
                         (_, None, _) => view::no_zone(parts),
                         (Some(l), _, None) => view::polar(parts, &l),
-                        (_, Some(d), Some(p)) => view::main_screen(parts, p, &s, d),
+                        (Some(l), Some(d), Some(p)) => view::main_screen(parts, p, &s, d, &l, st),
                     },
                 }
             }
@@ -158,35 +163,43 @@ mod device {
             }
         }
 
-        fn locate(&mut self, now: u32) {
-            self.mode = if self.api.gps(true) == 0 { Mode::Locating { since: now, sats: 0 } } else { Mode::NoGps };
+        /// Ask the phone when there is no location or it is a day old (and nothing is asked already).
+        fn ask_if_stale(&mut self) {
+            if !self.phone.busy() && model::stale(self.stored.location.as_ref(), wall(self.api)) {
+                self.phone.ask(self.api.now());
+            }
         }
 
-        /// A `GPS` event while locating: a fix with enough satellites becomes the location.
-        fn gps(&mut self, motor: &mut Motor) {
-            let Mode::Locating { since, .. } = self.mode else { return };
-            let Some(f) = self.api.gps_fix() else { return };
-            if f.fix > 0 && f.sats >= MIN_SATS {
-                if let Some(l) = Location::from_fix(f.lat_e7, f.lon_e7, today(self.api)) {
-                    self.api.gps(false);
-                    self.stored.location = Some(l);
+        /// Every message in the inbox (it holds 4): the phone's answer becomes the location. `live`: on screen.
+        fn messages(&mut self, msg: &mut [u8; MSG_MAX], motor: &mut Motor, live: bool) {
+            let api = self.api;
+            while let Some(m) = api.recv(msg) {
+                let Some(f) = self.phone.reply(m, api.now()) else { continue };
+                let Some(l) = Location::from_phone(f.lat, f.lon, f.place, wall(api).unwrap_or(0)) else { continue };
+                let first = self.stored.location.is_none();
+                if self.stored.take(l) == Took::Saved {
                     self.save();
-                    self.next_abs = None;
+                    self.next_abs = None; // new times are no prayer coming
+                }
+                let shown = self.mode == Mode::Phone || (first && !self.page);
+                if self.mode == Mode::Phone {
                     self.mode = Mode::Main;
+                }
+                if shown && live {
                     motor.play(TICK);
-                    return;
                 }
             }
-            self.mode = Mode::Locating { since, sats: f.sats };
         }
 
         /// A tap in the menu app.
-        fn tap(&mut self, x: i32, y: i32, now: u32, motor: &mut Motor) {
+        fn tap(&mut self, x: i32, y: i32, motor: &mut Motor) {
             let before = (self.mode, self.stored, self.scroll);
+            let mut asked = false;
             match self.mode {
                 Mode::Main if self.stored.location.is_none() => {
                     if view::hit(ONE_PILL, x, y) {
-                        self.locate(now);
+                        self.phone.ask(self.api.now());
+                        asked = true;
                     }
                 }
                 Mode::Main => {
@@ -195,7 +208,10 @@ mod device {
                 }
                 Mode::Settings => match view::settings_hit(self.scroll, x, y) {
                     SetHit::Back => self.mode = Mode::Main,
-                    SetHit::Locate => self.locate(now),
+                    SetHit::Update => {
+                        self.mode = Mode::Phone;
+                        self.phone.ask(self.api.now());
+                    }
                     SetHit::Nothing => {}
                     h => {
                         if view::apply(&mut self.stored.settings, h) {
@@ -204,26 +220,16 @@ mod device {
                         }
                     }
                 },
-                Mode::Locating { .. } => {
-                    if view::hit(ONE_PILL, x, y) {
-                        self.api.gps(false);
-                        self.mode = Mode::Main;
-                    }
-                }
-                Mode::Failed => {
+                Mode::Phone => {
                     if view::hit(LEFT_PILL, x, y) {
-                        self.mode = Mode::Main;
+                        self.mode = Mode::Settings;
                     } else if view::hit(RIGHT_PILL, x, y) {
-                        self.locate(now);
-                    }
-                }
-                Mode::NoGps => {
-                    if view::hit(ONE_PILL, x, y) {
-                        self.mode = Mode::Main;
+                        self.phone.ask(self.api.now());
+                        asked = true;
                     }
                 }
             }
-            if (self.mode, self.stored, self.scroll) != before {
+            if asked || (self.mode, self.stored, self.scroll) != before {
                 motor.play(TICK);
             }
         }
@@ -237,6 +243,7 @@ mod device {
                 Mode::Settings if delta > 0 => self.scroll = (self.scroll + 1).min(MAX_SCROLL),
                 Mode::Settings if delta < 0 && self.scroll == 0 => self.mode = Mode::Main,
                 Mode::Settings if delta < 0 => self.scroll -= 1,
+                Mode::Phone if delta < 0 => self.mode = Mode::Settings,
                 _ => {}
             }
         }
@@ -244,61 +251,64 @@ mod device {
 
     fn main(api: &'static Api) -> i32 {
         let mut buf = [0u8; model::BLOB];
-        let n = api.load(&mut buf);
-        let stored = if n as usize == model::BLOB { Stored::decode(&buf).unwrap_or(Stored::EMPTY) } else { Stored::EMPTY };
-        let mut app = App { api, stored, mode: Mode::Main, scroll: 0, page: api.on_page(), card: None, next_abs: None };
+        // version 3 fills the buffer, the blob of versions 1 and 2 (no town) is shorter
+        let n = api.load(&mut buf).clamp(0, model::BLOB as i32) as usize;
+        let stored = Stored::decode(&buf[..n]).unwrap_or(Stored::EMPTY);
+        let mut app =
+            App { api, stored, mode: Mode::Main, scroll: 0, page: api.on_page(), phone: Phone::new(), card: None, next_abs: None };
         let mut motor = Motor::new(api);
         let mut tap = Tap::default();
+        let mut msg = [0u8; MSG_MAX];
+        app.ask_if_stale();
         loop {
-            let now = api.now();
-            if let Mode::Locating { since, .. } = app.mode {
-                if now.wrapping_sub(since) >= LOCATE_MS {
-                    api.gps(false);
-                    app.mode = Mode::Failed;
-                }
+            if let Some(req) = app.phone.poll(api.now()) {
+                api.send(&req); // -107 with no phone, -11 outbox full: the retry timer asks again
             }
             let plan = app.plan(&mut motor, true);
             app.card(plan.as_ref());
             motor.update();
             app.draw(plan.as_ref());
-            let mut wait = to_next_minute(api);
+            let mut wait = to_next_minute(api).min(app.phone.wait(api.now()));
             if let Some(w) = motor.wait() {
                 wait = wait.min(w);
             }
-            if matches!(app.mode, Mode::Locating { .. }) {
-                wait = wait.min(1_000);
-            }
-            let Some(e) = api.event(wait) else { continue };
+            let e = api.event(wait);
+            app.messages(&mut msg, &mut motor, true);
+            let Some(e) = e else {
+                // a new minute: a location that turned a day old is asked for again
+                if wall(api).is_some() {
+                    app.ask_if_stale();
+                }
+                continue;
+            };
             let now = api.now();
             match e.kind {
                 BUTTON => break,
                 PAUSE => {
                     tap.cancel();
                     motor.off();
-                    // swiped away (or a popup): draw nothing, keep the card current until RESUME
+                    // swiped away (or a popup): draw nothing, ask nothing, keep the card current until RESUME
                     loop {
                         let plan = app.plan(&mut motor, false);
                         app.card(plan.as_ref());
                         let wait = plan.map_or(PAUSED_MAX_MS, |p| (p.left.max(1) as u32 - 1) * 60_000 + to_next_minute(api));
-                        match api.event(wait.min(PAUSED_MAX_MS)).map(|e| e.kind) {
+                        let e = api.event(wait.min(PAUSED_MAX_MS)).map(|e| e.kind);
+                        app.messages(&mut msg, &mut motor, false);
+                        match e {
                             Some(RESUME) => break,
-                            Some(BUTTON) => {
-                                if matches!(app.mode, Mode::Locating { .. }) {
-                                    api.gps(false);
-                                }
-                                return 0;
-                            }
+                            Some(BUTTON) => return 0,
                             _ => {}
                         }
                     }
-                    // the loader turned the GPS on again: a whole new try
-                    if let Mode::Locating { sats, .. } = app.mode {
-                        app.mode = Mode::Locating { since: api.now(), sats };
-                    }
+                    app.phone.resume(api.now());
+                    app.ask_if_stale();
                     unsafe { (*addr_of_mut!(VIEW)).invalidate() };
                 }
-                RESUME => unsafe { (*addr_of_mut!(VIEW)).invalidate() },
-                GPS => app.gps(&mut motor),
+                RESUME => {
+                    app.phone.resume(now);
+                    app.ask_if_stale();
+                    unsafe { (*addr_of_mut!(VIEW)).invalidate() }
+                }
                 CROWN if !app.page => {
                     let before = (app.mode, app.scroll);
                     app.crown(e.delta);
@@ -309,16 +319,13 @@ mod device {
                 TOUCH_DOWN if !app.page => tap.down(e.x as i32, e.y as i32, now),
                 TOUCH_UP if !app.page => {
                     if let Some((x, y)) = tap.up(now) {
-                        app.tap(x, y, now, &mut motor);
+                        app.tap(x, y, &mut motor);
                     }
                 }
                 _ => {}
             }
         }
         motor.off();
-        if matches!(app.mode, Mode::Locating { .. }) {
-            api.gps(false);
-        }
         let plan = app.plan(&mut motor, false);
         app.card(plan.as_ref());
         0

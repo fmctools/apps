@@ -14,13 +14,17 @@
 //! Main (menu)                         Page (next to the face)            Settings
 //!  y  44 "Asr in" (accent)             y  48 "Asr in" (accent)            y  44 "Settings" (tap: back)
 //!  y  70 countdown dots, pitch 8       y  76 countdown dots, pitch 9      y  96..376 five rows of 56,
-//!  y 150..354 six rows of 34:          y 160 "at 15:26"                        label left, value right,
+//!  y 150..342 six rows of 32:          y 160 "at 15:26"                        label left, value right,
 //!         name left, time right        y 200..320 the day's remaining          "-" value "+" to step
 //!         (next on a pill)                    times, rows of 40           right edge: the scroll bar
-//!  y 370 Hijri date, y 398 date        y 344 Hijri date, y 372 date
+//!  y 352 Hijri date, y 378 date        y 350 Hijri date, y 378 date
+//!  y 404 the town and its date         y 406 the town
+//!
+//! First run (no location yet) and "Update location": where the location comes from, what the phone said, Retry.
 //! ```
 
 use crate::model::{self, Location, Plan, Settings, HIGH_LAT_NAMES, HIJRI_MAX, METHOD_NAMES, NAMES, TUNE_MAX};
+use crate::phone::State;
 use crate::text::{countdown, hhmm, Text};
 use cmf_wp2_app::stock;
 use cmf_wp2_ui::color::Rgb;
@@ -35,7 +39,7 @@ pub const GREY: u16 = stock::GREY as u16;
 pub const ACCENT: u16 = stock::ACCENT as u16;
 pub const ROW_BG: u16 = stock::ROW_BG as u16;
 
-pub type Str = Text<24>;
+pub type Str = Text<48>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Align {
@@ -169,9 +173,7 @@ fn meet(a: Box4, b: Box4) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     FirstRun,
-    Locating,
-    Failed,
-    NoGps,
+    Phone,
     NoZone,
     Polar,
     Main,
@@ -287,7 +289,7 @@ pub const RIGHT_PILL: Box4 = (242, 290, 242 + PILL_W, 290 + PILL_H);
 fn pill(p: &mut Parts, b: Box4, c: u16, label: &str) {
     p.add(Part::Pill { x: b.0 as i16, y: b.1 as i16, w: (b.2 - b.0) as i16, h: (b.3 - b.1) as i16, c });
     // caps 14 px tall, 2 px below `y`
-    p.add(Part::centre((b.1 + b.3) / 2 - 9, WHITE, label));
+    p.add(Part::text((b.0 + b.2) / 2, (b.1 + b.3) / 2 - 9, Align::Centre, WHITE, label));
 }
 
 fn within(b: Box4, x: i32, y: i32) -> bool {
@@ -304,13 +306,14 @@ fn lines(p: &mut Parts, y: i32, c: u16, ls: &[&str]) {
 const CAPTION_Y: i32 = 44;
 const DOTS_Y: i32 = 70;
 const ROWS_Y: i32 = 150;
-const ROW_H: i32 = 34;
+const ROW_H: i32 = 32;
 const NAME_X: i32 = 124;
 const TIME_R: i32 = 342;
 const ROW_X0: i32 = 98;
 const ROW_X1: i32 = 368;
-const HIJRI_Y: i32 = 370;
-const DATE_Y: i32 = 398;
+const HIJRI_Y: i32 = 352;
+const DATE_Y: i32 = 378;
+const STATUS_Y: i32 = 404;
 // page
 const PAGE_CAPTION_Y: i32 = 48;
 const PAGE_DOTS_Y: i32 = 76;
@@ -320,6 +323,10 @@ const PAGE_ROW_H: i32 = 36;
 const PAGE_ROWS: usize = 4;
 const PAGE_HIJRI_Y: i32 = 350;
 const PAGE_DATE_Y: i32 = 378;
+const PAGE_PLACE_Y: i32 = 406;
+/// Widest the town may be on the page, the main screen's status line and the settings.
+const PAGE_PLACE_W: i32 = 200;
+const STATUS_W: i32 = 236;
 
 /// The countdown's pitch: as big as fits ("11:20" is a figure wider).
 fn pitch(s: &str, big: i32) -> i32 {
@@ -363,6 +370,69 @@ pub fn short_date(days: i64) -> Str {
     t
 }
 
+/// "5 Dec".
+pub fn day_month(days: i64) -> Str {
+    let (_, m, d) = crate::astro::civil_from_days(days);
+    let mut t = Str::new();
+    t.num(d, 1).push(" ").push(MONTHS[m as usize - 1]);
+    t
+}
+
+/// `name` and `tail`, the name cut with "…" so that both are at most `w` px wide.
+pub fn fit(name: &str, tail: &str, w: i32) -> Str {
+    let mut t = Str::new();
+    if font::width(name) + font::width(tail) <= w {
+        t.push(name).push(tail);
+        return t;
+    }
+    let room = w - font::width(tail) - font::width("\u{2026}");
+    let mut used = 0;
+    for ch in name.chars() {
+        used += font::advance(ch);
+        if used > room {
+            break;
+        }
+        let mut b = [0u8; 4];
+        t.push(ch.encode_utf8(&mut b));
+    }
+    let cut = Str::from(t.as_str().trim_end());
+    let mut t = cut;
+    t.push("\u{2026}").push(tail);
+    t
+}
+
+/// The main screen's last line: where the location is and since when, or what the phone said. "Cairo · 1 Dec",
+/// "From phone · 1 Dec" for a town without a name the font draws.
+pub fn status_line(loc: &Location, st: State) -> (Str, u16) {
+    let name = loc.place.as_str();
+    let mut tail = Str::from(" \u{b7} ");
+    let head = match st {
+        State::Ask => return (Str::from("Allow on your phone"), ACCENT),
+        State::Denied => return (Str::from("Off in Companion"), ACCENT),
+        State::NoPhone if !name.is_empty() => {
+            tail.push("no phone");
+            name
+        }
+        State::Unavailable if !name.is_empty() => {
+            tail.push("no fix");
+            name
+        }
+        State::NoPhone => {
+            tail.push("saved ").push(day_month(loc.set_day()).as_str());
+            "No phone"
+        }
+        State::Unavailable => {
+            tail.push("saved ").push(day_month(loc.set_day()).as_str());
+            "No fix"
+        }
+        State::Idle | State::Asking | State::Ok => {
+            tail.push(day_month(loc.set_day()).as_str());
+            if name.is_empty() { "From phone" } else { name }
+        }
+    };
+    (fit(head, tail.as_str(), STATUS_W), GREY)
+}
+
 /// "16 Ramadan 1447".
 pub fn hijri_line(s: &Settings, days: i64) -> Str {
     let (y, m, d) = model::hijri_of(s, days);
@@ -372,7 +442,7 @@ pub fn hijri_line(s: &Settings, days: i64) -> Str {
 }
 
 /// The menu app's main screen.
-pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64) {
+pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &Location, st: State) {
     p.start(Screen::Main);
     p.add(Part::centre(CAPTION_Y, ACCENT, caption(&plan.next).as_str()));
     let cd = countdown(plan.left);
@@ -388,10 +458,12 @@ pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64) {
     let day = today + plan.list_day as i64;
     p.add(Part::centre(HIJRI_Y, WHITE, hijri_line(s, day).as_str()));
     p.add(Part::centre(DATE_Y, GREY, date_line(day, plan.list_day).as_str()));
+    let (t, c) = status_line(loc, st);
+    p.add(Part::centre(STATUS_Y, c, t.as_str()));
 }
 
-/// The page next to the watch face: the next prayer and its countdown, the day's times still to come.
-pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64) {
+/// The page next to the watch face: the next prayer and its countdown, the day's times still to come, the town.
+pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &Location) {
     p.start(Screen::Page);
     p.add(Part::centre(PAGE_CAPTION_Y, ACCENT, caption(&plan.next).as_str()));
     let cd = countdown(plan.left);
@@ -417,12 +489,13 @@ pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64) {
     let day = today + plan.list_day as i64;
     p.add(Part::centre(PAGE_HIJRI_Y, WHITE, hijri_line(s, day).as_str()));
     p.add(Part::centre(PAGE_DATE_Y, GREY, date_line(day, plan.list_day).as_str()));
+    p.add(Part::centre(PAGE_PLACE_Y, GREY, fit(loc.place.as_str(), "", PAGE_PLACE_W).as_str()));
 }
 
-/// Why the page has no times: no location, no time zone, no sunrise.
+/// Why the page has no times: no location (and what the phone said), no time zone, no sunrise.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Missing {
-    Location,
+    Location(State),
     Zone,
     Sun,
 }
@@ -431,44 +504,50 @@ pub fn page_empty(p: &mut Parts, why: Missing) {
     p.start(Screen::PageEmpty);
     p.add(Part::centre(150, ACCENT, "Prayer Times"));
     let ls: &[&str] = match why {
-        Missing::Location => &["Open it from Apps", "to set your location"],
+        Missing::Location(_) => &["The location comes", "from your phone"],
         Missing::Zone => &["Set the time zone", "from your phone"],
         Missing::Sun => &["No sunrise or sunset", "here today"],
     };
     lines(p, 200, WHITE, ls);
+    if let Missing::Location(st) = why {
+        let (head, c, _) = phone_says(st);
+        p.add(Part::centre(270, c, head));
+    }
 }
 
-pub fn first_run(p: &mut Parts) {
+/// What the phone said: a headline, its colour, and what to do.
+fn phone_says(st: State) -> (&'static str, u16, [&'static str; 2]) {
+    match st {
+        State::Idle | State::Asking | State::Ok => ("Asking your phone\u{2026}", WHITE, ["", ""]),
+        State::Ask => ("Allow on your phone", ACCENT, ["Location for Prayer Times", "in FMC Companion"]),
+        State::Denied => ("Off in Companion", ACCENT, ["Turn it on in FMC Companion", "> Apps > Prayer Times"]),
+        State::NoPhone => ("No phone", WHITE, ["Open FMC Companion on", "your phone, near the watch"]),
+        State::Unavailable => ("No location on the phone", WHITE, ["Turn on location", "on your phone"]),
+    }
+}
+
+/// Where the location comes from and what the phone said; the pills are the caller's.
+fn phone_parts(p: &mut Parts, title: &str, st: State) {
+    p.add(Part::centre(60, ACCENT, title));
+    lines(p, 100, WHITE, &["Your location comes from", "your phone, through", "FMC Companion."]);
+    let (head, c, more) = phone_says(st);
+    p.add(Part::centre(196, c, head));
+    lines(p, 224, GREY, &more);
+}
+
+/// No location yet: it is being asked for. Retry asks again.
+pub fn first_run(p: &mut Parts, st: State) {
     p.start(Screen::FirstRun);
-    p.add(Part::centre(70, ACCENT, "Prayer Times"));
-    lines(p, 124, WHITE, &["Find your location once", "with the watch's GPS."]);
-    lines(p, 190, GREY, &["It stays on the watch.", "Best outdoors."]);
-    pill(p, ONE_PILL, ACCENT, "Locate");
+    phone_parts(p, "Prayer Times", st);
+    pill(p, ONE_PILL, if st == State::Asking { ROW_BG } else { ACCENT }, "Retry");
 }
 
-pub fn locating(p: &mut Parts, sats: u8) {
-    p.start(Screen::Locating);
-    p.add(Part::centre(120, WHITE, "Finding location\u{2026}"));
-    let mut t = Str::new();
-    t.num(sats as u32, 1).push(if sats == 1 { " satellite" } else { " satellites" });
-    p.add(Part::centre(160, GREY, t.as_str()));
-    p.add(Part::centre(200, GREY, "Outdoors, open sky"));
-    pill(p, ONE_PILL, ROW_BG, "Cancel");
-}
-
-pub fn failed(p: &mut Parts) {
-    p.start(Screen::Failed);
-    p.add(Part::centre(120, WHITE, "No GPS fix"));
-    lines(p, 164, GREY, &["Go outdoors, away from", "buildings, and try again"]);
+/// "Update location" from the settings: Back, Retry.
+pub fn phone_screen(p: &mut Parts, st: State) {
+    p.start(Screen::Phone);
+    phone_parts(p, "Location", st);
     pill(p, LEFT_PILL, ROW_BG, "Back");
-    pill(p, RIGHT_PILL, ACCENT, "Retry");
-}
-
-pub fn no_gps(p: &mut Parts) {
-    p.start(Screen::NoGps);
-    p.add(Part::centre(120, ACCENT, "GPS unavailable"));
-    lines(p, 164, GREY, &["Needs the App Loader", "of 2026-11-19 or later"]);
-    pill(p, ONE_PILL, ROW_BG, "Back");
+    pill(p, RIGHT_PILL, if st == State::Asking { ROW_BG } else { ACCENT }, "Retry");
 }
 
 pub fn no_zone(p: &mut Parts) {
@@ -495,11 +574,12 @@ pub enum Row {
     Hijri,
     Tune(usize),
     Location,
-    Located,
-    Locate,
+    Place,
+    Updated,
+    Update,
 }
 
-pub const ROWS: [Row; 13] = [
+pub const ROWS: [Row; 14] = [
     Row::Method,
     Row::Asr,
     Row::HighLat,
@@ -511,8 +591,9 @@ pub const ROWS: [Row; 13] = [
     Row::Tune(4),
     Row::Tune(5),
     Row::Location,
-    Row::Located,
-    Row::Locate,
+    Row::Place,
+    Row::Updated,
+    Row::Update,
 ];
 pub const VISIBLE: usize = 5;
 pub const MAX_SCROLL: usize = ROWS.len() - VISIBLE;
@@ -540,9 +621,15 @@ fn label(r: Row) -> &'static str {
         Row::Hijri => "Hijri",
         Row::Tune(i) => NAMES[i],
         Row::Location => "Location",
-        Row::Located => "Found",
-        Row::Locate => "Locate again",
+        Row::Place => "Town",
+        Row::Updated => "Updated",
+        Row::Update => "Update location",
     }
+}
+
+/// How wide the town may be on its settings row: from after its label to the right edge.
+fn place_room() -> i32 {
+    VALUE_R - (LABEL_X + font::width(label(Row::Place)) + 16)
 }
 
 fn step_text(v: i8, one: &str, many: &str) -> Str {
@@ -558,7 +645,7 @@ pub fn settings_screen(p: &mut Parts, s: &Settings, loc: Option<&Location>, scro
         let r = ROWS[(scroll + k).min(ROWS.len() - 1)];
         let y = SET_TOP + k as i32 * SET_H;
         let ty = y + (SET_H - 14) / 2 - 2;
-        if r == Row::Locate {
+        if r == Row::Update {
             let b = (C - 110, y + 6, C + 110, y + SET_H - 6);
             p.add(Part::Pill { x: b.0 as i16, y: b.1 as i16, w: (b.2 - b.0) as i16, h: (b.3 - b.1) as i16, c: ROW_BG });
             p.add(Part::centre(ty, WHITE, label(r)));
@@ -588,8 +675,12 @@ pub fn settings_screen(p: &mut Parts, s: &Settings, loc: Option<&Location>, scro
             Row::Hijri => step(step_text(s.hijri, " day", " days")),
             Row::Tune(i) => step(step_text(s.tune[i], " min", " min")),
             Row::Location => value(loc.map_or(Str::from("Not set"), |l| l.text()).as_str()),
-            Row::Located => value(loc.map_or(Str::from("-"), |l| short_date(l.set_days as i64)).as_str()),
-            Row::Locate => unreachable!(),
+            Row::Place => value(match loc {
+                Some(l) if !l.place.as_str().is_empty() => fit(l.place.as_str(), "", place_room()),
+                _ => Str::from("-"),
+            }.as_str()),
+            Row::Updated => value(loc.map_or(Str::from("-"), |l| short_date(l.set_day())).as_str()),
+            Row::Update => unreachable!(),
         };
         for q in parts {
             p.add(q);
@@ -607,7 +698,8 @@ pub enum SetHit {
     Cycle(Row),
     /// One step down or up.
     Step(Row, i8),
-    Locate,
+    /// Ask the phone for the location now.
+    Update,
 }
 
 pub fn settings_hit(scroll: usize, x: i32, y: i32) -> SetHit {
@@ -622,7 +714,7 @@ pub fn settings_hit(scroll: usize, x: i32, y: i32) -> SetHit {
     match r {
         Row::Method | Row::Asr | Row::HighLat => SetHit::Cycle(r),
         Row::Hijri | Row::Tune(_) if x >= STEP_FROM => SetHit::Step(r, if x < VALUE_CX { -1 } else { 1 }),
-        Row::Locate => SetHit::Locate,
+        Row::Update => SetHit::Update,
         _ => SetHit::Nothing,
     }
 }
