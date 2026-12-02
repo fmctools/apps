@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Trip Computer"
+summary = "A GPS speedometer and trip computer on the watch's own GPS, with a page next to the face and a widget"
+version = "0.1.0"
+author = "Ziyad Eslam"
+screenshots = ["shots/speed.png", "shots/details.png", "shots/page.png"]
