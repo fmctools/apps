@@ -17,8 +17,11 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`calendar`](apps/calendar) | A month with the phone's events as dots, a page next to the face and a widget card (needs FMC Companion) |
 | [`reminders`](apps/reminders) | The iPhone's open reminders: overdue, today, later; tick one off with a tap, and a widget card (needs FMC Companion on an iPhone) |
 | [`weather`](apps/weather) | Now, the next hours and the week ahead, in stock LVGL parts; a page next to the face and a widget card by the hour (needs FMC Companion) |
+| [`markets`](apps/markets) | Stock indices and Bitcoin, Ethereum and Solana prices with the day's change; a page next to the face and a widget card for the pinned one (needs FMC Companion) |
 | [`ha-remote`](apps/ha-remote) | Up to five Home Assistant light and group toggles with an Android companion |
 | [`metrolist`](apps/metrolist) | Browse and play your Metrolist (YouTube Music) library, and control the phone's playback; the [Android companion](https://github.com/krtkygpta/metrolist/releases/latest) carries the link |
+| [`trip-computer`](apps/trip-computer) | A GPS speedometer and trip computer on the watch's own GPS: speed, distance, moving time, average, top speed and ascent; a page next to the face and a widget card |
+| [`connect-four`](apps/connect-four) | Connect Four against a negamax bot on three levels: tap a column to drop a disc |
 
 ## Make your own app
 

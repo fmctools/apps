@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Connect Four"
+summary = "Drop discs, line up four. Play a negamax bot on three levels"
+version = "0.1.0"
+author = "Ziyad Eslam"
+screenshots = ["shots/menu.png", "shots/playing.png", "shots/won.png", "shots/result.png"]
