@@ -22,5 +22,3 @@ Watch Replies is not a permanent message archive or a backup of your chat apps. 
 - The **Watch Menu Android app** must be installed on your phone: [Download Watch Menu 1.2.0](https://github.com/abdalrahmanmamdouh2004-svg/watch-menu/releases/tag/1.2.0).
 - A CMF Watch Pro 2 with the latest compatible patched firmware batch.
 - The App Loader update dated **November 30, 2026, or newer**.
-- The watch paired with your phone, with Bluetooth enabled and notification access granted to Watch Menu in Android settings.
-- **Android 13 or newer** and microphone permission are required for watch-microphone dictation. Speech recognition must also be available on the phone.
