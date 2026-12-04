@@ -1,5 +1,0 @@
-name = "Music Controller"
-summary = "Track artwork, details, and music controls"
-version = "0.2.0"
-author = "CMF Tech Community"
-screenshots = ["shots/playing.png", "shots/waiting.png"]
