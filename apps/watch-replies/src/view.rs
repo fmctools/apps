@@ -803,7 +803,7 @@ pub fn bar(s: &mut impl Surface, m: &Model, text: &[u8], listening: bool, voice_
 /// The same when the caret is at `cur`: the suggestions go with the word before it.
 pub fn bar_cur(s: &mut impl Surface, m: &Model, text: &[u8], cur: usize, listening: bool, voice_error: bool) {
     s.rect(60, BAR_Y - 2, SIZE - 120, BAR_H + 4, 0);
-    let wide = listening && text.is_empty(); // recording: the red button stretches over the quick replies
+    let wide = listening; // recording: the red button stretches over the quick replies (and the suggestions)
     // The unused arrow tile is removed; suggestions use the reclaimed horizontal space.
     if !wide {
         let (items, k) = m.items(&text[..cur.min(text.len())]);
@@ -814,8 +814,8 @@ pub fn bar_cur(s: &mut impl Surface, m: &Model, text: &[u8], cur: usize, listeni
         }
     }
     // One action slot inside the keyboard: microphone while empty, blue send arrow once text exists.
-    let on = !text.is_empty();
-    let face = if on { BLUE_LIGHT } else if listening { RED } else { CHIP };
+    let on = !text.is_empty() && !listening;
+    let face = if listening { RED } else if on { BLUE_LIGHT } else { CHIP };
     if wide {
         pill(s, WIDE_X, BAR_Y - 5, SEND_X + 84 - WIDE_X, BAR_H + 10, face);
         centred(s, &B, (WIDE_X + SEND_X) / 2, BAR_Y + 31, "Recording", SEND_X - WIDE_X - 20, WHITE, face);

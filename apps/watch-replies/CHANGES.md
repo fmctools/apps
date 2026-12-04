@@ -1,4 +1,5 @@
 ## Next
+- Word suggestions and next-word hints no longer live in the app: they are word packs (`packs/*.pack`, built by `fonts/mkpacks.py`), small files the phone sends to the watch and keeps in step with the chosen keyboards (English always, Arabic when it is Keyboard 1 or 2). A pack that is not wanted any more is deleted from the watch. Needs the loader of 2026-11-21 or later (app files); without it there are no suggestions, the quick replies still show.
 - A long message now comes whole (up to 400 bytes) and shows folded to 4 lines with an underlined "Show more"; tapping it opens all of it, with "Show less" at the end. The phone sends the rest in `r1M` pieces.
 - The pin sign on a pinned chat is smaller (19 x 26).
 - Hindi glyphs are back. To make room the small name font is gone (names use the normal font) and the test page is not in this version.

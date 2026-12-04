@@ -15,6 +15,8 @@
 //!   `r1U` id app hh mm nlen name msg  quiet update for the conversation currently open; does not move its inbox card
 //!   `r1S` state                   dictation state: 0 ready, 1 listening, 2 error
 //!   `r1T` flags text              recognized UTF-8 text; flags bit 7 = last piece, bits 0..3 = piece number
+//!   `r1P` lang flags seq data     a piece of word pack `lang` (0 English, 1 Arabic; see words.rs): `flags` 1 = first (replaces
+//!                                 the file), 2 = delete the pack, 4 = last; `seq` counts the pieces from 0; up to 122 bytes of data
 //! Watch -> phone:
 //!   `r1h` version                 hello: the app is open (repeated until the phone answers)
 //!   `r1x` id flags text           a reply for chat `id`; `flags` bit 7 = the last piece, bits 0..3 = the piece number
@@ -23,6 +25,8 @@
 //!                                 `r1m`) follows the last of them
 //!   `r1a` seq block               8 kHz speech: one IMA ADPCM block of 240 samples (`stream.rs`); `seq` counts from 0
 //!   `r1f` id                      heartbeat: conversation `id` is open (0 = inbox / no focused chat)
+//!   `r1k` ver_en ver_ar           the version of each word pack on the watch (0 = none), after the phone's first message and
+//!                                 after a pack arrives or is deleted
 //!   `r1z`                         app is closing; clear the focused conversation immediately
 //!                                 (0 first); the pieces are `CHUNK` bytes of text each
 

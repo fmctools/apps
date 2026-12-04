@@ -164,14 +164,16 @@ mod device {
             &self.text[..self.len]
         }
 
-        /// Replaces the empty draft with a completed speech-recognition result, preserving UTF-8.
+        /// Puts a completed speech-recognition result in at the caret (a space first when it follows a word), preserving UTF-8.
         fn replace(&mut self, input: &[u8]) {
-            let cap = input.len().min(REPLY_MAX);
+            if self.cur > 0 && self.text[self.cur - 1] != b' ' && self.splice(self.cur, self.cur, b" ") {
+                self.cur += 1;
+            }
+            let cap = input.len().min(REPLY_MAX - self.len);
             let n = (0..=cap).rev().find(|&i| core::str::from_utf8(&input[..i]).is_ok()).unwrap_or(0);
-            self.text[..n].copy_from_slice(&input[..n]);
-            self.len = n;
-            self.cur = n;
-            self.vs = 0;
+            if self.splice(self.cur, self.cur, &input[..n]) {
+                self.cur += n;
+            }
             self.show_caret();
         }
 
@@ -236,6 +238,7 @@ mod device {
         let mut dirty = true;
         let mut drawn_end = 0u32;
         let mut hello_at: Option<u32> = None;
+        let mut packs_told = false; // the phone knows which word packs are on the watch
         let mut tries = 0u32;
         let mut touch0: Option<(u32, i32, i32)> = None;
         let mut card_down: Option<usize> = None;
@@ -252,6 +255,8 @@ mod device {
         let mut voice_error = false;
         let mut voice_parts = [0u8; REPLY_MAX];
         let mut voice_len = 0usize;
+        let mut live_at = 0usize; // where the live words of the dictation start in the draft
+        let mut live_len = 0usize; // how many bytes of the draft are live words (they are replaced by the next ones)
         let mut voice_next = 0u8;
         let mut target: Option<Target> = None;
         let mut until: Option<u32> = None; // when a status page ends (Sent, Failed) or a reply times out (Sending)
@@ -271,6 +276,10 @@ mod device {
                 api.send(&proto::hello()); // -107 while the phone is not listening: asked again
                 hello_at = Some(now);
                 tries += 1;
+            }
+            // which word packs the watch has (see words.rs): the phone sends what is missing and removes what is not wanted
+            if m.heard && !packs_told {
+                packs_told = api.send(&crate::words::report()) >= 0;
             }
             if stream.running() {
                 match stream.service(api) {
@@ -664,7 +673,8 @@ mod device {
                                         d.shift = false;
                                         dirty = true; // the keys change case too
                                     }
-                                    Some(Target::Send) if d.len == 0 => {
+                                    Some(Target::Send) if d.len == 0 || voice_listening || held >= crate::gesture::HOLD_MS => {
+                                        // an empty draft, a recording in progress, or a long press on send: start / stop the dictation
                                         if voice_listening && stream.running() {
                                             // second tap: the last audio goes out first, then the stop message
                                             stream.request_stop();
@@ -731,7 +741,7 @@ mod device {
                             return 0;
                         }
                         // messages were refused meanwhile: ask for everything again
-                        (m.heard, hello_at, tries, dirty) = (false, None, 0, true);
+                        (m.heard, hello_at, tries, dirty, packs_told) = (false, None, 0, true, false);
                     }
                     _ => {}
                 }
@@ -739,10 +749,20 @@ mod device {
             }
             let mut buf = [0u8; MSG_MAX];
             while let Some(msg) = api.recv(&mut buf) {
+                // A piece of a word pack goes to the watch's storage; when the pack is whole the phone hears what the watch has.
+                if msg.starts_with(b"r1P") {
+                    m.heard = true;
+                    if crate::words::receive(api, &msg[3..]) {
+                        packs_told = false;
+                    }
+                    tries = 0;
+                    continue;
+                }
                 // Voice state and text are small r1 protocol messages, separate from chat updates.
                 if msg.len() >= 4 && msg.starts_with(b"r1S") {
                     voice_listening = msg[3] == 1;
                     voice_error = msg[3] == 2;
+                    if msg[3] == 1 { live_len = 0; } // a new dictation starts: the words already in the draft stay (the final text of the last one may still be on its way, so the end of a dictation does not clear this)
                     if msg[3] != 1 {
                         stream.close(api); // the phone is done (or failed): the mic is no longer needed
                     }
@@ -753,6 +773,7 @@ mod device {
                 if msg.len() >= 4 && msg.starts_with(b"r1T") {
                     if screen == Screen::Keyboard {
                         let flags = msg[3];
+                        let partial = flags & 0x40 != 0; // live words while the person still talks, not the final text
                         let index = flags & 15;
                         if index == 0 { voice_len = 0; voice_next = 0; }
                         let part = &msg[4..];
@@ -761,10 +782,22 @@ mod device {
                             voice_len += part.len();
                             voice_next = voice_next.wrapping_add(1);
                             if flags & 0x80 != 0 {
-                                stream.close(api);
+                                if !partial {
+                                    stream.close(api);
+                                }
+                                // the words of the last update come out of the draft, the new ones go in (at the caret)
+                                if live_len > 0 && live_at + live_len <= d.len {
+                                    d.splice(live_at, live_at + live_len, &[]);
+                                    d.cur = live_at;
+                                } else {
+                                    live_at = d.cur;
+                                }
                                 d.replace(&voice_parts[..voice_len]);
+                                live_len = if partial { d.cur - live_at } else { 0 };
                                 d.shift = d.page == Page::Letters && keys::sentence_start(d.head());
-                                voice_listening = false;
+                                if !partial {
+                                    voice_listening = false;
+                                }
                                 voice_error = false;
                                 voice_len = 0;
                                 voice_next = 0;
