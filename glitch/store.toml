@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Glitch"
+summary = "Six round-screen games in one app: Dino Runner, Snake, Spin the Bottle, Dice, 2048, Tic Tac Toe"
+version = "0.2.0"
+author = "X0D4N"
+screenshots = ["shots/hub.png", "shots/dino.png", "shots/snake.png", "shots/bottle.png", "shots/dice.png", "shots/2048.png", "shots/tictactoe.png", "shots/tictactoe_win.png"]
