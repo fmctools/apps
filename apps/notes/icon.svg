@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <defs>
+    <linearGradient id="bg" x1="0.15" y1="0.05" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="#FFD84D"/>
+      <stop offset="0.52" stop-color="#FFB11A"/>
+      <stop offset="1" stop-color="#F27A0A"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.32" cy="0.18" r="0.75">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.34"/>
+      <stop offset="0.6" stop-color="#fff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="1.8" stdDeviation="1.6" flood-color="#7A3400" flood-opacity="0.32"/>
+    </filter>
+  </defs>
+
+  <!-- Stock circular badge with sheen and rim -->
+  <circle cx="48" cy="48" r="48" fill="url(#bg)"/>
+  <circle cx="48" cy="48" r="48" fill="url(#sheen)"/>
+  <circle cx="48" cy="48" r="47" fill="none" stroke="#fff" stroke-opacity="0.18" stroke-width="2"/>
+
+  <!-- Sticky note glyph with folded bottom-right corner -->
+  <g filter="url(#shadow)">
+    <!-- Main note sheet -->
+    <path d="M31 25 H65 A6 6 0 0 1 71 31 V55 L55 71 H31 A6 6 0 0 1 25 65 V31 A6 6 0 0 1 31 25 Z" fill="#FFFFFF"/>
+    <!-- Folded corner flap -->
+    <path d="M55 71 V59 A4 4 0 0 1 59 55 H71 Z" fill="#FFE09A"/>
+    <!-- Note text lines -->
+    <g stroke="#F59312" stroke-width="3.6" stroke-linecap="round">
+      <line x1="34" y1="38" x2="61" y2="38"/>
+      <line x1="34" y1="48" x2="59" y2="48"/>
+      <line x1="34" y1="58" x2="48" y2="58"/>
+    </g>
+  </g>
+</svg>
