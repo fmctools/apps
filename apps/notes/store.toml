@@ -3,8 +3,8 @@ summary = "A Notes application for the CMF Watch Pro 2"
 version = "0.3.1"
 author = "randomperson32"
 screenshots = [
-    "app/screenshot/home.png",
-    "app/screenshot/edit.png",
-    "app/screenshot/keyboard.png",
-    "app/screenshot/lists.png"
+    "screenshot/home.png",
+    "screenshot/edit.png",
+    "screenshot/keyboard.png",
+    "screenshot/lists.png"
 ]
