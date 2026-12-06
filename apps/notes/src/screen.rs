@@ -10,8 +10,9 @@
 //!   only (never auto-capitalizes) and in-place preview updates.
 
 use crate::model::{
-    floor_char_boundary, Filter, Model, Note, NoteColor, NoteKind, Settings, StrBuf, UiPalette,
-    APP_VERSION, BLOB_MAX, MAX_CHECK_ITEMS, MAX_NOTES, MAX_TEMPLATES,
+    floor_char_boundary, format_time, trim_ascii, Filter, Model, Note, NoteColor, NoteKind,
+    Settings, StrBuf, UiPalette, APP_VERSION, BLOB_MAX, MAX_CHECK_ITEMS, MAX_LABELS, MAX_NOTES,
+    MAX_TEMPLATES,
 };
 use cmf_wp2_app::lv::*;
 use cmf_wp2_app::stock::{self, BLACK, CIRCLE, PRESSED, SCREEN, WHITE};
@@ -30,8 +31,8 @@ const CARD_W: i32 = 388;
 const CARD_R: i32 = 28;
 const HOME_CARD_H: i32 = 104;
 const CHECK_ROW_H: i32 = 76;
-/// LVGL handle table holds at most 128 live objects; 20 cards * 5 objs (worst-case all pinned) + 21 chrome = 121 < 128.
-pub const MAX_VISIBLE_CARDS: usize = 20;
+/// LVGL handle table holds at most 128 live objects; 18 cards * 5 objs (worst-case all pinned) + 30 chrome = 120 < 128.
+pub const MAX_VISIBLE_CARDS: usize = 18;
 
 // Muscle-memory QWERTY keyboard — 32 keys, every corner strictly inside the 466 px round screen.
 // Row 2 has Shift on left and Backspace right next to 'm'; Row 3 has [123] [.] [SPACE] [Save].
@@ -62,8 +63,116 @@ const ROW2_SYM: &[u8; 7] = b".,?!'+=";
 
 pub type Flush<'a> = dyn FnMut(&mut Batch) -> Result<(), LvError> + 'a;
 
+#[inline(never)]
 fn room(b: &mut Batch, flush: &mut Flush) -> Result<(), LvError> {
     if b.bytes().len() + GROUP > BUF { flush(b) } else { Ok(()) }
+}
+
+/// Applies `(Prop, value)` pairs at selector `0` in one tight loop (saves call-site code size).
+#[inline(never)]
+fn styles(b: &mut Batch, obj: Obj, list: &[(Prop, i32)]) -> Result<(), LvError> {
+    for &(p, v) in list {
+        b.style(obj, p, 0, v)?;
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn clear_pad(b: &mut Batch, obj: Obj) -> Result<(), LvError> {
+    styles(
+        b,
+        obj,
+        &[(Prop::PadTop, 0), (Prop::PadBottom, 0), (Prop::PadLeft, 0), (Prop::PadRight, 0)],
+    )
+}
+
+#[inline(never)]
+fn no_interact(b: &mut Batch, obj: Obj) -> Result<(), LvError> {
+    b.flags(obj, &[], &[Flag::Clickable, Flag::Scrollable])
+}
+
+#[inline(never)]
+fn clickable(b: &mut Batch, obj: Obj) -> Result<(), LvError> {
+    b.flags(obj, &[], &[Flag::Scrollable])?;
+    b.events(obj, &[Ev::Clicked])
+}
+
+#[inline(never)]
+fn solid_box(
+    b: &mut Batch,
+    parent: Obj,
+    w: i32,
+    h: i32,
+    bg: i32,
+    radius: i32,
+) -> Result<Obj, LvError> {
+    let o = b.create(Class::Obj, parent)?;
+    b.size(o, w, h)?;
+    styles(b, o, &[(Prop::BgColor, bg), (Prop::BgOpa, 255), (Prop::Radius, radius), (Prop::BorderWidth, 0)])?;
+    Ok(o)
+}
+
+#[inline(never)]
+fn press_box(
+    b: &mut Batch,
+    parent: Obj,
+    w: i32,
+    h: i32,
+    bg: i32,
+    pressed: i32,
+    radius: i32,
+) -> Result<Obj, LvError> {
+    let o = solid_box(b, parent, w, h, bg, radius)?;
+    b.style(o, Prop::BgColor, PRESSED, pressed)?;
+    b.style(o, Prop::BgOpa, PRESSED, 255)?;
+    clear_pad(b, o)?;
+    clickable(b, o)?;
+    Ok(o)
+}
+
+#[inline(never)]
+fn make_label(
+    b: &mut Batch,
+    parent: Obj,
+    font: u8,
+    color: i32,
+    text: &str,
+) -> Result<Obj, LvError> {
+    let l = b.create(Class::Label, parent)?;
+    styles(b, l, &[(Prop::TextFont, font as i32), (Prop::TextColor, color)])?;
+    b.text(l, text)?;
+    no_interact(b, l)?;
+    Ok(l)
+}
+
+#[inline(never)]
+fn centered_msg(
+    b: &mut Batch,
+    parent: Obj,
+    w: i32,
+    font: u8,
+    color: i32,
+    pad_top: i32,
+    wrap: bool,
+    text: &str,
+) -> Result<Obj, LvError> {
+    let l = b.create(Class::Label, parent)?;
+    b.size(l, w, CONTENT)?;
+    if wrap {
+        b.long_mode(l, LongMode::Wrap)?;
+    }
+    styles(
+        b,
+        l,
+        &[
+            (Prop::TextFont, font as i32),
+            (Prop::TextAlign, 2),
+            (Prop::TextColor, color),
+            (Prop::PadTop, pad_top),
+        ],
+    )?;
+    b.text(l, text)?;
+    Ok(l)
 }
 
 /// Opens the fonts in a batch of their own.
@@ -79,22 +188,26 @@ pub fn theme(b: &mut Batch) -> Result<(), LvError> {
 }
 
 /// Deletes a screen root and all of its children (and scroll bar).
+#[inline(never)]
 pub fn leave(b: &mut Batch, root: Obj) -> Result<(), LvError> {
     if root != ROOT { b.del(root) } else { Ok(()) }
 }
 
 /// Creates a hidden full-screen scrollable flex column (crown-scrollable with round scroll bar).
+#[inline(never)]
 fn scroll_root(b: &mut Batch, pal: UiPalette) -> Result<Obj, LvError> {
-    let page = b.create(Class::Obj, ROOT)?;
-    b.size(page, SCREEN, SCREEN)?;
-    for p in [Prop::PadLeft, Prop::PadRight, Prop::BorderWidth, Prop::Radius] {
-        b.style(page, p, 0, 0)?;
-    }
-    b.style(page, Prop::BgColor, 0, pal.bg)?;
-    b.style(page, Prop::BgOpa, 0, 255)?;
-    b.style(page, Prop::PadTop, 0, stock::TITLE_Y)?;
-    b.style(page, Prop::PadBottom, 0, 148)?;
-    b.style(page, Prop::PadRow, 0, 10)?;
+    let page = solid_box(b, ROOT, SCREEN, SCREEN, pal.bg, 0)?;
+    styles(
+        b,
+        page,
+        &[
+            (Prop::PadLeft, 0),
+            (Prop::PadRight, 0),
+            (Prop::PadTop, stock::TITLE_Y),
+            (Prop::PadBottom, 148),
+            (Prop::PadRow, 10),
+        ],
+    )?;
     b.flex(page, Flow::Column, FlexAlign::Start, FlexAlign::Center, FlexAlign::Center)?;
     b.flags(page, &[Flag::Hidden, Flag::Scrollable], &[])?;
     b.scroll_bar(page)?;
@@ -103,34 +216,24 @@ fn scroll_root(b: &mut Batch, pal: UiPalette) -> Result<Obj, LvError> {
 }
 
 /// Creates a hidden full-screen non-scrollable container (for keyboard / color / confirm).
+#[inline(never)]
 fn fixed_root(b: &mut Batch, pal: UiPalette) -> Result<Obj, LvError> {
-    let page = b.create(Class::Obj, ROOT)?;
-    b.size(page, SCREEN, SCREEN)?;
-    for p in [
-        Prop::PadTop,
-        Prop::PadBottom,
-        Prop::PadLeft,
-        Prop::PadRight,
-        Prop::BorderWidth,
-        Prop::Radius,
-    ] {
-        b.style(page, p, 0, 0)?;
-    }
-    b.style(page, Prop::BgColor, 0, pal.bg)?;
-    b.style(page, Prop::BgOpa, 0, 255)?;
+    let page = solid_box(b, ROOT, SCREEN, SCREEN, pal.bg, 0)?;
+    clear_pad(b, page)?;
     b.flags(page, &[Flag::Hidden], &[Flag::Scrollable])?;
     Ok(page)
 }
 
+#[inline(never)]
 fn page_title(b: &mut Batch, parent: Obj, text: &str, color: i32) -> Result<Obj, LvError> {
     let l = b.create(Class::Label, parent)?;
     b.size(l, 320, 40)?;
-    b.style(l, Prop::TextAlign, 0, 2)?;
-    b.style(l, Prop::TextColor, 0, color)?;
+    styles(b, l, &[(Prop::TextAlign, 2), (Prop::TextColor, color)])?;
     b.text(l, text)?;
     Ok(l)
 }
 
+#[inline(never)]
 fn pill_btn(
     b: &mut Batch,
     parent: Obj,
@@ -144,109 +247,89 @@ fn pill_btn(
 ) -> Result<(Obj, Obj), LvError> {
     let btn = b.create(Class::Btn, parent)?;
     b.size(btn, w, h)?;
-    b.style(btn, Prop::Radius, 0, CIRCLE)?;
-    b.style(btn, Prop::BgColor, 0, bg)?;
-    b.style(btn, Prop::BgOpa, 0, 255)?;
+    styles(b, btn, &[(Prop::Radius, CIRCLE), (Prop::BgColor, bg), (Prop::BgOpa, 255), (Prop::BorderWidth, 0)])?;
     b.style(btn, Prop::BgColor, PRESSED, pressed)?;
     b.style(btn, Prop::BgOpa, PRESSED, 255)?;
-    b.style(btn, Prop::BorderWidth, 0, 0)?;
-    b.flags(btn, &[], &[Flag::Scrollable])?;
-    b.events(btn, &[Ev::Clicked])?;
+    clickable(b, btn)?;
 
-    let l = b.create(Class::Label, btn)?;
-    b.style(l, Prop::TextFont, 0, font as i32)?;
-    b.style(l, Prop::TextColor, 0, text_color)?;
-    b.text(l, text)?;
+    let l = make_label(b, btn, font, text_color, text)?;
     b.align(l, Align::Center, 0, 0)?;
-    b.flags(l, &[], &[Flag::Clickable, Flag::Scrollable])?;
     Ok((btn, l))
 }
 
+#[inline(never)]
 fn row_container(b: &mut Batch, parent: Obj, w: i32, h: i32, gap: i32) -> Result<Obj, LvError> {
     let row = b.create(Class::Obj, parent)?;
     b.size(row, w, h)?;
-    for p in [
-        Prop::PadTop,
-        Prop::PadBottom,
-        Prop::PadLeft,
-        Prop::PadRight,
-        Prop::BorderWidth,
-        Prop::Radius,
-        Prop::BgOpa,
-    ] {
-        b.style(row, p, 0, 0)?;
-    }
-    b.style(row, Prop::PadColumn, 0, gap)?;
+    clear_pad(b, row)?;
+    styles(b, row, &[(Prop::BorderWidth, 0), (Prop::Radius, 0), (Prop::BgOpa, 0), (Prop::PadColumn, gap)])?;
     b.flex(row, Flow::Row, FlexAlign::Center, FlexAlign::Center, FlexAlign::Center)?;
-    b.flags(row, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    no_interact(b, row)?;
     Ok(row)
 }
 
 /// Renders one colored sticky-note card (used by both `PageView` and `HomeView`).
+#[inline(never)]
 fn render_note_card(
     b: &mut Batch,
     flush: &mut Flush,
     parent: Obj,
+    m: &Model,
     note: &Note,
     pal: UiPalette,
 ) -> Result<Obj, LvError> {
+    let show_prev = m.settings.show_previews;
+    let card_h = if show_prev { HOME_CARD_H } else { 72 };
     room(b, flush)?;
-    let card = b.create(Class::Obj, parent)?;
-    b.size(card, CARD_W, HOME_CARD_H)?;
-    b.style(card, Prop::BgColor, 0, pal.card_bg(note.color))?;
-    b.style(card, Prop::BgOpa, 0, 255)?;
-    b.style(card, Prop::BgColor, PRESSED, pal.card_pressed(note.color))?;
-    b.style(card, Prop::BgOpa, PRESSED, 255)?;
-    b.style(card, Prop::Radius, 0, CARD_R)?;
-    b.style(card, Prop::BorderWidth, 0, 0)?;
-    for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight] {
-        b.style(card, p, 0, 0)?;
-    }
-    b.flags(card, &[], &[Flag::Scrollable])?;
-    b.events(card, &[Ev::Clicked])?;
+    let card = press_box(b, parent, CARD_W, card_h, pal.card_bg(note.color), pal.card_pressed(note.color), CARD_R)?;
 
     // Left color accent bar
-    let bar = b.create(Class::Obj, card)?;
-    b.size(bar, 10, HOME_CARD_H - 32)?;
+    let bar = solid_box(b, card, 10, card_h - 28, pal.card_accent(note.color), CIRCLE)?;
     b.align(bar, Align::LeftMid, 16, 0)?;
-    b.style(bar, Prop::BgColor, 0, pal.card_accent(note.color))?;
-    b.style(bar, Prop::BgOpa, 0, 255)?;
-    b.style(bar, Prop::Radius, 0, CIRCLE)?;
-    b.style(bar, Prop::BorderWidth, 0, 0)?;
-    b.flags(bar, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    no_interact(b, bar)?;
 
     // Title (single-line ellipsized)
     let title_w = if note.pinned { CARD_W - 116 } else { CARD_W - 60 };
-    let t = b.create(Class::Label, card)?;
+    let t_color = if trim_ascii(note.title()).is_empty() { pal.muted } else { pal.text };
+    let t = make_label(b, card, stock::FONT, t_color, note.display_title())?;
     b.size(t, title_w, 38)?;
     b.long_mode(t, LongMode::Dot)?;
     b.style(t, Prop::TextAlign, 0, 1)?;
-    b.style(t, Prop::TextColor, 0, if note.title().trim().is_empty() { pal.muted } else { pal.text })?;
-    b.text(t, note.display_title())?;
-    b.align(t, Align::TopLeft, 38, 16)?;
-    b.flags(t, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    if show_prev {
+        b.align(t, Align::TopLeft, 38, 16)?;
+    } else {
+        b.align(t, Align::LeftMid, 38, 0)?;
+    }
 
     // Optional PIN badge at top-right
     if note.pinned {
-        let pin = b.create(Class::Label, card)?;
-        b.style(pin, Prop::TextFont, 0, F24 as i32)?;
-        b.style(pin, Prop::TextColor, 0, pal.card_accent(note.color))?;
-        b.text(pin, "PIN")?;
-        b.align(pin, Align::TopRight, -20, 20)?;
-        b.flags(pin, &[], &[Flag::Clickable, Flag::Scrollable])?;
+        let pin = make_label(b, card, F24, pal.card_accent(note.color), "PIN")?;
+        if show_prev {
+            b.align(pin, Align::TopRight, -20, 20)?;
+        } else {
+            b.align(pin, Align::RightMid, -20, 0)?;
+        }
     }
 
-    // Preview line (body snippet or checklist progress)
-    let prev = note.preview();
-    let p = b.create(Class::Label, card)?;
-    b.size(p, CARD_W - 60, 30)?;
-    b.long_mode(p, LongMode::Dot)?;
-    b.style(p, Prop::TextFont, 0, F24 as i32)?;
-    b.style(p, Prop::TextAlign, 0, 1)?;
-    b.style(p, Prop::TextColor, 0, pal.muted)?;
-    b.text(p, prev.as_str())?;
-    b.align(p, Align::BottomLeft, 38, -16)?;
-    b.flags(p, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    // Optional preview line ([Label] prefix + body snippet or checklist progress)
+    if show_prev {
+        let raw_prev = note.preview();
+        let mut prev = StrBuf::<72>::new();
+        if m.settings.exp_labels && note.label > 0 {
+            let lname = m.label_name(note.label);
+            if !lname.is_empty() {
+                prev.push_byte(b'[');
+                prev.push_str(lname);
+                prev.push_str("] ");
+            }
+        }
+        prev.push_str(raw_prev.as_str());
+        let p = make_label(b, card, F24, pal.muted, prev.as_str())?;
+        b.size(p, CARD_W - 60, 30)?;
+        b.long_mode(p, LongMode::Dot)?;
+        b.style(p, Prop::TextAlign, 0, 1)?;
+        b.align(p, Align::BottomLeft, 38, -16)?;
+    }
 
     Ok(card)
 }
@@ -264,6 +347,7 @@ pub struct PageView {
     pub count: usize,
 }
 
+#[inline(never)]
 pub fn page_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<PageView, LvError> {
     let pal = m.settings.palette();
     room(b, flush)?;
@@ -293,24 +377,12 @@ pub fn page_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<PageView
     let (order, n) = m.ordered_indices();
     if n == 0 {
         room(b, flush)?;
-        let msg = b.create(Class::Label, page)?;
-        b.size(msg, 320, CONTENT)?;
-        b.style(msg, Prop::TextAlign, 0, 2)?;
-        b.style(msg, Prop::TextColor, 0, pal.text)?;
-        b.style(msg, Prop::PadTop, 0, 30)?;
-        b.text(msg, "No notes yet")?;
-
-        let hint = b.create(Class::Label, page)?;
-        b.size(hint, 320, CONTENT)?;
-        b.style(hint, Prop::TextFont, 0, F24 as i32)?;
-        b.style(hint, Prop::TextAlign, 0, 2)?;
-        b.style(hint, Prop::TextColor, 0, pal.muted)?;
-        b.long_mode(hint, LongMode::Wrap)?;
-        b.text(hint, "Tap Open App above to add notes")?;
+        centered_msg(b, page, 320, stock::FONT, pal.text, 30, false, "No notes yet")?;
+        centered_msg(b, page, 320, F24, pal.muted, 0, true, "Tap Open App above to add notes")?;
     } else {
         for (k, &idx) in order[..n.min(MAX_VISIBLE_CARDS)].iter().enumerate() {
             let note = &m.notes[idx];
-            let card = render_note_card(b, flush, page, note, pal)?;
+            let card = render_note_card(b, flush, page, m, note, pal)?;
             v.cards[k] = card;
             v.note_ids[k] = note.id;
             v.count = k + 1;
@@ -336,6 +408,10 @@ pub struct HomeView {
     pub filter_pinned: Obj,
     pub filter_lists: Obj,
     pub settings_btn: Obj,
+    pub search_btn: Obj,
+    pub clear_search_btn: Obj,
+    pub label_filter_btn: Obj,
+    pub filter_archived: Obj,
     pub back_page_btn: Obj,
     pub cards: [Obj; MAX_VISIBLE_CARDS],
     pub note_ids: [u16; MAX_VISIBLE_CARDS],
@@ -353,6 +429,10 @@ impl HomeView {
             filter_pinned: ROOT,
             filter_lists: ROOT,
             settings_btn: ROOT,
+            search_btn: ROOT,
+            clear_search_btn: ROOT,
+            label_filter_btn: ROOT,
+            filter_archived: ROOT,
             back_page_btn: ROOT,
             cards: [ROOT; MAX_VISIBLE_CARDS],
             note_ids: [0; MAX_VISIBLE_CARDS],
@@ -361,14 +441,18 @@ impl HomeView {
     }
 }
 
+#[inline(never)]
 pub fn home_view(
     b: &mut Batch,
     flush: &mut Flush,
     m: &Model,
     filter: Filter,
+    label_filter: u8,
+    search: &str,
     on_page: bool,
 ) -> Result<HomeView, LvError> {
-    let pal = m.settings.palette();
+    let s = m.settings;
+    let pal = s.palette();
     room(b, flush)?;
     let page = scroll_root(b, pal)?;
     page_title(b, page, "Notes", pal.accent)?;
@@ -410,6 +494,89 @@ pub fn home_view(
     let (filter_lists, _) = filter_btn(b, "Lists", 88, filter == Filter::Lists)?;
     let (settings_btn, _) = pill_btn(b, frow, 80, 38, "Cfg", pal.surface, pal.surface_pressed, pal.text, F24)?;
 
+    let mut search_btn = ROOT;
+    let mut clear_search_btn = ROOT;
+    let mut label_filter_btn = ROOT;
+    let mut filter_archived = ROOT;
+
+    // Optional Experimental toolbar: [Find] [Lbl:All] [Arch]
+    if s.exp_search || s.exp_labels || s.exp_archive {
+        room(b, flush)?;
+        let erow = row_container(b, page, 346, 42, 8)?;
+        if s.exp_search {
+            let active = !trim_ascii(search).is_empty();
+            let (btn, _) = pill_btn(
+                b,
+                erow,
+                96,
+                38,
+                "Find",
+                if active { pal.accent } else { pal.surface },
+                pal.surface_pressed,
+                if active { pal.accent_fg } else { pal.text },
+                F24,
+            )?;
+            search_btn = btn;
+        }
+        if s.exp_labels {
+            let active = label_filter != 0;
+            let pill_txt = if active {
+                let n = m.label_name(label_filter);
+                if n.is_empty() { "Lbl:All" } else { n }
+            } else {
+                "Lbl:All"
+            };
+            let (btn, _) = pill_btn(
+                b,
+                erow,
+                114,
+                38,
+                pill_txt,
+                if active { pal.accent } else { pal.surface },
+                pal.surface_pressed,
+                if active { pal.accent_fg } else { pal.text },
+                F24,
+            )?;
+            label_filter_btn = btn;
+        }
+        if s.exp_archive {
+            let active = filter == Filter::Archived;
+            let (btn, _) = pill_btn(
+                b,
+                erow,
+                96,
+                38,
+                "Arch",
+                if active { pal.accent } else { pal.surface },
+                pal.surface_pressed,
+                if active { pal.accent_fg } else { pal.muted },
+                F24,
+            )?;
+            filter_archived = btn;
+        }
+    }
+
+    let active_search = if s.exp_search { trim_ascii(search) } else { "" };
+    if !active_search.is_empty() {
+        room(b, flush)?;
+        let mut chip = StrBuf::<40>::new();
+        chip.push_str("Search: ");
+        chip.push_str(active_search);
+        chip.push_str("  x");
+        let (btn, _) = pill_btn(
+            b,
+            page,
+            340,
+            40,
+            chip.as_str(),
+            pal.surface,
+            pal.danger,
+            pal.accent,
+            F24,
+        )?;
+        clear_search_btn = btn;
+    }
+
     let mut v = HomeView {
         root: page,
         new_note_btn,
@@ -419,38 +586,36 @@ pub fn home_view(
         filter_pinned,
         filter_lists,
         settings_btn,
+        search_btn,
+        clear_search_btn,
+        label_filter_btn,
+        filter_archived,
         back_page_btn: ROOT,
         cards: [ROOT; MAX_VISIBLE_CARDS],
         note_ids: [0; MAX_VISIBLE_CARDS],
         count: 0,
     };
 
-    let (order, n) = m.filtered_indices(filter);
+    let active_label = if s.exp_labels { label_filter } else { 0 };
+    let (order, n) = m.query_indices(filter, active_label, active_search);
     if n == 0 {
         room(b, flush)?;
-        let (title_msg, hint_msg) = match filter {
-            Filter::All => ("No notes yet", "Tap + Note, + List, or Tmpl above"),
-            Filter::Pinned => ("No pinned notes", "Open a note and tap Pin to keep it here"),
-            Filter::Lists => ("No checklists", "Tap + List or Tmpl to create one"),
+        let (title_msg, hint_msg) = if !active_search.is_empty() {
+            ("No matches", "Tap the Search chip above to clear")
+        } else {
+            match filter {
+                Filter::All => ("No notes yet", "Tap + Note, + List, or Tmpl above"),
+                Filter::Pinned => ("No pinned notes", "Open a note and tap Pin to keep it here"),
+                Filter::Lists => ("No checklists", "Tap + List or Tmpl to create one"),
+                Filter::Archived => ("No archived notes", "Open a note and tap Archive"),
+            }
         };
-        let msg = b.create(Class::Label, page)?;
-        b.size(msg, 320, CONTENT)?;
-        b.style(msg, Prop::TextAlign, 0, 2)?;
-        b.style(msg, Prop::TextColor, 0, pal.text)?;
-        b.style(msg, Prop::PadTop, 0, 24)?;
-        b.text(msg, title_msg)?;
-
-        let hint = b.create(Class::Label, page)?;
-        b.size(hint, 320, CONTENT)?;
-        b.style(hint, Prop::TextFont, 0, F24 as i32)?;
-        b.style(hint, Prop::TextAlign, 0, 2)?;
-        b.style(hint, Prop::TextColor, 0, pal.muted)?;
-        b.long_mode(hint, LongMode::Wrap)?;
-        b.text(hint, hint_msg)?;
+        centered_msg(b, page, 320, stock::FONT, pal.text, 24, false, title_msg)?;
+        centered_msg(b, page, 320, F24, pal.muted, 0, true, hint_msg)?;
     } else {
         for (k, &idx) in order[..n.min(MAX_VISIBLE_CARDS)].iter().enumerate() {
             let note = &m.notes[idx];
-            let card = render_note_card(b, flush, page, note, pal)?;
+            let card = render_note_card(b, flush, page, m, note, pal)?;
             v.cards[k] = card;
             v.note_ids[k] = note.id;
             v.count = k + 1;
@@ -471,12 +636,7 @@ pub fn home_view(
             msg.push_usize(pct);
             msg.push_str("% full");
         }
-        let warn = b.create(Class::Label, page)?;
-        b.size(warn, 340, CONTENT)?;
-        b.style(warn, Prop::TextFont, 0, F24 as i32)?;
-        b.style(warn, Prop::TextAlign, 0, 2)?;
-        b.style(warn, Prop::TextColor, 0, pal.card_accent(NoteColor::Coral))?;
-        b.text(warn, msg.as_str())?;
+        centered_msg(b, page, 340, F24, pal.card_accent(NoteColor::Coral), 0, false, msg.as_str())?;
     }
 
     if on_page {
@@ -504,6 +664,7 @@ pub struct TemplateView {
     pub back_btn: Obj,
 }
 
+#[inline(never)]
 pub fn template_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<TemplateView, LvError> {
     let pal = m.settings.palette();
     room(b, flush)?;
@@ -528,60 +689,39 @@ pub fn template_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<Temp
 
     if count == 0 {
         room(b, flush)?;
-        let empty = b.create(Class::Label, page)?;
-        b.size(empty, 320, CONTENT)?;
-        b.long_mode(empty, LongMode::Wrap)?;
-        b.style(empty, Prop::TextFont, 0, F24 as i32)?;
-        b.style(empty, Prop::TextAlign, 0, 2)?;
-        b.style(empty, Prop::TextColor, 0, pal.muted)?;
-        b.text(empty, "No templates. Tap + New Template or + Tpl on any note.")?;
+        centered_msg(
+            b,
+            page,
+            320,
+            F24,
+            pal.muted,
+            0,
+            true,
+            "No templates. Tap + New Template or + Tpl on any note.",
+        )?;
     } else {
         for i in 0..count {
             room(b, flush)?;
             let tmpl = &m.templates[i];
             let c = tmpl.color;
-            let card = b.create(Class::Obj, page)?;
-            b.size(card, CARD_W, 92)?;
-            b.style(card, Prop::BgColor, 0, pal.card_bg(c))?;
-            b.style(card, Prop::BgOpa, 0, 255)?;
-            b.style(card, Prop::BgColor, PRESSED, pal.card_pressed(c))?;
-            b.style(card, Prop::BgOpa, PRESSED, 255)?;
-            b.style(card, Prop::Radius, 0, CARD_R)?;
-            b.style(card, Prop::BorderWidth, 0, 0)?;
-            for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight] {
-                b.style(card, p, 0, 0)?;
-            }
-            b.flags(card, &[], &[Flag::Scrollable])?;
-            b.events(card, &[Ev::Clicked])?;
+            let card = press_box(b, page, CARD_W, 92, pal.card_bg(c), pal.card_pressed(c), CARD_R)?;
 
-            let bar = b.create(Class::Obj, card)?;
-            b.size(bar, 10, 60)?;
+            let bar = solid_box(b, card, 10, 60, pal.card_accent(c), CIRCLE)?;
             b.align(bar, Align::LeftMid, 16, 0)?;
-            b.style(bar, Prop::BgColor, 0, pal.card_accent(c))?;
-            b.style(bar, Prop::BgOpa, 0, 255)?;
-            b.style(bar, Prop::Radius, 0, CIRCLE)?;
-            b.style(bar, Prop::BorderWidth, 0, 0)?;
-            b.flags(bar, &[], &[Flag::Clickable, Flag::Scrollable])?;
+            no_interact(b, bar)?;
 
-            let t = b.create(Class::Label, card)?;
+            let t = make_label(b, card, stock::FONT, pal.text, tmpl.display_title())?;
             b.size(t, CARD_W - 110, 36)?;
             b.long_mode(t, LongMode::Dot)?;
             b.style(t, Prop::TextAlign, 0, 1)?;
-            b.style(t, Prop::TextColor, 0, pal.text)?;
-            b.text(t, tmpl.display_title())?;
             b.align(t, Align::TopLeft, 38, 12)?;
-            b.flags(t, &[], &[Flag::Clickable, Flag::Scrollable])?;
 
             let sub_txt = tmpl.preview();
-            let sub = b.create(Class::Label, card)?;
+            let sub = make_label(b, card, F24, pal.muted, sub_txt.as_str())?;
             b.size(sub, CARD_W - 110, 28)?;
             b.long_mode(sub, LongMode::Dot)?;
-            b.style(sub, Prop::TextFont, 0, F24 as i32)?;
             b.style(sub, Prop::TextAlign, 0, 1)?;
-            b.style(sub, Prop::TextColor, 0, pal.muted)?;
-            b.text(sub, sub_txt.as_str())?;
             b.align(sub, Align::BottomLeft, 38, -12)?;
-            b.flags(sub, &[], &[Flag::Clickable, Flag::Scrollable])?;
 
             let (rm, _) = pill_btn(b, card, 42, 42, "x", pal.surface, pal.danger, pal.muted, F24)?;
             b.align(rm, Align::RightMid, -12, 0)?;
@@ -612,12 +752,17 @@ pub struct SettingsView {
     pub auto_caps_btn: Obj,
     pub haptics_btn: Obj,
     pub screen_on_btn: Obj,
+    pub time_fmt_btn: Obj,
+    pub confirm_del_btn: Obj,
+    pub previews_btn: Obj,
     pub templates_btn: Obj,
     pub reset_tmpl_btn: Obj,
     pub clear_notes_btn: Obj,
+    pub version_card: Obj,
     pub back_btn: Obj,
 }
 
+#[inline(never)]
 fn setting_row(
     b: &mut Batch,
     flush: &mut Flush,
@@ -628,36 +773,20 @@ fn setting_row(
     pal: UiPalette,
 ) -> Result<Obj, LvError> {
     room(b, flush)?;
-    let row = b.create(Class::Obj, parent)?;
-    b.size(row, CARD_W, 62)?;
-    b.style(row, Prop::BgColor, 0, pal.surface)?;
-    b.style(row, Prop::BgOpa, 0, 255)?;
-    b.style(row, Prop::BgColor, PRESSED, pal.surface_pressed)?;
-    b.style(row, Prop::BgOpa, PRESSED, 255)?;
-    b.style(row, Prop::Radius, 0, 20)?;
-    b.style(row, Prop::BorderWidth, 0, 0)?;
-    for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight] {
-        b.style(row, p, 0, 0)?;
-    }
-    b.flags(row, &[], &[Flag::Scrollable])?;
-    b.events(row, &[Ev::Clicked])?;
-
-    let l = b.create(Class::Label, row)?;
-    b.style(l, Prop::TextFont, 0, F24 as i32)?;
-    b.style(l, Prop::TextColor, 0, pal.text)?;
-    b.text(l, label)?;
+    let row = press_box(b, parent, CARD_W, 62, pal.surface, pal.surface_pressed, 20)?;
+    let l = make_label(b, row, F24, pal.text, label)?;
     b.align(l, Align::LeftMid, 20, 0)?;
-    b.flags(l, &[], &[Flag::Clickable, Flag::Scrollable])?;
-
-    let v = b.create(Class::Label, row)?;
-    b.style(v, Prop::TextFont, 0, F24 as i32)?;
-    b.style(v, Prop::TextColor, 0, val_color)?;
-    b.text(v, value)?;
+    let v = make_label(b, row, F24, val_color, value)?;
     b.align(v, Align::RightMid, -20, 0)?;
-    b.flags(v, &[], &[Flag::Clickable, Flag::Scrollable])?;
     Ok(row)
 }
 
+#[inline(never)]
+fn on_off(v: bool) -> &'static str {
+    if v { "On" } else { "Off" }
+}
+
+#[inline(never)]
 pub fn settings_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<SettingsView, LvError> {
     let s = m.settings;
     let pal = s.palette();
@@ -669,12 +798,7 @@ pub fn settings_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<Sett
 
     // Dedicated Accent Color 2x3 swatch picker (separate from Default Note color)
     room(b, flush)?;
-    let albl = b.create(Class::Label, page)?;
-    b.size(albl, 340, 28)?;
-    b.style(albl, Prop::TextFont, 0, F24 as i32)?;
-    b.style(albl, Prop::TextAlign, 0, 2)?;
-    b.style(albl, Prop::TextColor, 0, pal.muted)?;
-    b.text(albl, "Accent Color")?;
+    centered_msg(b, page, 340, F24, pal.muted, 0, false, "Accent Color")?;
 
     let mut accents = [ROOT; 6];
     for row_idx in 0..2 {
@@ -683,32 +807,30 @@ pub fn settings_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<Sett
         for col_idx in 0..3 {
             let i = row_idx * 3 + col_idx;
             let c = NoteColor::ALL[i];
-            let active = c == s.accent_color;
-            let sw_bg = pal.card_accent(c);
             let sw_fg = if pal.light_mode { WHITE } else { BLACK };
-            let (btn, _) = pill_btn(b, arow, 112, 44, c.short_name(), sw_bg, pal.card_pressed(c), sw_fg, F24)?;
-            if active {
-                b.style(btn, Prop::BorderWidth, 0, 3)?;
-                b.style(btn, Prop::BorderColor, 0, pal.text)?;
+            let (btn, _) = pill_btn(b, arow, 112, 44, c.short_name(), pal.card_accent(c), pal.card_pressed(c), sw_fg, F24)?;
+            if c == s.accent_color {
+                styles(b, btn, &[(Prop::BorderWidth, 3), (Prop::BorderColor, pal.text)])?;
             }
             accents[i] = btn;
         }
     }
 
-    let color_btn = setting_row(
-        b,
-        flush,
-        page,
-        "Default Note",
-        s.default_color.name(),
-        pal.card_accent(s.default_color),
-        pal,
-    )?;
-    let text_size_btn = setting_row(b, flush, page, "Text Size", if s.large_text { "Large" } else { "Compact" }, pal.accent, pal)?;
-    let sort_btn = setting_row(b, flush, page, "Sort Order", s.sort_order.name(), pal.accent, pal)?;
-    let auto_caps_btn = setting_row(b, flush, page, "Auto-Caps", if s.auto_caps { "On" } else { "Off" }, pal.accent, pal)?;
-    let haptics_btn = setting_row(b, flush, page, "Haptics", if s.haptics { "On" } else { "Off" }, pal.accent, pal)?;
-    let screen_on_btn = setting_row(b, flush, page, "Keep Awake", if s.keep_screen_on { "On" } else { "Off" }, pal.accent, pal)?;
+    let color_btn = setting_row(b, flush, page, "Default Note", s.default_color.name(), pal.card_accent(s.default_color), pal)?;
+    let rows_spec: [(&str, &str); 8] = [
+        ("Text Size", if s.large_text { "Large" } else { "Compact" }),
+        ("Sort Order", s.sort_order.name()),
+        ("Auto-Caps", on_off(s.auto_caps)),
+        ("Haptics", on_off(s.haptics)),
+        ("Keep Awake", on_off(s.keep_screen_on)),
+        ("Time Format", if s.time_12h { "12h" } else { "24h" }),
+        ("Confirm Del", on_off(s.confirm_delete)),
+        ("Previews", on_off(s.show_previews)),
+    ];
+    let mut r = [ROOT; 8];
+    for (i, &(k, val)) in rows_spec.iter().enumerate() {
+        r[i] = setting_row(b, flush, page, k, val, pal.accent, pal)?;
+    }
 
     let mut tcnt = StrBuf::<8>::new();
     tcnt.push_usize(m.template_count);
@@ -719,28 +841,17 @@ pub fn settings_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<Sett
     let (reset_tmpl_btn, _) = pill_btn(b, mrow, 162, 46, "Reset Tpls", pal.surface, pal.surface_pressed, pal.text, F24)?;
     let (clear_notes_btn, _) = pill_btn(b, mrow, 162, 46, "Clear All", pal.danger, pal.danger_pressed, WHITE, F24)?;
 
-    // Storage & Version card
+    // Storage & Version card (tap 5x to open Experimental Features!)
     room(b, flush)?;
-    let vcard = b.create(Class::Obj, page)?;
-    b.size(vcard, CARD_W, CONTENT)?;
-    b.style(vcard, Prop::BgColor, 0, pal.surface)?;
-    b.style(vcard, Prop::BgOpa, 0, 255)?;
-    b.style(vcard, Prop::Radius, 0, 20)?;
-    b.style(vcard, Prop::BorderWidth, 0, 0)?;
-    b.style(vcard, Prop::PadTop, 0, 12)?;
-    b.style(vcard, Prop::PadBottom, 0, 12)?;
-    b.style(vcard, Prop::PadRow, 0, 4)?;
+    let vcard = press_box(b, page, CARD_W, CONTENT, pal.surface, pal.surface_pressed, 20)?;
+    styles(b, vcard, &[(Prop::PadTop, 12), (Prop::PadBottom, 12), (Prop::PadRow, 4)])?;
     b.flex(vcard, Flow::Column, FlexAlign::Center, FlexAlign::Center, FlexAlign::Center)?;
-    b.flags(vcard, &[], &[Flag::Clickable, Flag::Scrollable])?;
 
     let mut v1 = StrBuf::<32>::new();
     v1.push_str("notes v");
     v1.push_str(APP_VERSION);
-    v1.push_str(" (ABI 1.3)");
-    let l1 = b.create(Class::Label, vcard)?;
-    b.style(l1, Prop::TextFont, 0, F24 as i32)?;
-    b.style(l1, Prop::TextColor, 0, pal.text)?;
-    b.text(l1, v1.as_str())?;
+    v1.push_str(" (Experimental)");
+    make_label(b, vcard, F24, pal.text, v1.as_str())?;
 
     let used_kb10 = (m.encoded_len() * 10) / 1024;
     let mut v2 = StrBuf::<48>::new();
@@ -754,10 +865,7 @@ pub fn settings_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<Sett
     v2.push_byte(b'/');
     v2.push_usize(MAX_NOTES);
     v2.push_byte(b')');
-    let l2 = b.create(Class::Label, vcard)?;
-    b.style(l2, Prop::TextFont, 0, F24 as i32)?;
-    b.style(l2, Prop::TextColor, 0, pal.muted)?;
-    b.text(l2, v2.as_str())?;
+    make_label(b, vcard, F24, pal.muted, v2.as_str())?;
 
     room(b, flush)?;
     let (back_btn, _) = pill_btn(b, page, 160, 48, "Back", pal.accent, pal.accent_pressed, pal.accent_fg, F24)?;
@@ -767,16 +875,148 @@ pub fn settings_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<Sett
         theme_btn,
         accents,
         color_btn,
-        text_size_btn,
-        sort_btn,
-        auto_caps_btn,
-        haptics_btn,
-        screen_on_btn,
+        text_size_btn: r[0],
+        sort_btn: r[1],
+        auto_caps_btn: r[2],
+        haptics_btn: r[3],
+        screen_on_btn: r[4],
+        time_fmt_btn: r[5],
+        confirm_del_btn: r[6],
+        previews_btn: r[7],
         templates_btn,
         reset_tmpl_btn,
         clear_notes_btn,
+        version_card: vcard,
         back_btn,
     })
+}
+
+// ---------------------------------------------------------------------------
+// 2c. ExperimentalView — Hidden Toggles + Manage Labels Submenu
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+pub struct ExperimentalView {
+    pub root: Obj,
+    pub search_btn: Obj,
+    pub labels_btn: Obj,
+    pub manage_labels_btn: Obj,
+    pub archive_btn: Obj,
+    pub timestamps_btn: Obj,
+    pub duplicate_btn: Obj,
+    pub check_reset_btn: Obj,
+    pub word_count_btn: Obj,
+    pub back_btn: Obj,
+}
+
+#[inline(never)]
+pub fn experimental_view(
+    b: &mut Batch,
+    flush: &mut Flush,
+    m: &Model,
+) -> Result<ExperimentalView, LvError> {
+    let s = m.settings;
+    let pal = s.palette();
+    room(b, flush)?;
+    let page = scroll_root(b, pal)?;
+    page_title(b, page, "Experimental", pal.accent)?;
+
+    let mut lcnt = StrBuf::<8>::new();
+    lcnt.push_usize(m.label_count);
+    let rows_spec: [(&str, &str); 8] = [
+        ("Quick Search", on_off(s.exp_search)),
+        ("Labels", on_off(s.exp_labels)),
+        ("Manage Labels", lcnt.as_str()),
+        ("Archive", on_off(s.exp_archive)),
+        ("Timestamps", on_off(s.exp_timestamps)),
+        ("Duplicate", on_off(s.exp_duplicate)),
+        ("List Reset", on_off(s.exp_check_reset)),
+        ("Word Count", on_off(s.exp_word_count)),
+    ];
+    let mut r = [ROOT; 8];
+    for (i, &(k, val)) in rows_spec.iter().enumerate() {
+        r[i] = setting_row(b, flush, page, k, val, pal.accent, pal)?;
+    }
+
+    room(b, flush)?;
+    let (back_btn, _) = pill_btn(b, page, 160, 48, "Back", pal.accent, pal.accent_pressed, pal.accent_fg, F24)?;
+    b.flags(page, &[], &[Flag::Hidden])?;
+    Ok(ExperimentalView {
+        root: page,
+        search_btn: r[0],
+        labels_btn: r[1],
+        manage_labels_btn: r[2],
+        archive_btn: r[3],
+        timestamps_btn: r[4],
+        duplicate_btn: r[5],
+        check_reset_btn: r[6],
+        word_count_btn: r[7],
+        back_btn,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// 2d. LabelsView — Custom Editable Labels Submenu (Add / Remove / Reset)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+pub struct LabelsView {
+    pub root: Obj,
+    pub new_label_btn: Obj,
+    pub remove_btns: [Obj; MAX_LABELS],
+    pub count: usize,
+    pub reset_btn: Obj,
+    pub back_btn: Obj,
+}
+
+#[inline(never)]
+pub fn labels_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<LabelsView, LvError> {
+    let pal = m.settings.palette();
+    room(b, flush)?;
+    let page = scroll_root(b, pal)?;
+    page_title(b, page, "Labels", pal.accent)?;
+
+    let (new_label_btn, _) = pill_btn(
+        b,
+        page,
+        220,
+        48,
+        "+ New Label",
+        pal.accent,
+        pal.accent_pressed,
+        pal.accent_fg,
+        F24,
+    )?;
+
+    let mut remove_btns = [ROOT; MAX_LABELS];
+    let count = m.label_count.min(MAX_LABELS);
+    if count == 0 {
+        room(b, flush)?;
+        centered_msg(b, page, 320, F24, pal.muted, 0, false, "No labels yet")?;
+    } else {
+        for i in 0..count {
+            room(b, flush)?;
+            let row = solid_box(b, page, CARD_W, 62, pal.surface, 20)?;
+            clear_pad(b, row)?;
+            no_interact(b, row)?;
+
+            let l = make_label(b, row, F24, pal.text, m.label_name((i + 1) as u8))?;
+            b.size(l, CARD_W - 96, 32)?;
+            b.long_mode(l, LongMode::Dot)?;
+            b.align(l, Align::LeftMid, 20, 0)?;
+
+            let (rm, _) = pill_btn(b, row, 42, 42, "x", pal.surface_pressed, pal.danger, pal.muted, F24)?;
+            b.align(rm, Align::RightMid, -12, 0)?;
+            remove_btns[i] = rm;
+        }
+    }
+
+    room(b, flush)?;
+    let brow = row_container(b, page, 340, 52, 12)?;
+    let (reset_btn, _) = pill_btn(b, brow, 156, 46, "Reset", pal.surface, pal.surface_pressed, pal.text, F24)?;
+    let (back_btn, _) = pill_btn(b, brow, 156, 46, "Back", pal.accent, pal.accent_pressed, pal.accent_fg, F24)?;
+    b.flags(page, &[], &[Flag::Hidden])?;
+    Ok(LabelsView { root: page, new_label_btn, remove_btns, count, reset_btn, back_btn })
 }
 
 // ---------------------------------------------------------------------------
@@ -792,6 +1032,10 @@ pub struct NoteView {
     pub color_btn: Obj,
     pub pin_btn: Obj,
     pub convert_btn: Obj,
+    pub label_btn: Obj,
+    pub archive_btn: Obj,
+    pub duplicate_btn: Obj,
+    pub check_reset_btn: Obj,
     pub save_tmpl_btn: Obj,
     pub back_btn: Obj,
     pub delete_btn: Obj,
@@ -817,6 +1061,10 @@ impl NoteView {
             color_btn: ROOT,
             pin_btn: ROOT,
             convert_btn: ROOT,
+            label_btn: ROOT,
+            archive_btn: ROOT,
+            duplicate_btn: ROOT,
+            check_reset_btn: ROOT,
             save_tmpl_btn: ROOT,
             back_btn: ROOT,
             delete_btn: ROOT,
@@ -834,25 +1082,34 @@ impl NoteView {
 }
 
 /// Splits `text` into at most 2 chunks, each <= 120 bytes (safely under `Batch::text`'s 128-byte cap).
+#[inline(never)]
 pub fn split_body_chunks(text: &str) -> (&str, &str) {
     if text.len() <= 120 {
         return (text, "");
     }
     let cut = floor_char_boundary(text, 120);
-    let split = text[..cut]
-        .rfind(|c: char| c == '\n' || c == ' ')
-        .filter(|&i| i >= 40)
-        .map_or(cut, |i| i + 1);
-    let first = text[..split].trim_end();
-    let rest = text[split..].trim_start();
+    let bytes = text.as_bytes();
+    let mut split = cut;
+    let mut i = cut;
+    while i > 40 {
+        i -= 1;
+        if bytes[i] == b'\n' || bytes[i] == b' ' {
+            split = i + 1;
+            break;
+        }
+    }
+    let first = trim_ascii(&text[..split]);
+    let rest = trim_ascii(&text[split..]);
     let rest_end = floor_char_boundary(rest, 120);
     (first, &rest[..rest_end])
 }
 
+#[inline(never)]
 pub fn note_view(
     b: &mut Batch,
     flush: &mut Flush,
     note: &Note,
+    label_name: &str,
     settings: Settings,
 ) -> Result<NoteView, LvError> {
     let pal = settings.palette();
@@ -868,177 +1125,147 @@ pub fn note_view(
 
     match note.kind {
         NoteKind::Text => {
-            let card = b.create(Class::Obj, page)?;
-            b.size(card, CARD_W, CONTENT)?;
-            b.style(card, Prop::BgColor, 0, bg)?;
-            b.style(card, Prop::BgOpa, 0, 255)?;
-            b.style(card, Prop::Radius, 0, CARD_R)?;
-            b.style(card, Prop::BorderWidth, 0, 2)?;
-            b.style(card, Prop::BorderColor, 0, accent)?;
-            b.style(card, Prop::PadTop, 0, 18)?;
-            b.style(card, Prop::PadBottom, 0, 22)?;
-            b.style(card, Prop::PadLeft, 0, 24)?;
-            b.style(card, Prop::PadRight, 0, 24)?;
-            b.style(card, Prop::PadRow, 0, 10)?;
+            let card = solid_box(b, page, CARD_W, CONTENT, bg, CARD_R)?;
+            styles(
+                b,
+                card,
+                &[
+                    (Prop::BorderWidth, 2),
+                    (Prop::BorderColor, accent),
+                    (Prop::PadTop, 18),
+                    (Prop::PadBottom, 22),
+                    (Prop::PadLeft, 24),
+                    (Prop::PadRight, 24),
+                    (Prop::PadRow, 10),
+                ],
+            )?;
             b.flex(card, Flow::Column, FlexAlign::Start, FlexAlign::Start, FlexAlign::Start)?;
-            b.flags(card, &[], &[Flag::Clickable, Flag::Scrollable])?;
+            no_interact(b, card)?;
 
             if note.pinned {
-                let pin = b.create(Class::Label, card)?;
-                b.style(pin, Prop::TextFont, 0, F24 as i32)?;
-                b.style(pin, Prop::TextColor, 0, accent)?;
-                b.text(pin, "PINNED")?;
-                b.flags(pin, &[], &[Flag::Clickable, Flag::Scrollable])?;
+                make_label(b, card, F24, accent, "PINNED")?;
             }
 
-            let t = b.create(Class::Label, card)?;
+            let t_color = if trim_ascii(note.title()).is_empty() { pal.muted } else { pal.text };
+            let t = make_label(b, card, stock::FONT, t_color, note.display_title())?;
             b.size(t, CARD_W - 48, CONTENT)?;
             b.long_mode(t, LongMode::Wrap)?;
             b.style(t, Prop::TextAlign, 0, 1)?;
-            b.style(t, Prop::TextColor, 0, if note.title().trim().is_empty() { pal.muted } else { pal.text })?;
-            b.text(t, note.display_title())?;
-            b.flags(t, &[], &[Flag::Clickable, Flag::Scrollable])?;
 
-            let body = note.text_body().trim();
+            let body = trim_ascii(note.text_body());
             if body.is_empty() {
-                let empty = b.create(Class::Label, card)?;
+                let empty = make_label(b, card, body_font, pal.muted, "Tap Edit to write a note")?;
                 b.size(empty, CARD_W - 48, CONTENT)?;
-                b.style(empty, Prop::TextFont, 0, body_font as i32)?;
-                b.style(empty, Prop::TextColor, 0, pal.muted)?;
-                b.text(empty, "Tap Edit to write a note")?;
             } else {
                 let (c1, c2) = split_body_chunks(body);
                 for chunk in [c1, c2] {
                     if !chunk.is_empty() {
                         room(b, flush)?;
-                        let l = b.create(Class::Label, card)?;
+                        let l = make_label(b, card, body_font, pal.text, chunk)?;
                         b.size(l, CARD_W - 48, CONTENT)?;
                         b.long_mode(l, LongMode::Wrap)?;
-                        b.style(l, Prop::TextFont, 0, body_font as i32)?;
                         b.style(l, Prop::TextAlign, 0, 1)?;
-                        b.style(l, Prop::TextColor, 0, pal.text)?;
-                        b.text(l, chunk)?;
-                        b.flags(l, &[], &[Flag::Clickable, Flag::Scrollable])?;
                     }
                 }
+            }
+
+            // Optional metadata footer (timestamp + word/char count)
+            if (settings.exp_timestamps && note.updated_at != 0) || settings.exp_word_count {
+                let mut meta = StrBuf::<48>::new();
+                if settings.exp_timestamps && note.updated_at != 0 {
+                    let ts = format_time(note.updated_at, settings.time_12h);
+                    meta.push_str(ts.as_str());
+                }
+                if settings.exp_word_count {
+                    if !meta.as_str().is_empty() {
+                        meta.push_str("  ");
+                    }
+                    let (w, c) = note.word_and_char_count();
+                    meta.push_usize(w);
+                    meta.push_str("w ");
+                    meta.push_usize(c);
+                    meta.push_byte(b'c');
+                }
+                room(b, flush)?;
+                make_label(b, card, F24, pal.muted, meta.as_str())?;
             }
         }
         NoteKind::Checklist => {
             // Colored header card (tap to edit title)
-            let hdr = b.create(Class::Obj, page)?;
-            b.size(hdr, CARD_W, CONTENT)?;
-            b.style(hdr, Prop::BgColor, 0, bg)?;
-            b.style(hdr, Prop::BgOpa, 0, 255)?;
-            b.style(hdr, Prop::BgColor, PRESSED, pressed_bg)?;
-            b.style(hdr, Prop::BgOpa, PRESSED, 255)?;
-            b.style(hdr, Prop::Radius, 0, CARD_R)?;
-            b.style(hdr, Prop::BorderWidth, 0, 2)?;
-            b.style(hdr, Prop::BorderColor, 0, accent)?;
-            b.style(hdr, Prop::PadTop, 0, 16)?;
-            b.style(hdr, Prop::PadBottom, 0, 16)?;
-            b.style(hdr, Prop::PadLeft, 0, 22)?;
-            b.style(hdr, Prop::PadRight, 0, 22)?;
-            b.style(hdr, Prop::PadRow, 0, 6)?;
+            let hdr = press_box(b, page, CARD_W, CONTENT, bg, pressed_bg, CARD_R)?;
+            styles(
+                b,
+                hdr,
+                &[
+                    (Prop::BorderWidth, 2),
+                    (Prop::BorderColor, accent),
+                    (Prop::PadTop, 16),
+                    (Prop::PadBottom, 16),
+                    (Prop::PadLeft, 22),
+                    (Prop::PadRight, 22),
+                    (Prop::PadRow, 6),
+                ],
+            )?;
             b.flex(hdr, Flow::Column, FlexAlign::Start, FlexAlign::Start, FlexAlign::Start)?;
-            b.flags(hdr, &[], &[Flag::Scrollable])?;
-            b.events(hdr, &[Ev::Clicked])?;
             v.title_btn = hdr;
 
-            let t = b.create(Class::Label, hdr)?;
+            let t = make_label(b, hdr, stock::FONT, pal.text, note.display_title())?;
             b.size(t, CARD_W - 44, CONTENT)?;
             b.long_mode(t, LongMode::Wrap)?;
             b.style(t, Prop::TextAlign, 0, 1)?;
-            b.style(t, Prop::TextColor, 0, pal.text)?;
-            b.text(t, note.display_title())?;
-            b.flags(t, &[], &[Flag::Clickable, Flag::Scrollable])?;
 
             let prog = checklist_progress_text(note);
-            let pl = b.create(Class::Label, hdr)?;
-            b.style(pl, Prop::TextFont, 0, F24 as i32)?;
-            b.style(pl, Prop::TextColor, 0, accent)?;
-            b.text(pl, prog.as_str())?;
-            b.flags(pl, &[], &[Flag::Clickable, Flag::Scrollable])?;
-            v.progress_label = pl;
+            v.progress_label = make_label(b, hdr, F24, accent, prog.as_str())?;
+
+            if settings.exp_timestamps && note.updated_at != 0 {
+                let ts = format_time(note.updated_at, settings.time_12h);
+                make_label(b, hdr, F24, pal.muted, ts.as_str())?;
+            }
 
             // Interactive checklist items (tap = toggle, long-press = edit item)
             let count = note.item_count();
             if count == 0 {
                 room(b, flush)?;
-                let empty = b.create(Class::Label, page)?;
-                b.size(empty, 320, CONTENT)?;
-                b.style(empty, Prop::TextFont, 0, F24 as i32)?;
-                b.style(empty, Prop::TextAlign, 0, 2)?;
-                b.style(empty, Prop::TextColor, 0, pal.muted)?;
-                b.text(empty, "No items yet")?;
+                centered_msg(b, page, 320, F24, pal.muted, 0, false, "No items yet")?;
             } else {
                 let item_h = if settings.large_text { 38 } else { 32 };
                 for i in 0..count {
                     let Some(it) = note.item(i) else { break };
                     room(b, flush)?;
-                    let row = b.create(Class::Obj, page)?;
-                    b.size(row, CARD_W, CHECK_ROW_H)?;
-                    b.style(row, Prop::BgColor, 0, bg)?;
-                    b.style(row, Prop::BgOpa, 0, 255)?;
-                    b.style(row, Prop::BgColor, PRESSED, pressed_bg)?;
-                    b.style(row, Prop::BgOpa, PRESSED, 255)?;
-                    b.style(row, Prop::Radius, 0, 22)?;
-                    b.style(row, Prop::BorderWidth, 0, 0)?;
-                    for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight] {
-                        b.style(row, p, 0, 0)?;
-                    }
-                    b.flags(row, &[], &[Flag::Scrollable])?;
+                    let row = press_box(b, page, CARD_W, CHECK_ROW_H, bg, pressed_bg, 22)?;
                     b.events(row, &[Ev::Clicked, Ev::LongPressed])?;
 
-                    let cbox = b.create(Class::Obj, row)?;
-                    b.size(cbox, 34, 34)?;
+                    let cbox = solid_box(b, row, 34, 34, accent, CIRCLE)?;
                     b.align(cbox, Align::LeftMid, 18, 0)?;
-                    b.style(cbox, Prop::Radius, 0, CIRCLE)?;
-                    b.style(cbox, Prop::BorderColor, 0, accent)?;
-                    b.style(cbox, Prop::BorderWidth, 0, 3)?;
-                    b.style(cbox, Prop::BgColor, 0, accent)?;
-                    b.style(cbox, Prop::BgOpa, 0, if it.done { 255 } else { 0 })?;
-                    b.flags(cbox, &[], &[Flag::Clickable, Flag::Scrollable])?;
+                    styles(
+                        b,
+                        cbox,
+                        &[
+                            (Prop::BorderColor, accent),
+                            (Prop::BorderWidth, 3),
+                            (Prop::BgOpa, if it.done { 255 } else { 0 }),
+                        ],
+                    )?;
+                    no_interact(b, cbox)?;
 
-                    let dot = b.create(Class::Obj, cbox)?;
-                    b.size(dot, 14, 14)?;
+                    let dot = solid_box(b, cbox, 14, 14, accent_fg, CIRCLE)?;
                     b.align(dot, Align::Center, 0, 0)?;
-                    b.style(dot, Prop::Radius, 0, CIRCLE)?;
-                    b.style(dot, Prop::BorderWidth, 0, 0)?;
-                    b.style(dot, Prop::BgColor, 0, accent_fg)?;
-                    b.style(dot, Prop::BgOpa, 0, 255)?;
                     if it.done {
                         b.flags(dot, &[], &[Flag::Clickable, Flag::Scrollable, Flag::Hidden])?;
                     } else {
                         b.flags(dot, &[Flag::Hidden], &[Flag::Clickable, Flag::Scrollable])?;
                     }
 
-                    let lbl = b.create(Class::Label, row)?;
+                    let lbl_color = if it.done { pal.done_text } else { pal.text };
+                    let lbl = make_label(b, row, body_font, lbl_color, it.text)?;
                     b.size(lbl, CARD_W - 124, item_h)?;
                     b.long_mode(lbl, LongMode::Dot)?;
-                    b.style(lbl, Prop::TextFont, 0, body_font as i32)?;
                     b.style(lbl, Prop::TextAlign, 0, 1)?;
-                    b.style(lbl, Prop::TextColor, 0, if it.done { pal.done_text } else { pal.text })?;
-                    b.text(lbl, it.text)?;
                     b.align(lbl, Align::LeftMid, 64, 0)?;
-                    b.flags(lbl, &[], &[Flag::Clickable, Flag::Scrollable])?;
 
-                    let del = b.create(Class::Btn, row)?;
-                    b.size(del, 44, 44)?;
+                    let (del, _) = pill_btn(b, row, 44, 44, "x", pal.surface, pal.danger, pal.muted, F24)?;
                     b.align(del, Align::RightMid, -12, 0)?;
-                    b.style(del, Prop::Radius, 0, CIRCLE)?;
-                    b.style(del, Prop::BgColor, 0, pal.surface)?;
                     b.style(del, Prop::BgOpa, 0, 180)?;
-                    b.style(del, Prop::BgColor, PRESSED, pal.danger)?;
-                    b.style(del, Prop::BgOpa, PRESSED, 255)?;
-                    b.style(del, Prop::BorderWidth, 0, 0)?;
-                    b.flags(del, &[], &[Flag::Scrollable])?;
-                    b.events(del, &[Ev::Clicked])?;
-                    let xl = b.create(Class::Label, del)?;
-                    b.style(xl, Prop::TextFont, 0, F24 as i32)?;
-                    b.style(xl, Prop::TextColor, 0, pal.muted)?;
-                    b.text(xl, "x")?;
-                    b.align(xl, Align::Center, 0, 0)?;
-                    b.flags(xl, &[], &[Flag::Clickable, Flag::Scrollable])?;
 
                     v.item_rows[i] = row;
                     v.item_boxes[i] = cbox;
@@ -1064,7 +1291,7 @@ pub fn note_view(
             )?;
             v.add_item_btn = add_btn;
 
-            let (done, _) = note.checklist_progress();
+            let (done, total) = note.checklist_progress();
             if done > 0 {
                 room(b, flush)?;
                 let (clr_btn, _) = pill_btn(
@@ -1079,6 +1306,22 @@ pub fn note_view(
                     F24,
                 )?;
                 v.clear_done_btn = clr_btn;
+            }
+            if settings.exp_check_reset && total > 0 {
+                room(b, flush)?;
+                let lbl = if done == total { "Uncheck all" } else { "Check all" };
+                let (rbtn, _) = pill_btn(
+                    b,
+                    page,
+                    240,
+                    48,
+                    lbl,
+                    pal.surface,
+                    pal.surface_pressed,
+                    accent,
+                    F24,
+                )?;
+                v.check_reset_btn = rbtn;
             }
         }
     }
@@ -1107,8 +1350,36 @@ pub fn note_view(
     let conv_lbl = if note.kind == NoteKind::Text { "To List" } else { "To Note" };
     let (convert_btn, _) = pill_btn(b, r2, 158, 52, conv_lbl, pal.surface, pal.surface_pressed, pal.text, F24)?;
 
+    if settings.exp_labels || settings.exp_archive {
+        room(b, flush)?;
+        let rexp = row_container(b, page, 340, 56, 12)?;
+        if settings.exp_labels {
+            let mut llbl = StrBuf::<24>::new();
+            llbl.push_str("Lbl: ");
+            llbl.push_str(if label_name.is_empty() { "None" } else { label_name });
+            let w = if settings.exp_archive { 158 } else { 240 };
+            let (lbtn, _) = pill_btn(b, rexp, w, 50, llbl.as_str(), pal.surface, pal.surface_pressed, accent, F24)?;
+            v.label_btn = lbtn;
+        }
+        if settings.exp_archive {
+            let albl = if note.archived { "Unarch" } else { "Archive" };
+            let w = if settings.exp_labels { 158 } else { 240 };
+            let (abtn, _) = pill_btn(b, rexp, w, 50, albl, pal.surface, pal.surface_pressed, pal.text, F24)?;
+            v.archive_btn = abtn;
+        }
+    }
+
     room(b, flush)?;
-    let (save_tmpl_btn, _) = pill_btn(b, page, 240, 46, "+ Save as Tpl", pal.surface, pal.surface_pressed, accent, F24)?;
+    if settings.exp_duplicate {
+        let rdup = row_container(b, page, 340, 52, 12)?;
+        let (dup_btn, _) = pill_btn(b, rdup, 158, 46, "Copy", pal.surface, pal.surface_pressed, pal.text, F24)?;
+        let (tpl_btn, _) = pill_btn(b, rdup, 158, 46, "+ Save Tpl", pal.surface, pal.surface_pressed, accent, F24)?;
+        v.duplicate_btn = dup_btn;
+        v.save_tmpl_btn = tpl_btn;
+    } else {
+        let (tpl_btn, _) = pill_btn(b, page, 240, 46, "+ Save as Tpl", pal.surface, pal.surface_pressed, accent, F24)?;
+        v.save_tmpl_btn = tpl_btn;
+    }
 
     room(b, flush)?;
     let r3 = row_container(b, page, 340, 56, 12)?;
@@ -1129,7 +1400,6 @@ pub fn note_view(
     v.color_btn = color_btn;
     v.pin_btn = pin_btn;
     v.convert_btn = convert_btn;
-    v.save_tmpl_btn = save_tmpl_btn;
     v.back_btn = back_btn;
     v.delete_btn = delete_btn;
 
@@ -1152,6 +1422,7 @@ fn checklist_progress_text(note: &Note) -> StrBuf<40> {
 }
 
 /// Updates one checklist row and the header progress label in-place after toggling an item.
+#[inline(never)]
 pub fn refresh_check_item(
     b: &mut Batch,
     v: &NoteView,
@@ -1189,6 +1460,7 @@ pub struct ColorView {
     pub cancel_btn: Obj,
 }
 
+#[inline(never)]
 pub fn color_view(
     b: &mut Batch,
     flush: &mut Flush,
@@ -1198,11 +1470,7 @@ pub fn color_view(
     room(b, flush)?;
     let page = fixed_root(b, pal)?;
 
-    let title = b.create(Class::Label, page)?;
-    b.size(title, 300, 40)?;
-    b.style(title, Prop::TextAlign, 0, 2)?;
-    b.style(title, Prop::TextColor, 0, pal.card_accent(note.color))?;
-    b.text(title, "Note Color")?;
+    let title = page_title(b, page, "Note Color", pal.card_accent(note.color))?;
     b.align(title, Align::TopMid, 0, 56)?;
 
     let mut swatches = [ROOT; 6];
@@ -1210,41 +1478,31 @@ pub fn color_view(
     let ys: [i16; 3] = [-76, 4, 84];
     for (i, &c) in NoteColor::ALL.iter().enumerate() {
         room(b, flush)?;
-        let col = i % 2;
-        let row = i / 2;
         let btn = b.create(Class::Btn, page)?;
         b.size(btn, 168, 66)?;
-        b.align(btn, Align::Center, xs[col], ys[row])?;
-        b.style(btn, Prop::Radius, 0, 24)?;
-        b.style(btn, Prop::BgColor, 0, pal.card_bg(c))?;
-        b.style(btn, Prop::BgOpa, 0, 255)?;
+        b.align(btn, Align::Center, xs[i % 2], ys[i / 2])?;
+        let (bw, bc) = if c == note.color { (3, pal.text) } else { (2, pal.card_accent(c)) };
+        styles(
+            b,
+            btn,
+            &[
+                (Prop::Radius, 24),
+                (Prop::BgColor, pal.card_bg(c)),
+                (Prop::BgOpa, 255),
+                (Prop::BorderWidth, bw),
+                (Prop::BorderColor, bc),
+            ],
+        )?;
         b.style(btn, Prop::BgColor, PRESSED, pal.card_pressed(c))?;
         b.style(btn, Prop::BgOpa, PRESSED, 255)?;
-        if c == note.color {
-            b.style(btn, Prop::BorderWidth, 0, 3)?;
-            b.style(btn, Prop::BorderColor, 0, pal.text)?;
-        } else {
-            b.style(btn, Prop::BorderWidth, 0, 2)?;
-            b.style(btn, Prop::BorderColor, 0, pal.card_accent(c))?;
-        }
-        b.flags(btn, &[], &[Flag::Scrollable])?;
-        b.events(btn, &[Ev::Clicked])?;
+        clickable(b, btn)?;
 
-        let dot = b.create(Class::Obj, btn)?;
-        b.size(dot, 24, 24)?;
+        let dot = solid_box(b, btn, 24, 24, pal.card_accent(c), CIRCLE)?;
         b.align(dot, Align::LeftMid, 16, 0)?;
-        b.style(dot, Prop::Radius, 0, CIRCLE)?;
-        b.style(dot, Prop::BorderWidth, 0, 0)?;
-        b.style(dot, Prop::BgColor, 0, pal.card_accent(c))?;
-        b.style(dot, Prop::BgOpa, 0, 255)?;
-        b.flags(dot, &[], &[Flag::Clickable, Flag::Scrollable])?;
+        no_interact(b, dot)?;
 
-        let lbl = b.create(Class::Label, btn)?;
-        b.style(lbl, Prop::TextFont, 0, F24 as i32)?;
-        b.style(lbl, Prop::TextColor, 0, pal.text)?;
-        b.text(lbl, c.name())?;
+        let lbl = make_label(b, btn, F24, pal.text, c.name())?;
         b.align(lbl, Align::LeftMid, 48, 0)?;
-        b.flags(lbl, &[], &[Flag::Clickable, Flag::Scrollable])?;
 
         swatches[i] = btn;
     }
@@ -1258,49 +1516,55 @@ pub fn color_view(
 }
 
 // ---------------------------------------------------------------------------
-// 5. ConfirmView — Delete Confirmation
+// 5. ConfirmView — Destructive Action Confirmation
 // ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmAction {
+    DeleteNote(u16),
+    ClearAllNotes,
+    ResetTemplates,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ConfirmView {
     pub root: Obj,
-    pub note_id: u16,
+    pub action: ConfirmAction,
     pub confirm_btn: Obj,
     pub cancel_btn: Obj,
 }
 
+#[inline(never)]
 pub fn confirm_view(
     b: &mut Batch,
     flush: &mut Flush,
-    note: &Note,
+    action: ConfirmAction,
+    detail: &str,
     pal: UiPalette,
 ) -> Result<ConfirmView, LvError> {
     room(b, flush)?;
     let page = fixed_root(b, pal)?;
 
-    let title = b.create(Class::Label, page)?;
-    b.size(title, 320, 40)?;
-    b.style(title, Prop::TextAlign, 0, 2)?;
-    b.style(title, Prop::TextColor, 0, pal.card_accent(NoteColor::Coral))?;
-    b.text(title, "Delete note?")?;
+    let (heading, confirm_lbl) = match action {
+        ConfirmAction::DeleteNote(_) => ("Delete note?", "Delete"),
+        ConfirmAction::ClearAllNotes => ("Clear all notes?", "Clear"),
+        ConfirmAction::ResetTemplates => ("Reset templates?", "Reset"),
+    };
+
+    let title = page_title(b, page, heading, pal.card_accent(NoteColor::Coral))?;
     b.align(title, Align::TopMid, 0, 72)?;
 
-    let name = b.create(Class::Label, page)?;
-    b.size(name, 340, CONTENT)?;
-    b.long_mode(name, LongMode::Wrap)?;
-    b.style(name, Prop::TextAlign, 0, 2)?;
-    b.style(name, Prop::TextColor, 0, pal.text)?;
-    b.text(name, note.display_title())?;
+    let name = centered_msg(b, page, 340, stock::FONT, pal.text, 0, true, detail)?;
     b.align(name, Align::TopMid, 0, 148)?;
 
     room(b, flush)?;
     let (cancel_btn, _) = pill_btn(b, page, 156, 74, "Cancel", pal.surface, pal.surface_pressed, pal.text, stock::FONT)?;
     b.align(cancel_btn, Align::TopMid, -88, 286)?;
-    let (confirm_btn, _) = pill_btn(b, page, 156, 74, "Delete", pal.danger, pal.danger_pressed, WHITE, stock::FONT)?;
+    let (confirm_btn, _) = pill_btn(b, page, 156, 74, confirm_lbl, pal.danger, pal.danger_pressed, WHITE, stock::FONT)?;
     b.align(confirm_btn, Align::TopMid, 88, 286)?;
 
     b.flags(page, &[], &[Flag::Hidden])?;
-    Ok(ConfirmView { root: page, note_id: note.id, confirm_btn, cancel_btn })
+    Ok(ConfirmView { root: page, action, confirm_btn, cancel_btn })
 }
 
 // ---------------------------------------------------------------------------
@@ -1323,6 +1587,10 @@ pub enum EditMode {
     ChecklistItem,
     /// Editing an existing checklist item.
     EditChecklistItem,
+    /// Quick search query for HomeView.
+    SearchQuery,
+    /// Adding a new custom label.
+    NewLabel,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1409,6 +1677,7 @@ pub fn key_label_str(idx: usize, shift: bool, symbols: bool, scratch: &mut [u8; 
     }
 }
 
+#[inline(never)]
 fn kbd_key(
     b: &mut Batch,
     flush: &mut Flush,
@@ -1425,24 +1694,17 @@ fn kbd_key(
     let key = b.create(Class::Btn, parent)?;
     b.size(key, w, KEY_H)?;
     b.align(key, Align::Center, x, y)?;
-    b.style(key, Prop::Radius, 0, 12)?;
-    b.style(key, Prop::BgColor, 0, fill)?;
-    b.style(key, Prop::BgOpa, 0, 255)?;
+    styles(b, key, &[(Prop::Radius, 12), (Prop::BgColor, fill), (Prop::BgOpa, 255), (Prop::BorderWidth, 0)])?;
     b.style(key, Prop::BgColor, PRESSED, pressed)?;
     b.style(key, Prop::BgOpa, PRESSED, 255)?;
-    b.style(key, Prop::BorderWidth, 0, 0)?;
-    b.flags(key, &[], &[Flag::Scrollable])?;
-    b.events(key, &[Ev::Clicked])?;
+    clickable(b, key)?;
 
-    let l = b.create(Class::Label, key)?;
-    b.style(l, Prop::TextFont, 0, F24 as i32)?;
-    b.style(l, Prop::TextColor, 0, text_color)?;
-    b.text(l, label)?;
+    let l = make_label(b, key, F24, text_color, label)?;
     b.align(l, Align::Center, 0, 0)?;
-    b.flags(l, &[], &[Flag::Clickable, Flag::Scrollable])?;
     Ok((key, l))
 }
 
+#[inline(never)]
 pub fn keyboard_view(
     b: &mut Batch,
     flush: &mut Flush,
@@ -1488,18 +1750,21 @@ pub fn keyboard_view(
             b.align(cx, Align::Center, 100, -162)?;
             (tt, ttl, tb, tbl, cx)
         }
-        EditMode::ChecklistTitle | EditMode::ChecklistItem | EditMode::EditChecklistItem => {
+        EditMode::ChecklistTitle
+        | EditMode::ChecklistItem
+        | EditMode::EditChecklistItem
+        | EditMode::SearchQuery
+        | EditMode::NewLabel => {
             let heading = match mode {
                 EditMode::ChecklistTitle => "Checklist Title",
                 EditMode::ChecklistItem => "New Item",
+                EditMode::SearchQuery => "Search Notes",
+                EditMode::NewLabel => "New Label",
                 _ => "Edit Item",
             };
-            let h = b.create(Class::Label, page)?;
+            let h = make_label(b, page, F24, accent, heading)?;
             b.size(h, 190, 34)?;
-            b.style(h, Prop::TextFont, 0, F24 as i32)?;
             b.style(h, Prop::TextAlign, 0, 2)?;
-            b.style(h, Prop::TextColor, 0, accent)?;
-            b.text(h, heading)?;
             b.align(h, Align::Center, -22, -162)?;
             let (cx, _) = pill_btn(b, page, 44, 38, "x", pal.surface, pal.danger, pal.muted, F24)?;
             b.align(cx, Align::Center, 100, -162)?;
@@ -1509,27 +1774,28 @@ pub fn keyboard_view(
 
     // Text preview box (360 x 96 px), centered at y = -84
     room(b, flush)?;
-    let box_obj = b.create(Class::Obj, page)?;
-    b.size(box_obj, 360, 96)?;
+    let box_obj = solid_box(b, page, 360, 96, pal.surface, 20)?;
     b.align(box_obj, Align::Center, 0, -84)?;
-    b.style(box_obj, Prop::Radius, 0, 20)?;
-    b.style(box_obj, Prop::BgColor, 0, pal.surface)?;
-    b.style(box_obj, Prop::BgOpa, 0, 255)?;
-    b.style(box_obj, Prop::BorderWidth, 0, 2)?;
-    b.style(box_obj, Prop::BorderColor, 0, accent)?;
-    b.style(box_obj, Prop::PadTop, 0, 8)?;
-    b.style(box_obj, Prop::PadBottom, 0, 8)?;
-    b.style(box_obj, Prop::PadLeft, 0, 14)?;
-    b.style(box_obj, Prop::PadRight, 0, 14)?;
-    b.flags(box_obj, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    styles(
+        b,
+        box_obj,
+        &[
+            (Prop::BorderWidth, 2),
+            (Prop::BorderColor, accent),
+            (Prop::PadTop, 8),
+            (Prop::PadBottom, 8),
+            (Prop::PadLeft, 14),
+            (Prop::PadRight, 14),
+        ],
+    )?;
+    no_interact(b, box_obj)?;
 
     let preview = b.create(Class::Label, box_obj)?;
     b.size(preview, 332, 80)?;
     b.long_mode(preview, LongMode::Wrap)?;
-    b.style(preview, Prop::TextFont, 0, F24 as i32)?;
-    b.style(preview, Prop::TextAlign, 0, 1)?;
+    styles(b, preview, &[(Prop::TextFont, F24 as i32), (Prop::TextAlign, 1)])?;
     b.align(preview, Align::TopLeft, 0, 0)?;
-    b.flags(preview, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    no_interact(b, preview)?;
 
     let mut keys = [ROOT; KEY_COUNT];
     let mut key_labels = [ROOT; KEY_COUNT];
@@ -1628,12 +1894,15 @@ pub fn format_preview(text: &str) -> StrBuf<124> {
 }
 
 /// Updates the keyboard's preview box in-place (zero flicker).
+#[inline(never)]
 pub fn update_preview(b: &mut Batch, kv: &KeyboardView, mode: EditMode, text: &str) -> Result<(), LvError> {
     if text.is_empty() {
         let hint = match mode {
             EditMode::TextNote(EditField::Title) | EditMode::ChecklistTitle => "Type title...",
             EditMode::TextNote(EditField::Body) => "Type note...",
             EditMode::ChecklistItem | EditMode::EditChecklistItem => "Type item...",
+            EditMode::SearchQuery => "Type search...",
+            EditMode::NewLabel => "Label name...",
         };
         b.style(kv.preview, Prop::TextColor, 0, kv.pal.muted)?;
         b.text(kv.preview, hint)
@@ -1645,6 +1914,7 @@ pub fn update_preview(b: &mut Batch, kv: &KeyboardView, mode: EditMode, text: &s
 }
 
 /// Updates keyboard key labels & Shift highlight in-place when toggling Shift or `123`/`abc` (zero flicker).
+#[inline(never)]
 pub fn update_key_labels(
     b: &mut Batch,
     flush: &mut Flush,
@@ -1671,6 +1941,7 @@ pub fn update_key_labels(
 }
 
 /// Updates the Title / Body tab highlight in-place when switching fields on a TextNote keyboard.
+#[inline(never)]
 pub fn update_tabs(b: &mut Batch, kv: &KeyboardView, active: EditField) -> Result<(), LvError> {
     if kv.tab_title == ROOT || kv.tab_body == ROOT {
         return Ok(());
@@ -1737,6 +2008,7 @@ mod tests {
 
         let mut m = Model::new();
         m.init_default_templates();
+        m.init_default_labels();
         m.seed_demo();
         while m.count < MAX_NOTES {
             let Some(idx) = m.create_note(NoteKind::Text, NoteColor::Lavender, "Extra note") else {
@@ -1746,60 +2018,87 @@ mod tests {
             m.notes[idx].set_text_body("Some body content to preview");
         }
 
-        for &(light_mode, accent_color, large_text) in &[
-            (false, NoteColor::Amber, false),
-            (true, NoteColor::Sky, true),
+        for &(light_mode, accent_color, large_text, exp_all) in &[
+            (false, NoteColor::Amber, false, false),
+            (true, NoteColor::Sky, true, true),
         ] {
             m.settings.light_mode = light_mode;
             m.settings.accent_color = accent_color;
             m.settings.large_text = large_text;
+            m.settings.exp_search = exp_all;
+            m.settings.exp_labels = exp_all;
+            m.settings.exp_archive = exp_all;
+            m.settings.exp_timestamps = exp_all;
+            m.settings.exp_duplicate = exp_all;
+            m.settings.exp_check_reset = exp_all;
+            m.settings.exp_word_count = exp_all;
+            m.settings.time_12h = exp_all;
             let pal = m.settings.palette();
 
             let pv = run_validated(&mut t, &mut b, |b, f| page_view(b, f, &m));
             assert_eq!(pv.count, m.count.min(MAX_VISIBLE_CARDS));
             run_validated(&mut t, &mut b, |b, _| leave(b, pv.root));
 
-            // 1. HomeView (all filters, on_page = true with worst-case pinned notes)
-            for flt in [Filter::All, Filter::Pinned, Filter::Lists] {
-                let hv = run_validated(&mut t, &mut b, |b, f| home_view(b, f, &m, flt, true));
+            // 1. HomeView (all filters, on_page = true with worst-case pinned notes + active search + experimental bar)
+            let search = if exp_all { "Extra" } else { "" };
+            for flt in [Filter::All, Filter::Pinned, Filter::Lists, Filter::Archived] {
+                let hv = run_validated(&mut t, &mut b, |b, f| {
+                    home_view(b, f, &m, flt, 0, search, true)
+                });
                 run_validated(&mut t, &mut b, |b, _| leave(b, hv.root));
             }
 
-            // 2. TemplateView & SettingsView
+            // 2. TemplateView, SettingsView, ExperimentalView & LabelsView
             let tv = run_validated(&mut t, &mut b, |b, f| template_view(b, f, &m));
             run_validated(&mut t, &mut b, |b, _| leave(b, tv.root));
             let sv = run_validated(&mut t, &mut b, |b, f| settings_view(b, f, &m));
             run_validated(&mut t, &mut b, |b, _| leave(b, sv.root));
+            let ev = run_validated(&mut t, &mut b, |b, f| experimental_view(b, f, &m));
+            run_validated(&mut t, &mut b, |b, _| leave(b, ev.root));
+            let lv = run_validated(&mut t, &mut b, |b, f| labels_view(b, f, &m));
+            run_validated(&mut t, &mut b, |b, _| leave(b, lv.root));
 
-            // 3. Text NoteView with maximum 240-byte body
+            // 3. Text NoteView with maximum 240-byte body + timestamp + word count
             let mut long_note = Note::empty();
             long_note.id = 99;
             long_note.pinned = true;
+            long_note.updated_at = crate::model::pack_time(12, 6, 0, 4);
             long_note.set_title("Long note title");
             long_note.set_text_body(&"word ".repeat(48));
-            let nv = run_validated(&mut t, &mut b, |b, f| note_view(b, f, &long_note, m.settings));
+            let nv = run_validated(&mut t, &mut b, |b, f| {
+                note_view(b, f, &long_note, "Work", m.settings)
+            });
             run_validated(&mut t, &mut b, |b, _| leave(b, nv.root));
 
-            // 4. Checklist NoteView with maximum 12 items + in-place toggle
+            // 4. Checklist NoteView with maximum 12 items + in-place toggle + all experimental buttons
             let mut cl = Note::empty();
             cl.id = 100;
             cl.kind = NoteKind::Checklist;
             cl.color = NoteColor::Mint;
+            cl.updated_at = crate::model::pack_time(12, 6, 0, 4);
             cl.set_title("Full checklist");
             for i in 0..MAX_CHECK_ITEMS {
                 assert!(cl.add_item("short item", i % 2 == 0));
             }
-            let clv = run_validated(&mut t, &mut b, |b, f| note_view(b, f, &cl, m.settings));
+            let clv = run_validated(&mut t, &mut b, |b, f| {
+                note_view(b, f, &cl, "Personal", m.settings)
+            });
             assert_eq!(clv.item_count, MAX_CHECK_ITEMS);
             cl.toggle_item(0);
             run_validated(&mut t, &mut b, |b, _| refresh_check_item(b, &clv, &cl, 0, pal));
             run_validated(&mut t, &mut b, |b, _| leave(b, clv.root));
 
-            // 5. ColorView & ConfirmView
+            // 5. ColorView & ConfirmView (all actions)
             let cv = run_validated(&mut t, &mut b, |b, f| color_view(b, f, &cl, pal));
             run_validated(&mut t, &mut b, |b, _| leave(b, cv.root));
-            let cfv = run_validated(&mut t, &mut b, |b, f| confirm_view(b, f, &cl, pal));
-            run_validated(&mut t, &mut b, |b, _| leave(b, cfv.root));
+            for (act, det) in [
+                (ConfirmAction::DeleteNote(cl.id), cl.display_title()),
+                (ConfirmAction::ClearAllNotes, "Delete all saved notes?"),
+                (ConfirmAction::ResetTemplates, "Restore default templates?"),
+            ] {
+                let cfv = run_validated(&mut t, &mut b, |b, f| confirm_view(b, f, act, det, pal));
+                run_validated(&mut t, &mut b, |b, _| leave(b, cfv.root));
+            }
 
             // 6. KeyboardView (TextNote + EditChecklistItem)
             let kv = run_validated(&mut t, &mut b, |b, f| {

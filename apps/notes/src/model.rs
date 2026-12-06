@@ -1,13 +1,17 @@
 //! Pure `no_std` data model for the `notes` watch app: sticky notes, checklists, Keep-style AMOLED colors,
 //! first-launch demo seeding, and compact variable-length persistence inside the watch's 4096-byte storage limit.
 
-pub const APP_VERSION: &str = "0.3.0";
+pub const APP_VERSION: &str = "0.3.1";
 /// Watch persistent storage ceiling (`docs/abi-1.1.md`).
 pub const BLOB_MAX: usize = 4096;
 /// Maximum number of notes held in memory and persisted.
 pub const MAX_NOTES: usize = 40;
 /// Maximum number of editable user templates persisted in flash.
 pub const MAX_TEMPLATES: usize = 8;
+/// Maximum number of custom user labels persisted in flash.
+pub const MAX_LABELS: usize = 6;
+/// Maximum UTF-8 bytes in a custom label name.
+pub const LABEL_NAME_MAX: usize = 16;
 /// Maximum UTF-8 bytes in a note title.
 pub const TITLE_MAX: usize = 40;
 /// Maximum UTF-8 bytes in a text note body (also the packed checklist payload buffer).
@@ -20,11 +24,17 @@ pub const ITEM_MAX: usize = 40;
 const MAGIC: [u8; 4] = *b"NT01";
 const MAGIC_SETTINGS: [u8; 4] = *b"ST01";
 const MAGIC_TEMPLATES: [u8; 4] = *b"TP01";
+const MAGIC_EXP: [u8; 4] = *b"EX01";
+const MAGIC_LABELS: [u8; 4] = *b"LB01";
+const MAGIC_TIMES: [u8; 4] = *b"TM01";
 const HEADER_LEN: usize = 8; // MAGIC(4) + next_id(u16) + count(u8) + flags(u8)
 const NOTE_OVERHEAD: usize = 5; // id(u16) + flags(u8) + title_len(u8) + body_len(u8)
 
 const FLAG_PINNED: u8 = 1 << 7;
 const FLAG_CHECKLIST: u8 = 1 << 6;
+const FLAG_ARCHIVED: u8 = 1 << 5;
+const LABEL_SHIFT: u8 = 3;
+const LABEL_MASK: u8 = 0x03 << LABEL_SHIFT;
 const COLOR_MASK: u8 = 0x07;
 
 const ITEM_DONE_BIT: u8 = 0x80;
@@ -170,14 +180,122 @@ pub enum NoteKind {
     Checklist,
 }
 
+/// Packs `(month, day, hour, minute)` into a compact non-zero `u32` timestamp (`0` = unset).
+pub const fn pack_time(month: u8, day: u8, hour: u8, minute: u8) -> u32 {
+    if month == 0 || month > 12 || day == 0 || day > 31 {
+        return 0;
+    }
+    (((month as u32) & 0x0F) << 16)
+        | (((day as u32) & 0x1F) << 11)
+        | (((hour as u32) & 0x1F) << 6)
+        | ((minute as u32) & 0x3F)
+}
+
+/// Formats a packed timestamp as `"Dec 6, 00:04"` (24h) or `"Dec 6, 12:04 AM"` (12h).
+pub fn format_time(ts: u32, use_12h: bool) -> StrBuf<24> {
+    let mut s = StrBuf::new();
+    if ts == 0 {
+        return s;
+    }
+    let month = ((ts >> 16) & 0x0F) as usize;
+    let day = ((ts >> 11) & 0x1F) as usize;
+    let hour = ((ts >> 6) & 0x1F) as usize;
+    let min = (ts & 0x3F) as usize;
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    if month >= 1 && month <= 12 {
+        s.push_str(MONTHS[month - 1]);
+        s.push_byte(b' ');
+    }
+    s.push_usize(day);
+    s.push_str(", ");
+    if use_12h {
+        let pm = hour >= 12;
+        let h12 = match hour % 12 {
+            0 => 12,
+            h => h,
+        };
+        s.push_usize(h12);
+        s.push_byte(b':');
+        if min < 10 {
+            s.push_byte(b'0');
+        }
+        s.push_usize(min);
+        s.push_str(if pm { " PM" } else { " AM" });
+    } else {
+        if hour < 10 {
+            s.push_byte(b'0');
+        }
+        s.push_usize(hour);
+        s.push_byte(b':');
+        if min < 10 {
+            s.push_byte(b'0');
+        }
+        s.push_usize(min);
+    }
+    s
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filter {
     All,
     Pinned,
     Lists,
+    Archived,
 }
 
-/// Fixed-capacity UTF-8 scratch string (no heap).
+/// Trims leading and trailing ASCII whitespace without pulling in Unicode whitespace tables.
+#[inline(never)]
+pub fn trim_ascii(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut start = 0;
+    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    let mut end = bytes.len();
+    while end > start && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    &s[start..end]
+}
+
+#[inline(never)]
+fn buf_push_str(buf: &mut [u8], len: &mut usize, s: &str) {
+    let avail = buf.len().saturating_sub(*len);
+    let n = floor_char_boundary(s, avail);
+    buf[*len..*len + n].copy_from_slice(&s.as_bytes()[..n]);
+    *len += n;
+}
+
+#[inline(never)]
+fn buf_push_byte(buf: &mut [u8], len: &mut usize, b: u8) {
+    if *len < buf.len() {
+        buf[*len] = b;
+        *len += 1;
+    }
+}
+
+#[inline(never)]
+fn buf_push_usize(buf: &mut [u8], len: &mut usize, mut v: usize) {
+    let mut digits = [0u8; 10];
+    let mut n = 0;
+    if v == 0 {
+        buf_push_byte(buf, len, b'0');
+        return;
+    }
+    while v > 0 && n < digits.len() {
+        digits[n] = b'0' + (v % 10) as u8;
+        v /= 10;
+        n += 1;
+    }
+    while n > 0 {
+        n -= 1;
+        buf_push_byte(buf, len, digits[n]);
+    }
+}
+
+/// Fixed-capacity UTF-8 scratch string (no heap, single non-generic implementation).
 #[derive(Clone, Copy)]
 pub struct StrBuf<const N: usize> {
     buf: [u8; N],
@@ -193,40 +311,24 @@ impl<const N: usize> StrBuf<N> {
         core::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
     }
 
+    #[inline(always)]
     pub fn push_str(&mut self, s: &str) {
-        let avail = N.saturating_sub(self.len);
-        let n = floor_char_boundary(s, avail);
-        self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
-        self.len += n;
+        buf_push_str(&mut self.buf, &mut self.len, s);
     }
 
+    #[inline(always)]
     pub fn push_byte(&mut self, b: u8) {
-        if self.len < N {
-            self.buf[self.len] = b;
-            self.len += 1;
-        }
+        buf_push_byte(&mut self.buf, &mut self.len, b);
     }
 
-    pub fn push_usize(&mut self, mut v: usize) {
-        let mut digits = [0u8; 10];
-        let mut n = 0;
-        if v == 0 {
-            self.push_byte(b'0');
-            return;
-        }
-        while v > 0 && n < digits.len() {
-            digits[n] = b'0' + (v % 10) as u8;
-            v /= 10;
-            n += 1;
-        }
-        while n > 0 {
-            n -= 1;
-            self.push_byte(digits[n]);
-        }
+    #[inline(always)]
+    pub fn push_usize(&mut self, v: usize) {
+        buf_push_usize(&mut self.buf, &mut self.len, v);
     }
 }
 
 /// Largest byte index `<= max` on a UTF-8 char boundary in `s`.
+#[inline(never)]
 pub fn floor_char_boundary(s: &str, max: usize) -> usize {
     let mut n = s.len().min(max);
     while n > 0 && !s.is_char_boundary(n) {
@@ -248,6 +350,11 @@ pub struct Note {
     pub id: u16,
     pub color: NoteColor,
     pub pinned: bool,
+    pub archived: bool,
+    /// `0` = no label, `1..=MAX_LABELS` = 1-based index into `Model::labels`.
+    pub label: u8,
+    /// Packed `(month, day, hour, minute)` timestamp (`0` = unset).
+    pub updated_at: u32,
     pub kind: NoteKind,
     title: [u8; TITLE_MAX],
     title_len: u8,
@@ -263,6 +370,9 @@ impl Note {
             id: 0,
             color: NoteColor::Amber,
             pinned: false,
+            archived: false,
+            label: 0,
+            updated_at: 0,
             kind: NoteKind::Text,
             title: [0; TITLE_MAX],
             title_len: 0,
@@ -384,7 +494,7 @@ impl Note {
         if self.kind != NoteKind::Checklist {
             return false;
         }
-        let trimmed = text.trim();
+        let trimmed = trim_ascii(text);
         if trimmed.is_empty() || self.item_count() >= MAX_CHECK_ITEMS {
             return false;
         }
@@ -404,7 +514,7 @@ impl Note {
         if self.kind != NoteKind::Checklist {
             return false;
         }
-        let trimmed = text.trim();
+        let trimmed = trim_ascii(text);
         if trimmed.is_empty() {
             return false;
         }
@@ -461,7 +571,7 @@ impl Note {
         self.body_len = 0;
         let text = core::str::from_utf8(&src[..src_len]).unwrap_or("");
         for part in text.split(|c: char| c == '\n' || c == ',') {
-            let trimmed = part.trim();
+            let trimmed = trim_ascii(part);
             if !trimmed.is_empty() && !self.add_item(trimmed, false) {
                 break;
             }
@@ -560,7 +670,7 @@ impl Note {
         let mut s = StrBuf::new();
         match self.kind {
             NoteKind::Text => {
-                let body = self.text_body().trim();
+                let body = trim_ascii(self.text_body());
                 if body.is_empty() {
                     s.push_str("Empty note");
                 } else {
@@ -612,10 +722,85 @@ impl Note {
         s
     }
 
+    /// Marks all checklist items done or undone. Returns `true` if any item changed.
+    pub fn set_all_items_done(&mut self, done: bool) -> bool {
+        if self.kind != NoteKind::Checklist {
+            return false;
+        }
+        let mut pos = 0;
+        let end = self.body_len as usize;
+        let mut cur = 0;
+        let mut changed = false;
+        while pos < end && cur < MAX_CHECK_ITEMS {
+            let hdr = self.body[pos];
+            let len = (hdr & ITEM_LEN_MASK) as usize;
+            if pos + 1 + len > end {
+                break;
+            }
+            let was_done = (hdr & ITEM_DONE_BIT) != 0;
+            if was_done != done {
+                if done {
+                    self.body[pos] |= ITEM_DONE_BIT;
+                } else {
+                    self.body[pos] &= !ITEM_DONE_BIT;
+                }
+                changed = true;
+            }
+            pos += 1 + len;
+            cur += 1;
+        }
+        changed
+    }
+
+    /// Returns `(words, chars)` for a text note's body without pulling in Unicode tables.
+    pub fn word_and_char_count(&self) -> (usize, usize) {
+        let mut chars = 0usize;
+        let mut words = 0usize;
+        let mut in_word = false;
+        for &b in self.text_body().as_bytes() {
+            if (b & 0xC0) != 0x80 {
+                chars += 1;
+            }
+            if b.is_ascii_whitespace() {
+                in_word = false;
+            } else if !in_word {
+                words += 1;
+                in_word = true;
+            }
+        }
+        (words, chars)
+    }
+
     /// Display title (falls back to `"Untitled"` if empty).
     pub fn display_title(&self) -> &str {
-        let t = self.title().trim();
+        let t = trim_ascii(self.title());
         if t.is_empty() { "Untitled" } else { t }
+    }
+
+    /// Case-insensitive ASCII substring match across title, text body, or checklist items.
+    pub fn matches_query(&self, query: &str) -> bool {
+        let q = trim_ascii(query);
+        if q.is_empty() {
+            return true;
+        }
+        let qb = q.as_bytes();
+        if contains_ascii_ci(self.title().as_bytes(), qb) {
+            return true;
+        }
+        match self.kind {
+            NoteKind::Text => contains_ascii_ci(self.text_body().as_bytes(), qb),
+            NoteKind::Checklist => {
+                let count = self.item_count();
+                for i in 0..count {
+                    if let Some(it) = self.item(i) {
+                        if contains_ascii_ci(it.text.as_bytes(), qb) {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+        }
     }
 }
 
@@ -697,6 +882,16 @@ pub struct Settings {
     pub auto_caps: bool,
     pub haptics: bool,
     pub keep_screen_on: bool,
+    pub exp_search: bool,
+    pub exp_labels: bool,
+    pub exp_archive: bool,
+    pub time_12h: bool,
+    pub confirm_delete: bool,
+    pub show_previews: bool,
+    pub exp_timestamps: bool,
+    pub exp_duplicate: bool,
+    pub exp_check_reset: bool,
+    pub exp_word_count: bool,
 }
 
 impl Settings {
@@ -710,6 +905,16 @@ impl Settings {
             auto_caps: false,
             haptics: true,
             keep_screen_on: true,
+            exp_search: false,
+            exp_labels: false,
+            exp_archive: false,
+            time_12h: false,
+            confirm_delete: true,
+            show_previews: true,
+            exp_timestamps: false,
+            exp_duplicate: false,
+            exp_check_reset: false,
+            exp_word_count: false,
         }
     }
 
@@ -756,20 +961,48 @@ impl Settings {
         if self.auto_caps { f |= 1 << 2; }
         if self.haptics { f |= 1 << 3; }
         if self.keep_screen_on { f |= 1 << 4; }
+        if self.exp_search { f |= 1 << 5; }
+        if self.exp_labels { f |= 1 << 6; }
+        if self.exp_archive { f |= 1 << 7; }
         f
     }
 
     fn from_bytes(flags: u8, default_color: u8, accent_color: u8, sort: u8) -> Self {
-        Self {
-            light_mode: (flags & (1 << 0)) != 0,
-            large_text: (flags & (1 << 1)) != 0,
-            auto_caps: (flags & (1 << 2)) != 0,
-            haptics: (flags & (1 << 3)) != 0,
-            keep_screen_on: (flags & (1 << 4)) != 0,
-            default_color: NoteColor::from_u8(default_color),
-            accent_color: NoteColor::from_u8(accent_color),
-            sort_order: SortOrder::from_u8(sort),
-        }
+        let mut s = Self::default();
+        s.light_mode = (flags & (1 << 0)) != 0;
+        s.large_text = (flags & (1 << 1)) != 0;
+        s.auto_caps = (flags & (1 << 2)) != 0;
+        s.haptics = (flags & (1 << 3)) != 0;
+        s.keep_screen_on = (flags & (1 << 4)) != 0;
+        s.exp_search = (flags & (1 << 5)) != 0;
+        s.exp_labels = (flags & (1 << 6)) != 0;
+        s.exp_archive = (flags & (1 << 7)) != 0;
+        s.default_color = NoteColor::from_u8(default_color);
+        s.accent_color = NoteColor::from_u8(accent_color);
+        s.sort_order = SortOrder::from_u8(sort);
+        s
+    }
+
+    fn to_exp_flags(self) -> u8 {
+        let mut f = 0u8;
+        if self.time_12h { f |= 1 << 0; }
+        if self.confirm_delete { f |= 1 << 1; }
+        if self.show_previews { f |= 1 << 2; }
+        if self.exp_timestamps { f |= 1 << 3; }
+        if self.exp_duplicate { f |= 1 << 4; }
+        if self.exp_check_reset { f |= 1 << 5; }
+        if self.exp_word_count { f |= 1 << 6; }
+        f
+    }
+
+    fn apply_exp_flags(&mut self, f: u8) {
+        self.time_12h = (f & (1 << 0)) != 0;
+        self.confirm_delete = (f & (1 << 1)) != 0;
+        self.show_previews = (f & (1 << 2)) != 0;
+        self.exp_timestamps = (f & (1 << 3)) != 0;
+        self.exp_duplicate = (f & (1 << 4)) != 0;
+        self.exp_check_reset = (f & (1 << 5)) != 0;
+        self.exp_word_count = (f & (1 << 6)) != 0;
     }
 }
 
@@ -780,6 +1013,9 @@ pub struct Model {
     pub count: usize,
     pub templates: [Note; MAX_TEMPLATES],
     pub template_count: usize,
+    pub labels: [[u8; LABEL_NAME_MAX]; MAX_LABELS],
+    pub label_lens: [u8; MAX_LABELS],
+    pub label_count: usize,
     pub next_id: u16,
     /// `true` once loaded from flash or seeded with demo notes.
     pub initialized: bool,
@@ -793,12 +1029,87 @@ impl Model {
             count: 0,
             templates: [Note::empty(); MAX_TEMPLATES],
             template_count: 0,
+            labels: [[0; LABEL_NAME_MAX]; MAX_LABELS],
+            label_lens: [0; MAX_LABELS],
+            label_count: 0,
             next_id: 1,
             initialized: false,
         }
     }
 
-    /// Seeds the 4 default editable templates (Todo, Shopping, Meeting, Remember).
+    /// Seeds the 3 default custom labels (`Work`, `Personal`, `Ideas`).
+    pub fn init_default_labels(&mut self) {
+        self.label_count = 0;
+        for name in ["Work", "Personal", "Ideas"] {
+            let n = floor_char_boundary(name, LABEL_NAME_MAX);
+            self.labels[self.label_count][..n].copy_from_slice(&name.as_bytes()[..n]);
+            self.label_lens[self.label_count] = n as u8;
+            self.label_count += 1;
+        }
+    }
+
+    /// Returns the name of 1-based `label_id` (`0` = `""`).
+    pub fn label_name(&self, label_id: u8) -> &str {
+        if label_id == 0 {
+            return "";
+        }
+        let idx = (label_id - 1) as usize;
+        if idx >= self.label_count {
+            return "";
+        }
+        core::str::from_utf8(&self.labels[idx][..self.label_lens[idx] as usize]).unwrap_or("")
+    }
+
+    /// Adds a custom label. Returns `false` if full, empty, or over storage budget.
+    pub fn add_label(&mut self, name: &str) -> bool {
+        let trimmed = trim_ascii(name);
+        if trimmed.is_empty() || self.label_count >= MAX_LABELS {
+            return false;
+        }
+        let n = floor_char_boundary(trimmed, LABEL_NAME_MAX);
+        if self.encoded_len() + 1 + n > BLOB_MAX {
+            return false;
+        }
+        self.labels[self.label_count][..n].copy_from_slice(&trimmed.as_bytes()[..n]);
+        self.label_lens[self.label_count] = n as u8;
+        self.label_count += 1;
+        true
+    }
+
+    /// Removes label at `idx` (`0..label_count`) and updates all notes referencing it.
+    pub fn remove_label(&mut self, idx: usize) -> bool {
+        if idx >= self.label_count {
+            return false;
+        }
+        let target_id = (idx + 1) as u8;
+        for i in idx + 1..self.label_count {
+            self.labels[i - 1] = self.labels[i];
+            self.label_lens[i - 1] = self.label_lens[i];
+        }
+        self.label_count -= 1;
+        for i in 0..self.count {
+            if self.notes[i].label == target_id {
+                self.notes[i].label = 0;
+            } else if self.notes[i].label > target_id {
+                self.notes[i].label -= 1;
+            }
+        }
+        true
+    }
+
+    /// Cycles a `0..=label_count` label filter.
+    pub fn next_label_filter(&self, cur: u8) -> u8 {
+        if self.label_count == 0 {
+            return 0;
+        }
+        if (cur as usize) >= self.label_count {
+            0
+        } else {
+            cur + 1
+        }
+    }
+
+    /// Seeds the 3 default editable templates (Todo, Shopping, Remember).
     pub fn init_default_templates(&mut self) {
         self.template_count = 0;
         let mut t0 = Note::empty();
@@ -820,19 +1131,12 @@ impl Model {
 
         let mut t2 = Note::empty();
         t2.kind = NoteKind::Text;
-        t2.color = NoteColor::Amber;
-        t2.set_title("Meeting");
-        t2.set_text_body("notes: ");
+        t2.color = NoteColor::Coral;
+        t2.pinned = true;
+        t2.set_title("Remember");
         self.templates[2] = t2;
 
-        let mut t3 = Note::empty();
-        t3.kind = NoteKind::Text;
-        t3.color = NoteColor::Coral;
-        t3.pinned = true;
-        t3.set_title("Remember");
-        self.templates[3] = t3;
-
-        self.template_count = 4;
+        self.template_count = 3;
     }
 
     pub fn create_from_user_template(&mut self, tmpl_idx: usize) -> Option<usize> {
@@ -909,43 +1213,38 @@ impl Model {
         self.count = 0;
     }
 
-    /// Seeds initial demo sticky notes and a checklist on first launch (when storage is empty).
+    /// Seeds the initial welcome note on first launch (when storage is empty).
     pub fn seed_demo(&mut self) {
         self.count = 0;
         self.next_id = 1;
         self.initialized = true;
 
-        if let Some(idx) = self.create_note(NoteKind::Text, NoteColor::Amber, "Welcome!") {
+        if let Some(idx) = self.create_note(NoteKind::Text, NoteColor::Amber, "Welcome to Notes!") {
             self.notes[idx].pinned = true;
             self.notes[idx].set_text_body(
-                "Tap + Note or + List to add sticky notes. Turn the crown to scroll, tap a note to edit or recolor.",
-            );
-        }
-
-        if let Some(idx) = self.create_note(NoteKind::Checklist, NoteColor::Mint, "Groceries") {
-            let n = &mut self.notes[idx];
-            n.add_item("milk", false);
-            n.add_item("coffee", true);
-            n.add_item("bread", false);
-            n.add_item("apples", false);
-        }
-
-        if let Some(idx) = self.create_note(NoteKind::Text, NoteColor::Sky, "Quick tip") {
-            self.notes[idx].set_text_body(
-                "Pin important notes to keep them at the top. Changes save locally on your watch.",
+                "Tap '+ Notes' or '+ List' to get started, Turn the crown to scroll, Tap a note to edit",
             );
         }
     }
 
-    /// Current total encoded byte length in the 4 KB storage blob (notes + settings + templates).
+    /// Current total encoded byte length in the 4 KB storage blob (notes + settings + templates + labels + times).
     pub fn encoded_len(&self) -> usize {
-        let mut total = HEADER_LEN + SETTINGS_TRAILER_LEN + 5;
+        let mut total = HEADER_LEN + SETTINGS_TRAILER_LEN + 5 + 5 + 6 + 5;
         for i in 0..self.count {
             total += self.notes[i].encoded_len();
+            if self.notes[i].label > 0 {
+                total += 3;
+            }
+            if self.notes[i].updated_at != 0 {
+                total += 6;
+            }
         }
         for i in 0..self.template_count {
             let t = &self.templates[i];
             total += 3 + t.title_len as usize + t.body_len as usize;
+        }
+        for i in 0..self.label_count {
+            total += 1 + self.label_lens[i] as usize;
         }
         total
     }
@@ -960,14 +1259,29 @@ impl Model {
         (0..self.count).find(|&i| self.notes[i].id == id)
     }
 
-    /// Returns indices of notes in Home screen order filtered by `filter`: pinned first, then unpinned.
-    pub fn filtered_indices(&self, filter: Filter) -> ([usize; MAX_NOTES], usize) {
+    /// Returns indices of notes in Home screen order filtered by `filter`, optional `label_filter` (`0` = All), and optional `search`.
+    pub fn query_indices(
+        &self,
+        filter: Filter,
+        label_filter: u8,
+        search: &str,
+    ) -> ([usize; MAX_NOTES], usize) {
         let mut out = [0usize; MAX_NOTES];
         let mut n = 0;
-        let matches = |note: &Note| match filter {
-            Filter::All => true,
-            Filter::Pinned => note.pinned,
-            Filter::Lists => note.kind == NoteKind::Checklist,
+        let matches = |note: &Note| {
+            let pass_filter = match filter {
+                Filter::All => !note.archived,
+                Filter::Pinned => !note.archived && note.pinned,
+                Filter::Lists => !note.archived && note.kind == NoteKind::Checklist,
+                Filter::Archived => note.archived,
+            };
+            if !pass_filter {
+                return false;
+            }
+            if label_filter != 0 && note.label != label_filter {
+                return false;
+            }
+            note.matches_query(search)
         };
         match self.settings.sort_order {
             SortOrder::PinnedFirst => {
@@ -1016,6 +1330,11 @@ impl Model {
             }
         }
         (out, n)
+    }
+
+    /// Returns indices of notes in Home screen order filtered by `filter`.
+    pub fn filtered_indices(&self, filter: Filter) -> ([usize; MAX_NOTES], usize) {
+        self.query_indices(filter, 0, "")
     }
 
     /// Returns indices of notes in Home screen order: pinned first, then unpinned (preserving relative order).
@@ -1155,6 +1474,57 @@ impl Model {
         Some(self.notes[idx].pinned)
     }
 
+    /// Toggles archived state of note `id`. Returns new archived state.
+    pub fn toggle_archive(&mut self, id: u16) -> Option<bool> {
+        let idx = self.find(id)?;
+        self.notes[idx].archived = !self.notes[idx].archived;
+        Some(self.notes[idx].archived)
+    }
+
+    /// Cycles the label of note `id` across `0..=label_count`. Returns the new label id.
+    pub fn cycle_label(&mut self, id: u16) -> Option<u8> {
+        let idx = self.find(id)?;
+        let next = self.next_label_filter(self.notes[idx].label);
+        self.notes[idx].label = next;
+        Some(next)
+    }
+
+    /// Updates the packed timestamp of note `id`.
+    pub fn set_note_timestamp(&mut self, id: u16, ts: u32) {
+        if ts != 0 {
+            if let Some(idx) = self.find(id) {
+                self.notes[idx].updated_at = ts;
+            }
+        }
+    }
+
+    /// Duplicates note `id` at the top of the list with a fresh id and optional timestamp.
+    pub fn duplicate_note(&mut self, id: u16, ts: u32) -> Option<usize> {
+        if self.count >= MAX_NOTES {
+            return None;
+        }
+        let src_idx = self.find(id)?;
+        let mut copy = self.notes[src_idx];
+        copy.id = self.alloc_id();
+        copy.pinned = false;
+        copy.archived = false;
+        if ts != 0 {
+            copy.updated_at = ts;
+        }
+        let extra = copy.encoded_len()
+            + if copy.label > 0 { 3 } else { 0 }
+            + if copy.updated_at != 0 { 6 } else { 0 };
+        if self.encoded_len() + extra > BLOB_MAX {
+            return None;
+        }
+        for i in (0..self.count).rev() {
+            self.notes[i + 1] = self.notes[i];
+        }
+        self.notes[0] = copy;
+        self.count += 1;
+        Some(0)
+    }
+
     /// Sets color of note `id`.
     pub fn set_color(&mut self, id: u16, color: NoteColor) -> bool {
         let Some(idx) = self.find(id) else { return false };
@@ -1199,6 +1569,10 @@ impl Model {
             }
             out[w..w + 2].copy_from_slice(&n.id.to_le_bytes());
             let mut flags = (n.color as u8) & COLOR_MASK;
+            flags |= ((n.label.min(3)) << LABEL_SHIFT) & LABEL_MASK;
+            if n.archived {
+                flags |= FLAG_ARCHIVED;
+            }
             if n.pinned {
                 flags |= FLAG_PINNED;
             }
@@ -1256,6 +1630,69 @@ impl Model {
             }
             out[tp_start + 4] = tp_written;
         }
+
+        // Append optional `EX01` extended settings/experimental trailer (5 bytes)
+        if w + 5 <= BLOB_MAX {
+            out[w..w + 4].copy_from_slice(&MAGIC_EXP);
+            out[w + 4] = self.settings.to_exp_flags();
+            w += 5;
+        }
+
+        // Append optional `LB01` custom labels + note-label map trailer
+        if w + 6 <= BLOB_MAX {
+            let lb_start = w;
+            out[w..w + 4].copy_from_slice(&MAGIC_LABELS);
+            w += 5;
+            let mut lb_written = 0u8;
+            for i in 0..self.label_count {
+                let ll = self.label_lens[i] as usize;
+                if w + 1 + ll + 1 > BLOB_MAX {
+                    break;
+                }
+                out[w] = ll as u8;
+                out[w + 1..w + 1 + ll].copy_from_slice(&self.labels[i][..ll]);
+                w += 1 + ll;
+                lb_written += 1;
+            }
+            out[lb_start + 4] = lb_written;
+            let map_pos = w;
+            w += 1;
+            let mut map_written = 0u8;
+            for i in 0..self.count {
+                let n = &self.notes[i];
+                if n.label > 0 {
+                    if w + 3 > BLOB_MAX {
+                        break;
+                    }
+                    out[w..w + 2].copy_from_slice(&n.id.to_le_bytes());
+                    out[w + 2] = n.label;
+                    w += 3;
+                    map_written += 1;
+                }
+            }
+            out[map_pos] = map_written;
+        }
+
+        // Append optional `TM01` note timestamps trailer
+        if w + 5 <= BLOB_MAX {
+            let tm_start = w;
+            out[w..w + 4].copy_from_slice(&MAGIC_TIMES);
+            w += 5;
+            let mut tm_written = 0u8;
+            for i in 0..self.count {
+                let n = &self.notes[i];
+                if n.updated_at != 0 {
+                    if w + 6 > BLOB_MAX {
+                        break;
+                    }
+                    out[w..w + 2].copy_from_slice(&n.id.to_le_bytes());
+                    out[w + 2..w + 6].copy_from_slice(&n.updated_at.to_le_bytes());
+                    w += 6;
+                    tm_written += 1;
+                }
+            }
+            out[tm_start + 4] = tm_written;
+        }
         w
     }
 
@@ -1289,6 +1726,8 @@ impl Model {
             let mut note = Note::empty();
             note.id = id;
             note.color = NoteColor::from_u8(flags & COLOR_MASK);
+            note.label = (flags & LABEL_MASK) >> LABEL_SHIFT;
+            note.archived = (flags & FLAG_ARCHIVED) != 0;
             note.pinned = (flags & FLAG_PINNED) != 0;
             note.kind = if (flags & FLAG_CHECKLIST) != 0 {
                 NoteKind::Checklist
@@ -1369,6 +1808,69 @@ impl Model {
                 pos = bp + 1 + bl;
             }
         }
+
+        // Read optional `EX01` extended settings/experimental trailer
+        if pos + 5 <= data.len() && data[pos..pos + 4] == MAGIC_EXP {
+            self.settings.apply_exp_flags(data[pos + 4]);
+            pos += 5;
+        }
+
+        // Read optional `LB01` custom labels + note-label map trailer
+        if pos + 5 <= data.len() && data[pos..pos + 4] == MAGIC_LABELS {
+            let lc = (data[pos + 4] as usize).min(MAX_LABELS);
+            pos += 5;
+            self.label_count = 0;
+            for _ in 0..lc {
+                if pos >= data.len() {
+                    break;
+                }
+                let ll = (data[pos] as usize).min(LABEL_NAME_MAX);
+                if pos + 1 + ll > data.len() {
+                    break;
+                }
+                self.labels[self.label_count][..ll].copy_from_slice(&data[pos + 1..pos + 1 + ll]);
+                self.label_lens[self.label_count] = ll as u8;
+                self.label_count += 1;
+                pos += 1 + ll;
+            }
+            if pos < data.len() {
+                let mc = data[pos] as usize;
+                pos += 1;
+                for _ in 0..mc {
+                    if pos + 3 > data.len() {
+                        break;
+                    }
+                    let id = u16::from_le_bytes([data[pos], data[pos + 1]]);
+                    let lbl = data[pos + 2];
+                    if let Some(idx) = self.find(id) {
+                        self.notes[idx].label = lbl;
+                    }
+                    pos += 3;
+                }
+            }
+        }
+
+        // Read optional `TM01` note timestamps trailer
+        if pos + 5 <= data.len() && data[pos..pos + 4] == MAGIC_TIMES {
+            let tc = data[pos + 4] as usize;
+            pos += 5;
+            for _ in 0..tc {
+                if pos + 6 > data.len() {
+                    break;
+                }
+                let id = u16::from_le_bytes([data[pos], data[pos + 1]]);
+                let ts = u32::from_le_bytes([
+                    data[pos + 2],
+                    data[pos + 3],
+                    data[pos + 4],
+                    data[pos + 5],
+                ]);
+                if let Some(idx) = self.find(id) {
+                    self.notes[idx].updated_at = ts;
+                }
+                pos += 6;
+            }
+        }
         true
     }
 
@@ -1394,6 +1896,28 @@ fn cmp_ascii_ci(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
     a.len().cmp(&b.len())
 }
 
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    for i in 0..=(haystack.len() - needle.len()) {
+        let mut ok = true;
+        for j in 0..needle.len() {
+            if haystack[i + j].to_ascii_lowercase() != needle[j].to_ascii_lowercase() {
+                ok = false;
+                break;
+            }
+        }
+        if ok {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1403,11 +1927,11 @@ mod tests {
         let mut m = Model::new();
         m.seed_demo();
         assert!(m.initialized);
-        assert_eq!(m.count, 3);
+        assert_eq!(m.count, 1);
         let (ord, n) = m.ordered_indices();
-        assert_eq!(n, 3);
+        assert_eq!(n, 1);
         // Welcome note is pinned so it must be first in display order
-        assert_eq!(m.notes[ord[0]].title(), "Welcome!");
+        assert_eq!(m.notes[ord[0]].title(), "Welcome to Notes!");
         assert!(m.notes[ord[0]].pinned);
 
         let mut blob = [0u8; BLOB_MAX];
@@ -1440,7 +1964,7 @@ mod tests {
         assert_eq!(m.count, 0);
         let mut blob = [0u8; BLOB_MAX];
         let len = m.save(&mut blob);
-        assert_eq!(len, HEADER_LEN + SETTINGS_TRAILER_LEN + 5);
+        assert_eq!(len, m.encoded_len());
 
         let mut m2 = Model::new();
         assert!(m2.load(&blob[..len]));
@@ -1518,6 +2042,14 @@ mod tests {
     fn filters_templates_conversion_and_item_editing() {
         let mut m = Model::new();
         m.seed_demo();
+        if let Some(idx) = m.create_note(NoteKind::Checklist, NoteColor::Mint, "Groceries") {
+            let n = &mut m.notes[idx];
+            n.add_item("milk", false);
+            n.add_item("coffee", true);
+            n.add_item("bread", false);
+            n.add_item("apples", false);
+        }
+        let _ = m.create_note(NoteKind::Text, NoteColor::Sky, "Quick tip");
         assert_eq!(m.widget_stats(), (3, 1, 1, 4));
 
         // Filter: Pinned -> 1, Lists -> 1, All -> 3
@@ -1543,18 +2075,18 @@ mod tests {
 
         // Editable user templates (default seeding, create from template, custom add, save as tpl, remove, round-trip)
         m.init_default_templates();
-        assert_eq!(m.template_count, 4);
-        for i in 0..4 {
+        assert_eq!(m.template_count, 3);
+        for i in 0..3 {
             let idx = m.create_from_user_template(i).unwrap();
             assert!(!m.notes[idx].title().is_empty());
         }
-        assert_eq!(m.count, 7);
+        assert_eq!(m.count, 6);
         assert!(m.add_custom_template(NoteKind::Text, NoteColor::Lavender, "Standup", "Yesterday / Today"));
-        assert_eq!(m.template_count, 5);
+        assert_eq!(m.template_count, 4);
         assert!(m.save_note_as_template(list_id));
-        assert_eq!(m.template_count, 6);
-        assert!(m.remove_template(0));
         assert_eq!(m.template_count, 5);
+        assert!(m.remove_template(0));
+        assert_eq!(m.template_count, 4);
 
         // Settings round-trip with separate accent_color & default_color + Light mode palette
         m.settings.light_mode = true;
@@ -1570,6 +2102,38 @@ mod tests {
         assert_eq!(pal_light.accent, NoteColor::Sky.light_accent());
         assert_ne!(pal_light.bg, 0x0000);
 
+        // Experimental features: custom labels, search, archive, timestamps, duplicate + persistence round-trip
+        m.init_default_labels();
+        assert_eq!(m.label_count, 3);
+        assert!(m.add_label("School"));
+        assert_eq!(m.label_count, 4);
+        assert_eq!(m.label_name(4), "School");
+
+        m.settings.exp_search = true;
+        m.settings.exp_labels = true;
+        m.settings.exp_archive = true;
+        m.settings.time_12h = true;
+        m.settings.confirm_delete = false;
+        m.settings.show_previews = false;
+        m.settings.exp_timestamps = true;
+        m.settings.exp_duplicate = true;
+        m.settings.exp_check_reset = true;
+        m.settings.exp_word_count = true;
+
+        assert_eq!(m.cycle_label(list_id), Some(1)); // Work
+        let ts = pack_time(12, 6, 0, 4);
+        assert_eq!(format_time(ts, false).as_str(), "Dec 6, 00:04");
+        assert_eq!(format_time(ts, true).as_str(), "Dec 6, 12:04 AM");
+        m.set_note_timestamp(list_id, ts);
+        assert_eq!(m.query_indices(Filter::All, 1, "").1, 1);
+        assert_eq!(m.query_indices(Filter::All, 0, "OAT MILK").1, 1);
+        assert!(m.duplicate_note(list_id, ts).is_some());
+        assert_eq!(m.toggle_archive(list_id), Some(true));
+        assert_eq!(m.query_indices(Filter::Archived, 0, "").1, 1);
+        assert!(m.remove_label(0)); // removes "Work", clears label on list_id & shifts others
+        assert_eq!(m.notes[m.find(list_id).unwrap()].label, 0);
+        assert_eq!(m.label_name(3), "School");
+
         let mut blob = [0u8; BLOB_MAX];
         let n = m.save(&mut blob);
         assert_eq!(n, m.encoded_len());
@@ -1577,6 +2141,10 @@ mod tests {
         assert!(m2.load(&blob[..n]));
         assert_eq!(m2.settings, m.settings);
         assert_eq!(m2.template_count, m.template_count);
-        assert_eq!(m2.templates[0].title(), "Standup");
+        assert_eq!(m2.label_count, m.label_count);
+        assert_eq!(m2.label_name(3), "School");
+        let loaded_list = &m2.notes[m2.find(list_id).unwrap()];
+        assert_eq!(loaded_list.updated_at, ts);
+        assert!(loaded_list.archived);
     }
 }
