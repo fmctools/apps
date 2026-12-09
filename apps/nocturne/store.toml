@@ -1,0 +1,5 @@
+name = "Nocturne"
+summary = "Control Nocturne Music playback, library, search, queue, volume, likes, and Play Anywhere devices from your wrist"
+version = "0.1.0"
+author = "Neo-XD"
+screenshots = ["shots/main.jpg"]
