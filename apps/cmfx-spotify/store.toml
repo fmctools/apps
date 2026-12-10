@@ -1,0 +1,5 @@
+name = "CMFX Spotify"
+summary = "Spotify's catalogue and your playlists, played on the watch's own speaker (the sound comes from YouTube Music)."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
