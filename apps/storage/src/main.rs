@@ -163,6 +163,15 @@ mod device {
                     views[depth].as_ref().unwrap().action(&e)
                 };
                 if action == ui::BACK {
+                    if let Some(page) = views[depth].as_ref().unwrap().page.reference_parent() {
+                        let old = views[depth].take().unwrap();
+                        b.del(old.root)?;
+                        b.submit(lv)?;
+                        views[depth] =
+                            Some(ui::render(b, lv, page, parts, fs, inv, reading, stale)?);
+                        state(depth as u8, action as usize, 0);
+                        continue;
+                    }
                     if depth == 0 {
                         break;
                     }
@@ -233,12 +242,36 @@ mod device {
                     16..=31 => Some(Page::App((action - 16) as u8)),
                     32..=127 => Some(Page::File((action - 32) as u8)),
                     128..=157 => Some(Page::Partition((action - 128) as u8)),
+                    158 => {
+                        replace = true;
+                        match views[depth].as_ref().unwrap().page {
+                            Page::Partition(i)
+                                if !model::record_areas(parts, &parts[i as usize]).is_empty() =>
+                            {
+                                Some(Page::RecordAreas(i, 0))
+                            }
+                            _ => None,
+                        }
+                    }
+                    160..=174 => {
+                        replace = true;
+                        match views[depth].as_ref().unwrap().page {
+                            Page::RecordAreas(i, _) => {
+                                Some(Page::RecordArea(i, (action - 160) as u8))
+                            }
+                            _ => None,
+                        }
+                    }
                     200 | 201 => {
                         replace = true;
                         let delta = if action == 200 { 1 } else { -1 };
                         match views[depth].as_ref().unwrap().page {
                             Page::Faces(i) => Some(Page::Faces((i as i16 + delta).max(0) as u8)),
                             Page::Other(i) => Some(Page::Other((i as i16 + delta).max(0) as u8)),
+                            Page::RecordAreas(i, page) => Some(Page::RecordAreas(
+                                i,
+                                (page as i16 + delta).clamp(0, 3) as u8,
+                            )),
                             _ => None,
                         }
                     }
@@ -266,7 +299,7 @@ mod device {
                         match s.scan_step() {
                             Ok(v) if v.complete => {
                                 scan_count = Some((v.files as usize).min(next.files.len()));
-                                next.partial = v.partial || (v.files as usize)>next.files.len();
+                                next.partial = v.partial || (v.files as usize) > next.files.len();
                                 next.error = v.error;
                             }
                             Ok(_) => {}

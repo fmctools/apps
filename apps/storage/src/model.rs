@@ -253,25 +253,106 @@ mod separator_tests {
         }
     }
 }
-pub fn purpose(p: &Partition) -> &'static str {
-    match p.file_id {
-        1 => "Bootloader",
-        2 => "Partition table",
-        3 => "Recovery",
-        4 => "Firmware",
-        5 => "System files",
-        6..=8 => "Settings",
-        12 | 13 => "Fonts / watch faces",
-        10 | 11 => "UI resources",
-        14 => "Exercise animations",
-        20 => "Boot / sound assets",
-        40 => "Writable files",
-        248 => "Reserved",
-        249 => "Settings / history",
-        250 | 251 => "Logs",
-        253 => "Crash records",
-        254 => "OTA staging",
-        _ => "Other allocation",
+pub fn purpose(p: &Partition, wp3: bool) -> &'static str {
+    if wp3 {
+        match p.name() {
+            "res_f" => return "Voice recordings",
+            "dstorage" => return "Health & records",
+            "res_b" => return "GNSS & UI font",
+            "nvram_fa" if p.file_id == 6 => return "Factory config",
+            "nvram_fa" if p.file_id == 7 => return "Factory writable",
+            "nvram_us" => return "User settings",
+            "logbuf" => return "Panic log",
+            "runtimel" => return "Runtime logs",
+            _ => {}
+        }
+    }
+    match p.name() {
+        "fw0_boot" | "fw1_boot" => "Boot code",
+        "fw0_para" | "fw1_para" => "Partition table",
+        "fw0_rec" => "Recovery",
+        "fw0_sys" => "Firmware",
+        "fw0_sdfs" => "System files",
+        "nvram_fa" | "nvram_us" => "Settings",
+        "font" => "Fonts & emoji",
+        "res_d" => "Built-in faces",
+        "res_a" => "UI resources",
+        "res_b" => "Resource data",
+        "res_e" => "Exercise clips",
+        "res_f" => "Additional volume",
+        "res_g" => "Resource reserve",
+        "sdfs_k" => "Boot & sounds",
+        "udisk" => "App storage",
+        "dstorage" => "Device records",
+        "big_data" => "Data reserve",
+        "runtimel" | "logbuf" => "Logs",
+        "coredump" => "Crash data",
+        "fw0_temp" => "OTA staging",
+        _ => "Reserved region",
+    }
+}
+
+pub fn description(p: &Partition, wp3: bool) -> &'static str {
+    if wp3 {
+        match p.name() {
+            "res_f" => {
+                return "Stock recordings and their index use /NAND2:. Its free space is not measured here or included in app storage.";
+            }
+            "dstorage" => {
+                return "Binary records for settings, health, GPS and coaching. The groups below show reserved capacity, not live usage.";
+            }
+            "res_b" => {
+                return "Stock GNSS patch and UI font archive. This is separate from writable app files.";
+            }
+            "nvram_fa" if p.file_id == 6 => {
+                return "Factory configuration store. This is separate from factory-writable and user settings; values are not read.";
+            }
+            "nvram_fa" if p.file_id == 7 => {
+                return "Factory-writable configuration store, not a duplicate backup. Values and reset rules are not inspected.";
+            }
+            "nvram_us" => {
+                return "User key/value settings, separate from files and health records. Personal values are not read.";
+            }
+            "logbuf" => {
+                return "NOR diagnostics, including an SRAM panic-log snapshot. Separate from runtime logs and crash memory.";
+            }
+            "runtimel" => {
+                return "NAND runtime logs, separate from NOR panic logs and crash memory. Log contents are not read.";
+            }
+            "coredump" => {
+                return "Dedicated crash memory, separate from runtime logs. Its contents may be private and are not read.";
+            }
+            _ => {}
+        }
+    }
+    match p.name() {
+        "res_f" => "Additional FAT volume. App storage statistics do not include this volume.",
+        "res_g" | "big_data" | "reserved" => {
+            "Reserved region. File usage and safe reuse are not established."
+        }
+        "res_d" => "Built-in watch face resources, separate from downloaded face files.",
+        "res_b" => {
+            "System resource archive. Contents depend on the firmware; this is not writable app storage."
+        }
+        "font" => "Font resources. Other UI fonts may be stored in separate resource partitions.",
+        "res_a" => "UI styles, graphics, language strings and display fonts.",
+        "res_e" => "Exercise guidance animations, separate from installed watch faces.",
+        "udisk" => "Writable app and file volume. Free space is measured live on /NAND:.",
+        "fw0_temp" => "Temporary update staging. This capacity is not available for app files.",
+        "dstorage" => "Stock device records. This app does not inspect personal history.",
+        "runtimel" | "logbuf" | "coredump" => {
+            "Diagnostic reservation. This app does not read log or crash contents."
+        }
+        "fw0_para" | "fw1_para" => {
+            "Partition-table reservation. Offsets refer to this device, not to a filesystem path."
+        }
+        "fw0_boot" | "fw1_boot" | "fw0_rec" => {
+            "Boot or recovery reservation. Its capacity does not establish a recovery procedure."
+        }
+        "nvram_fa" | "nvram_us" => {
+            "Persistent settings reservation. Personal values are not inspected."
+        }
+        _ => "Reserved capacity does not report how many bytes are in use.",
     }
 }
 
@@ -321,6 +402,123 @@ pub fn reference_layout(parts: &[Partition]) -> bool {
                     == 1
             })
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CapacityReference {
+    pub main: u32,
+    pub logical: u32,
+    pub management: u32,
+    pub tail: u32,
+}
+
+const WP3_LAYOUT: &[(u8, u8, u32, u32)] = &[
+    (2, 254, 0x00000000, 3670016),
+    (2, 20, 0x00380000, 1048576),
+    (2, 249, 0x00480000, 2097152),
+    (2, 12, 0x00680000, 7340032),
+    (2, 13, 0x00d80000, 19922944),
+    (2, 10, 0x02080000, 16777216),
+    (2, 11, 0x03080000, 1048576),
+    (2, 14, 0x03180000, 48234496),
+    (2, 15, 0x05f80000, 114819072),
+    (2, 16, 0x0cd00000, 6291456),
+    (2, 250, 0x0d300000, 2097152),
+    (2, 248, 0x0d500000, 2097152),
+    (2, 40, 0x0d700000, 32505856),
+    (0, 1, 0x00000000, 4096),
+    (0, 2, 0x00001000, 4096),
+    (0, 1, 0x00002000, 4096),
+    (0, 2, 0x00003000, 4096),
+    (0, 3, 0x00004000, 131072),
+    (0, 4, 0x00024000, 3452928),
+    (0, 248, 0x0036f000, 409600),
+    (0, 5, 0x003d3000, 65536),
+    (0, 6, 0x003e3000, 4096),
+    (0, 7, 0x003e4000, 8192),
+    (0, 8, 0x003e6000, 8192),
+    (0, 251, 0x003e8000, 16384),
+    (0, 253, 0x003ec000, 81920),
+];
+
+pub fn capacity_reference(parts: &[Partition]) -> Option<CapacityReference> {
+    if reference_layout(parts) {
+        return Some(CapacityReference {
+            main: NAND_MAIN,
+            logical: NAND_LOGICAL,
+            management: FTL_MANAGEMENT,
+            tail: LOGICAL_TAIL,
+        });
+    }
+    if parts.len() != WP3_LAYOUT.len() || !(0..16).all(|device| total(parts, device).is_some()) {
+        return None;
+    }
+    if !WP3_LAYOUT.iter().all(|&(device, id, offset, allocated)| {
+        parts
+            .iter()
+            .filter(|p| {
+                p.device == device
+                    && p.file_id == id
+                    && p.offset == offset
+                    && p.allocated == allocated
+            })
+            .count()
+            == 1
+    }) {
+        return None;
+    }
+    Some(CapacityReference {
+        main: 256 * 1048576,
+        logical: 246 * 1048576,
+        management: 10 * 1048576,
+        tail: 0,
+    })
+}
+
+#[cfg(test)]
+pub fn wp3_test_layout() -> [Partition; 26] {
+    let mut parts = [Partition::default(); 26];
+    let names: [&[u8]; 26] = [
+        b"fw0_temp",
+        b"sdfs_k",
+        b"dstorage",
+        b"font",
+        b"res_d",
+        b"res_a",
+        b"res_b",
+        b"res_e",
+        b"res_f",
+        b"res_g",
+        b"runtimel",
+        b"big_data",
+        b"udisk",
+        b"fw0_boot",
+        b"fw0_para",
+        b"fw1_boot",
+        b"fw1_para",
+        b"fw0_rec",
+        b"fw0_sys",
+        b"reserved",
+        b"fw0_sdfs",
+        b"nvram_fa",
+        b"nvram_fa",
+        b"nvram_us",
+        b"logbuf",
+        b"coredump",
+    ];
+    for ((p, &(device, file_id, offset, allocated)), name) in
+        parts.iter_mut().zip(WP3_LAYOUT).zip(names)
+    {
+        *p = Partition {
+            device,
+            file_id,
+            offset,
+            allocated,
+            ..Default::default()
+        };
+        p.name[..name.len()].copy_from_slice(name);
+    }
+    parts
+}
+
 pub fn valid_filesystem(f: &Filesystem) -> bool {
     f.total > 0
         && f.allocation_unit.is_power_of_two()
@@ -637,5 +835,229 @@ pub fn legend_width(s: &str) -> i16 {
         "Free" => 51,
         "Used" => 57,
         _ => 100,
+    }
+}
+
+#[cfg(test)]
+mod wp3_tests {
+    use super::*;
+    #[test]
+    fn wp3_reference_requires_the_complete_nonoverlapping_layout() {
+        let mut parts = wp3_test_layout();
+        let r = capacity_reference(&parts).unwrap();
+        assert_eq!(r.logical, total(&parts, 2).unwrap());
+        assert_eq!(r.main - r.logical, r.management);
+        assert_eq!(r.tail, 0);
+        assert_eq!(total(&parts, 0), Some(NOR_MAIN));
+        for p in &parts {
+            assert!(!p.name().is_empty());
+            assert!(description(p, true).len() <= 128);
+        }
+        parts.reverse();
+        assert!(capacity_reference(&parts).is_some());
+        parts[0].allocated += 1;
+        assert!(capacity_reference(&parts).is_none());
+        assert!(capacity_reference(&parts[..25]).is_none());
+    }
+    #[test]
+    fn wp3_live_volume_usage_is_not_combined_with_res_f() {
+        let f = Filesystem {
+            total: 32243712,
+            free: 28 * 1048576,
+            allocation_unit: 2048,
+            ..Default::default()
+        };
+        assert!(valid_filesystem(&f));
+        assert_eq!(other(&f), Some(11 * 1048576 / 4));
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct RecordArea {
+    pub name: &'static str,
+    pub offset: u32,
+    pub bytes: u32,
+    pub stride: u32,
+    pub slots: u32,
+    pub object_bytes: u32,
+}
+
+const WP3_RECORD_AREAS: [RecordArea; 15] = [
+    RecordArea {
+        name: "Config group 0",
+        offset: 0x0,
+        bytes: 32768,
+        stride: 16384,
+        slots: 2,
+        object_bytes: 15920,
+    },
+    RecordArea {
+        name: "Config group 1",
+        offset: 0x8000,
+        bytes: 24576,
+        stride: 12288,
+        slots: 2,
+        object_bytes: 9264,
+    },
+    RecordArea {
+        name: "Config group 2",
+        offset: 0xe000,
+        bytes: 8192,
+        stride: 4096,
+        slots: 2,
+        object_bytes: 2544,
+    },
+    RecordArea {
+        name: "Heart rate",
+        offset: 0x10000,
+        bytes: 143360,
+        stride: 4096,
+        slots: 35,
+        object_bytes: 2328,
+    },
+    RecordArea {
+        name: "Blood oxygen",
+        offset: 0x33000,
+        bytes: 16384,
+        stride: 2048,
+        slots: 8,
+        object_bytes: 408,
+    },
+    RecordArea {
+        name: "Steps",
+        offset: 0x37000,
+        bytes: 16384,
+        stride: 2048,
+        slots: 8,
+        object_bytes: 792,
+    },
+    RecordArea {
+        name: "Sleep",
+        offset: 0x3b000,
+        bytes: 28672,
+        stride: 2048,
+        slots: 14,
+        object_bytes: 848,
+    },
+    RecordArea {
+        name: "Motion",
+        offset: 0x42000,
+        bytes: 65536,
+        stride: 4096,
+        slots: 16,
+        object_bytes: 232,
+    },
+    RecordArea {
+        name: "Exercise heart rate",
+        offset: 0x52000,
+        bytes: 249856,
+        stride: 2048,
+        slots: 122,
+        object_bytes: 2024,
+    },
+    RecordArea {
+        name: "GPS",
+        offset: 0x8f000,
+        bytes: 372736,
+        stride: 2048,
+        slots: 182,
+        object_bytes: 2024,
+    },
+    RecordArea {
+        name: "Stress",
+        offset: 0xea000,
+        bytes: 16384,
+        stride: 2048,
+        slots: 8,
+        object_bytes: 408,
+    },
+    RecordArea {
+        name: "Step changes",
+        offset: 0xee000,
+        bytes: 16384,
+        stride: 2048,
+        slots: 8,
+        object_bytes: 792,
+    },
+    RecordArea {
+        name: "Schedules",
+        offset: 0xf2000,
+        bytes: 860160,
+        stride: 2048,
+        slots: 420,
+        object_bytes: 1072,
+    },
+    RecordArea {
+        name: "Tracking",
+        offset: 0x1c4000,
+        bytes: 65536,
+        stride: 4096,
+        slots: 16,
+        object_bytes: 2424,
+    },
+    RecordArea {
+        name: "AI coach courses",
+        offset: 0x1d4000,
+        bytes: 49152,
+        stride: 512,
+        slots: 96,
+        object_bytes: 224,
+    },
+];
+
+pub fn wp3_reference(parts: &[Partition]) -> bool {
+    capacity_reference(parts).is_some_and(|r| r.main == 256 * 1048576)
+}
+
+pub fn record_areas(parts: &[Partition], p: &Partition) -> &'static [RecordArea] {
+    if wp3_reference(parts)
+        && p.device == 2
+        && p.file_id == 249
+        && p.name() == "dstorage"
+        && p.offset == 0x480000
+        && p.allocated == 0x200000
+    {
+        &WP3_RECORD_AREAS
+    } else {
+        &[]
+    }
+}
+
+#[cfg(test)]
+mod findings_tests {
+    use super::*;
+    #[test]
+    fn record_slots_are_reference_capacity_not_live_usage() {
+        let parts = wp3_test_layout();
+        let areas = record_areas(&parts, &parts[2]);
+        assert_eq!(areas.len(), 15);
+        let mut end = 0;
+        for area in areas {
+            assert_eq!(area.offset, end);
+            assert_eq!(area.bytes, area.stride * area.slots);
+            assert!(area.object_bytes <= area.stride);
+            end += area.bytes;
+        }
+        assert_eq!(end, 0x1e0000);
+        assert_eq!(parts[2].allocated - end, 0x20000);
+        assert_eq!(areas[7].name, "Motion");
+        assert_eq!(areas[14].name, "AI coach courses");
+        assert!(record_areas(&parts, &parts[8]).is_empty());
+        let mut changed = parts;
+        changed[2].allocated += 1;
+        assert!(!wp3_reference(&changed));
+        assert!(record_areas(&changed, &changed[2]).is_empty());
+    }
+    #[test]
+    fn wp3_roles_require_model_context_and_keep_mounts_separate() {
+        let parts = wp3_test_layout();
+        assert_eq!(purpose(&parts[8], true), "Voice recordings");
+        assert_eq!(purpose(&parts[8], false), "Additional volume");
+        assert!(description(&parts[8], true).contains("/NAND2:"));
+        assert!(description(&parts[8], true).contains("not measured"));
+        assert_eq!(purpose(&parts[21], true), "Factory config");
+        assert_eq!(purpose(&parts[22], true), "Factory writable");
+        assert_eq!(purpose(&parts[23], true), "User settings");
+        assert_ne!(purpose(&parts[24], true), purpose(&parts[10], true));
     }
 }
