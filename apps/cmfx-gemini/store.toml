@@ -1,0 +1,5 @@
+name = "CMFX Gemini"
+summary = "Ask Google's Gemini from the watch: answers stream in as chat bubbles. Uses your own Gemini API key in CMFX."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
