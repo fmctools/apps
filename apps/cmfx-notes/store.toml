@@ -1,0 +1,5 @@
+name = "CMFX Notes"
+summary = "Notes, to-do lists and reminders on the watch, written there or in CMFX, and synced when the phone is near."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
