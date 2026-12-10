@@ -180,3 +180,113 @@ fn all_screens_and_nested_full_catalog_fit_loader_budgets() {
         println!("peak live objects: {}", s.borrow().2);
     });
 }
+
+#[test]
+fn wp3_reference_pages_fit_with_home_and_system_kept_alive() {
+    STATE.with(|s| *s.borrow_mut() = (Table::new(), 0, 0));
+    let api = api();
+    let lv = api.lv().unwrap();
+    let mut b = Batch::with_buf(Box::leak(Box::new([0; 2048])));
+    stock::font(&mut b).unwrap();
+    b.font(1, StockFont::F24M).unwrap();
+    b.font(2, StockFont::F48M).unwrap();
+    b.font(3, StockFont::F36M).unwrap();
+    b.submit(&lv).unwrap();
+    let parts = crate::model::wp3_test_layout();
+    let mut inv = Inventory::new();
+    inv.ready = true;
+    inv.count = 4;
+    for (i, category) in [
+        Category::App(0),
+        Category::Loader,
+        Category::Face,
+        Category::Other,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        inv.files[i].category = category;
+        inv.files[i].size = 4096;
+    }
+    let fs = cmf_wp2_app::storage::Filesystem {
+        total: 32243712,
+        free: 28 * 1048576,
+        allocation_unit: 2048,
+        ..Default::default()
+    };
+    let home = ui::render(
+        &mut b,
+        &lv,
+        Page::Home,
+        &parts,
+        Some(fs),
+        &inv,
+        false,
+        false,
+    )
+    .unwrap();
+    home.visible(&mut b, false).unwrap();
+    let system = ui::render(
+        &mut b,
+        &lv,
+        Page::System,
+        &parts,
+        Some(fs),
+        &inv,
+        false,
+        false,
+    )
+    .unwrap();
+    system.visible(&mut b, false).unwrap();
+    for page in [Page::Nand, Page::Nor] {
+        let view = ui::render(&mut b, &lv, page, &parts, Some(fs), &inv, false, false).unwrap();
+        view.visible(&mut b, false).unwrap();
+        for i in 0..parts.len() {
+            let detail = ui::render(
+                &mut b,
+                &lv,
+                Page::Partition(i as u8),
+                &parts,
+                Some(fs),
+                &inv,
+                false,
+                false,
+            )
+            .unwrap();
+            b.del(detail.root).unwrap();
+            b.submit(&lv).unwrap();
+        }
+        if page == Page::Nand {
+            for page in (0..4)
+                .map(|i| Page::RecordAreas(2, i))
+                .chain((0..15).map(|i| Page::RecordArea(2, i)))
+            {
+                let detail =
+                    ui::render(&mut b, &lv, page, &parts, Some(fs), &inv, false, false).unwrap();
+                b.del(detail.root).unwrap();
+                b.submit(&lv).unwrap();
+            }
+        }
+        b.del(view.root).unwrap();
+        b.submit(&lv).unwrap();
+    }
+    b.del(system.root).unwrap();
+    b.del(home.root).unwrap();
+    b.submit(&lv).unwrap();
+    STATE.with(|s| assert!(s.borrow().2 <= 192));
+}
+
+#[test]
+fn reference_navigation_returns_to_the_same_record_page() {
+    for i in 0..15 {
+        assert_eq!(
+            Page::RecordArea(2, i).reference_parent(),
+            Some(Page::RecordAreas(2, i / 4))
+        );
+    }
+    assert_eq!(
+        Page::RecordAreas(2, 3).reference_parent(),
+        Some(Page::Partition(2))
+    );
+    assert_eq!(Page::Partition(2).reference_parent(), None);
+}

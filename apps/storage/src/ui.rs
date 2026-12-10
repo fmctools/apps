@@ -28,7 +28,18 @@ pub enum Page {
     App(u8),
     File(u8),
     Partition(u8),
+    RecordAreas(u8, u8),
+    RecordArea(u8, u8),
     Accounting,
+}
+impl Page {
+    pub fn reference_parent(self) -> Option<Self> {
+        match self {
+            Self::RecordAreas(p, _) => Some(Self::Partition(p)),
+            Self::RecordArea(p, i) => Some(Self::RecordAreas(p, i / 4)),
+            _ => None,
+        }
+    }
 }
 pub struct Screen {
     pub root: Obj,
@@ -37,6 +48,7 @@ pub struct Screen {
     pub complete: bool,
     buttons: [(Obj, u16); 32],
     n: usize,
+    action_text_y: i16,
 }
 impl Screen {
     pub fn action(&self, e: &Event) -> u16 {
@@ -385,7 +397,7 @@ fn action_button(
         b,
         button,
         name,
-        Rect::new(12 + dx, ty, (w - 24) as i16, 42),
+        Rect::new(12 + dx, ty + s.action_text_y, (w - 24) as i16, 42),
         0,
         stock::WHITE,
         2,
@@ -405,7 +417,7 @@ fn row(
     if action == BACK || action == REFRESH || action == 200 || action == 201 {
         return action_button(b, lv, s, name, action);
     }
-    if (128..=157).contains(&action) {
+    if (128..=174).contains(&action) {
         let o = block(b, s.root, 104)?;
         b.flags(o, &[Flag::Clickable], &[])?;
         b.style(o, Prop::BgColor, stock::PRESSED, stock::ROW_PRESSED)?;
@@ -526,6 +538,7 @@ fn start(b: &mut Batch, lv: &Lv, page: Page, title: &str) -> Result<Screen, LvEr
         complete: false,
         buttons: [(ROOT, 0); 32],
         n: 0,
+        action_text_y: 0,
     })
 }
 pub fn render(
@@ -538,6 +551,7 @@ pub fn render(
     reading: bool,
     stale: bool,
 ) -> Result<Screen, LvError> {
+    let wp3 = model::wp3_reference(parts);
     let title = match page {
         Page::Home => "Storage",
         Page::Apps => "Apps",
@@ -554,10 +568,21 @@ pub fn render(
             }
         }
         Page::File(_) => "File details",
-        Page::Partition(_) => "Reservation",
+        Page::Partition(i) => parts
+            .get(i as usize)
+            .map_or("Reservation", |p| model::purpose(p, wp3)),
+        Page::RecordAreas(_, _) => "Record areas",
+        Page::RecordArea(_, _) => "Record group",
         Page::Accounting => "Usage details",
     };
     let mut s = start(b, lv, page, title)?;
+    s.action_text_y = if parts.iter().any(|p| p.device == 2 && p.name() == "res_d")
+        && parts.iter().any(|p| p.device == 2 && p.name() == "res_f")
+    {
+        -3
+    } else {
+        0
+    };
     s.complete = inv.ready;
     match page {
         Page::Home => {
@@ -940,27 +965,32 @@ pub fn render(
                 b,
                 lv,
                 s.root,
-                "Reservations are capacities, not measured used space.",
+                "Free space covers /NAND: only. Other volumes show reserved capacity.",
             )?;
         }
         Page::Nand | Page::Nor => {
             let dev = if page == Page::Nand { 2 } else { 0 };
-            if model::reference_layout(parts) {
+            if let Some(reference) = model::capacity_reference(parts) {
                 value(
                     b,
                     lv,
                     &mut s,
-                    "Chip capacity",
+                    "Reference capacity",
                     if dev == 2 {
-                        model::NAND_MAIN
+                        reference.main
                     } else {
                         model::NOR_MAIN
                     },
                 )?;
                 if dev == 2 {
-                    value(b, lv, &mut s, "Logical NAND", model::NAND_LOGICAL)?;
-                    value(b, lv, &mut s, "Flash management", model::FTL_MANAGEMENT)?;
-                    note(b, lv, s.root, "Management space is not file storage.")?;
+                    value(b, lv, &mut s, "Logical NAND", reference.logical)?;
+                    value(b, lv, &mut s, "Flash management", reference.management)?;
+                    note(
+                        b,
+                        lv,
+                        s.root,
+                        "Capacity reference for this layout. Management space is not available to apps.",
+                    )?;
                 }
             } else {
                 note(
@@ -975,14 +1005,16 @@ pub fn render(
                     b,
                     lv,
                     &mut s,
-                    model::purpose(p),
+                    model::purpose(p, wp3),
                     Text::bytes(p.allocated).as_str(),
                     128 + i as u16,
                     false,
                 )?;
             }
-            if dev == 2 && model::reference_layout(parts) {
-                value(b, lv, &mut s, "Unpartitioned tail", model::LOGICAL_TAIL)?;
+            if let Some(reference) =
+                model::capacity_reference(parts).filter(|r| dev == 2 && r.tail > 0)
+            {
+                value(b, lv, &mut s, "Unpartitioned tail", reference.tail)?;
                 note(
                     b,
                     lv,
@@ -993,9 +1025,24 @@ pub fn render(
         }
         Page::Partition(i) => {
             let p = &parts[i as usize];
-            note(b, lv, s.root, model::purpose(p))?;
+            note(b, lv, s.root, model::description(p, wp3))?;
             value(b, lv, &mut s, "Reserved capacity", p.allocated)?;
             row(b, lv, &mut s, "Partition name", p.name(), 0, false)?;
+            row(
+                b,
+                lv,
+                &mut s,
+                "Address space",
+                if p.device == 2 { "Logical NAND" } else { "NOR" },
+                0,
+                false,
+            )?;
+            if wp3 && p.name() == "res_f" {
+                row(b, lv, &mut s, "Mount", "/NAND2:", 0, false)?;
+            }
+            if !model::record_areas(parts, p).is_empty() {
+                row(b, lv, &mut s, "Record areas", "15 groups", 158, false)?;
+            }
             let mut t = Text::new();
             let _ = write!(t, "0x{:08X}", p.offset);
             row(b, lv, &mut s, "Device offset", t.as_str(), 0, false)?;
@@ -1005,6 +1052,79 @@ pub fn render(
                 s.root,
                 "Reserved capacity does not report how many bytes are in use.",
             )?;
+        }
+        Page::RecordAreas(part, page) => {
+            let areas = parts
+                .get(part as usize)
+                .map_or(&[][..], |p| model::record_areas(parts, p));
+            if areas.is_empty() {
+                note(
+                    b,
+                    lv,
+                    s.root,
+                    "Record layout is not verified for this device.",
+                )?;
+            } else {
+                note(b, lv, s.root, "Stock format, not live usage.")?;
+                value(b, lv, &mut s, "Configured areas", 0x1e0000)?;
+                value(b, lv, &mut s, "Outside this table", 0x20000)?;
+                let start = usize::from(page.min(3)) * 4;
+                for (i, area) in areas.iter().enumerate().skip(start).take(4) {
+                    row(
+                        b,
+                        lv,
+                        &mut s,
+                        area.name,
+                        Text::bytes(area.bytes).as_str(),
+                        160 + i as u16,
+                        false,
+                    )?;
+                }
+                if start > 0 {
+                    row(b, lv, &mut s, "Previous", "", 201, false)?;
+                }
+                if start + 4 < areas.len() {
+                    row(b, lv, &mut s, "Next", "", 200, false)?;
+                }
+            }
+        }
+        Page::RecordArea(part, i) => {
+            let areas = parts
+                .get(part as usize)
+                .map_or(&[][..], |p| model::record_areas(parts, p));
+            if let Some(area) = areas.get(i as usize) {
+                note(b, lv, s.root, area.name)?;
+                value(b, lv, &mut s, "Group capacity", area.bytes)?;
+                value(b, lv, &mut s, "Slot size", area.stride)?;
+                let mut slots = Text::new();
+                let _ = write!(slots, "{} reserved", area.slots);
+                row(b, lv, &mut s, "Slots", slots.as_str(), 0, false)?;
+                value(b, lv, &mut s, "Object size", area.object_bytes)?;
+                let mut offset = Text::new();
+                let _ = write!(offset, "0x{:06X}", area.offset);
+                row(
+                    b,
+                    lv,
+                    &mut s,
+                    "Offset in records",
+                    offset.as_str(),
+                    0,
+                    false,
+                )?;
+                note(
+                    b,
+                    lv,
+                    s.root,
+                    "Slots show the stock format, not records in use. Personal contents are not read.",
+                )?;
+            } else {
+                note(
+                    b,
+                    lv,
+                    s.root,
+                    "Record layout is not verified for this device.",
+                )?;
+            }
         }
         Page::Accounting => {
             if let Some(f) = fs {

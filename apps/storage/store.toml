@@ -1,5 +1,5 @@
 name = "Storage"
 summary = "View free space, installed app sizes, watch faces and the watch storage layout"
-version = "0.1.0"
+version = "0.1.1"
 author = "Arnav Kumar"
-screenshots = ["shots/overview.png", "shots/usage.png", "shots/apps.png", "shots/apps-more.png", "shots/watchfaces.png", "shots/system.png"]
+screenshots = ["shots/overview.png", "shots/usage.png", "shots/apps.png", "shots/apps-more.png", "shots/watchfaces.png", "shots/system.png", "shots/wp3-record-areas.png", "shots/wp3-record-group.png"]
