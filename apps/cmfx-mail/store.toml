@@ -1,0 +1,5 @@
+name = "CMFX Mail"
+summary = "Your newest emails on the watch: read, reply, archive, and a buzz on new mail. Gmail or any IMAP mailbox through CMFX."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
