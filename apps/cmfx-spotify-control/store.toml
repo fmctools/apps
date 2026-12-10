@@ -1,0 +1,5 @@
+name = "CMFX Spotify Control"
+summary = "Control Spotify on your phone or any Connect device: now playing with art, skip, volume, like, playlists, search."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
