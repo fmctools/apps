@@ -1,0 +1,5 @@
+name = "CMFX Photos"
+summary = "Your newest phone photos on the watch: a grid, then full screen on the round panel."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
