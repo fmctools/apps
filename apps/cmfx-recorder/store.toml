@@ -1,0 +1,5 @@
+name = "CMFX Recorder"
+summary = "Record with the watch's microphone; recordings are kept on the phone with their words and play back on the watch."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
