@@ -15,6 +15,7 @@ cmf-wp2-ui = { path = "../.sdk/wp2-apps/sdk/cmf-wp2-ui" }
 wp2-core = { path = "../.sdk/wp2-apps/fw/wp2-core" }
 # shared by the apps here (../crates)
 companion-rpc = { path = "../crates/companion-rpc" }
+cmfx-kit = { path = "../crates/cmfx-kit" }
 
 [profile.dev]
 panic = "abort"
