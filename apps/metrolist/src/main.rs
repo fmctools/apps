@@ -10,6 +10,8 @@
 #![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
 
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod audio;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod model;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod screens;
@@ -22,11 +24,12 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
+    use crate::audio;
     use crate::model::*;
     use crate::screens::{self, Kind, Screen};
     use cmf_wp2_app::lv::{Batch, Lv, ROOT};
     use cmf_wp2_app::{
-        Api, BUTTON, CROWN, LV, MEDIA_VOLUME_DOWN, MEDIA_VOLUME_UP, MESSAGE, MSG_MAX, PAUSE, RESUME,
+        Api, BUTTON, CROWN, LV, MESSAGE, MSG_MAX, PAUSE, RESUME,
     };
 
     cmf_wp2_app::entry!(main);
@@ -50,6 +53,8 @@ mod device {
     const ROLL_HOLD_MS: u32 = 1400;
     /// A second back within this long is the same swipe delivered twice, not a second press.
     const BACK_GAP_MS: u32 = 250;
+    /// How long after a speaker the loader closed the watch may try to open it again.
+    const REOPEN_MS: u32 = 2000;
     /// Where the volume screen's slider starts (0..=VOL_STEPS), until the user moves it.
     const VOL_START: u8 = 8;
     /// The widget card's value: 39 bytes, the stub's limit.
@@ -86,7 +91,6 @@ mod device {
         play_pending: Option<u32>,
         /// The category version the browse page was built from.
         root_seen: u8,
-        last_min: u16,
         /// The artwork colour the player's glow was drawn from: a colour the phone repeats is not written again.
         last_colour: u16,
         /// The title the label was last given. Writing it restarts the marquee, and the phone repeats the same title
@@ -107,18 +111,24 @@ mod device {
         on_page: bool,
         /// The `queue_version` the screen was last drawn from.
         queue_seen: u8,
+        /// The `output_version` the "Play on" page was last drawn from.
+        out_seen: u8,
+        /// The phone's stream to this watch, when the watch is the output.
+        aud: audio::Stream,
         /// The search screen's query, as typed on the app's own keyboard. Kept when the screen is left, so a second
         /// search starts from the last one.
         query: [u8; SEARCH_MAX],
         qlen: u8,
-        /// The volume screen's own track (0..=VOL_STEPS): the loader offers the phone's volume keys, not its level, so
-        /// this is what the slider shows and every step of it is one press of a key.
+        /// The volume screen's own track (0..=VOL_STEPS): fifteen steps of the phone's own volume, which the watch
+        /// sets with `M1v` and reads back from the `S` frame.
         vol_level: u8,
         /// The widget card's last written value, so a NAND write happens only when the track really changed.
         widget_value: [u8; WIDGET_VALUE],
         widget_len: u8,
         /// Set by the start screen's Back arrow: the event loop leaves the app.
         quit: bool,
+        /// When a speaker the loader closed may be opened again, so a failing open is not retried every tick.
+        reopen_at: u32,
     }
 
     impl App {
@@ -130,24 +140,8 @@ mod device {
             self.api.send(data);
         }
 
-        fn clock(&self, buf: &mut [u8; 5]) -> u16 {
-            match self.api.time() {
-                Some(t) => {
-                    screens::clock_text(t.hour, t.minute, buf);
-                    t.hour as u16 * 60 + t.minute as u16
-                }
-                None => {
-                    *buf = *b"--:--";
-                    u16::MAX
-                }
-            }
-        }
-
         /// Replaces the screen by the one of `kind`, built from the model.
         fn go(&mut self, kind: Kind) {
-            let mut clock = [0u8; 5];
-            let min = self.clock(&mut clock);
-            let text = core::str::from_utf8(&clock).unwrap_or("");
             let mut qbuf = [0u8; SEARCH_MAX];
             let qn = self.qlen as usize;
             qbuf[..qn].copy_from_slice(&self.query[..qn]);
@@ -166,16 +160,18 @@ mod device {
                 s.queue_count = 0;
                 s.volume = ROOT;
                 s.query = ROOT;
+                s.out_btn = ROOT;
                 s.key_count = 0;
             }
             let built = match kind {
                 Kind::Home => screens::home(b, &mut flush),
-                Kind::Controller => screens::controller(b, &mut flush, m, text),
+                Kind::Controller => screens::controller(b, &mut flush, m),
                 Kind::Queue => screens::queue(b, &mut flush, m),
                 Kind::Volume => screens::volume(b, &mut flush, vol),
                 Kind::Browse => screens::browse(b, &mut flush, m),
                 Kind::List => screens::list(b, &mut flush, m),
                 Kind::Search => screens::search(b, &mut flush, query),
+                Kind::Devices => screens::devices(b, &mut flush, m),
             };
             if let Ok(next) = built {
                 *s = next;
@@ -184,10 +180,10 @@ mod device {
                 *s = fallback;
             }
             let _ = b.submit(lv);
-            self.last_min = min;
             self.last_now = self.m.now_version;
             self.last_colour = self.m.now.colour;
             self.root_seen = self.m.root_version;
+            self.out_seen = self.m.output_version;
             // The build wrote the title: remember it so the first refresh does not restart a marquee.
             let n = (self.m.now.tlen as usize).min(TITLE_MAX);
             self.title_seen = [0; TITLE_MAX];
@@ -203,16 +199,12 @@ mod device {
                 return;
             }
             let alive = self.m.alive(self.now());
-            let mut clock = [0u8; 5];
-            self.clock(&mut clock);
-            let text = core::str::from_utf8(&clock).unwrap_or("");
             let s = self.s;
             let m = &*self.m;
             let n = (m.now.tlen as usize).min(TITLE_MAX);
             let new_title = n != self.title_len as usize || self.title_seen[..n] != m.now.title[..n];
             let mut flush = |b: &mut Batch| b.submit(&self.lv);
             let _ = screens::show_now(&mut self.b, &mut flush, &s, m, true);
-            let _ = screens::show_clock(&mut self.b, &s, text);
             let artist = if alive { m.now.artist() } else { "Waiting for phone" };
             let _ = self.b.text(s.artist, artist);
             if new_title {
@@ -307,6 +299,42 @@ mod device {
             self.send(&Model::queue_frame());
         }
 
+        /// Opens the "Play on" page and asks the phone where it can play: the phone's speaker, its earphones, a Cast
+        /// device, the watch itself.
+        fn enter_outputs(&mut self) {
+            self.go(Kind::Devices);
+            self.hello_now();
+            let frame = Model::outputs_frame();
+            self.send(&frame);
+        }
+
+        /// The streaming frames (`M1o`, `M1a`, `M1v`, `M1c`): the phone is using the watch as its speaker. True when
+        /// the message was one of them, so the model is not asked to parse it.
+        fn stream(&mut self, msg: &[u8]) -> bool {
+            match msg[2] {
+                STREAM_OPEN if msg.len() == 5 => {
+                    self.aud.open(self.api, msg[3], msg[4] != 0);
+                    true
+                }
+                STREAM_BLOCK if msg.len() > 5 => {
+                    let seq = u16::from_le_bytes([msg[3], msg[4]]);
+                    self.aud.block(self.api, seq, &msg[5..]);
+                    true
+                }
+                STREAM_VOLUME if msg.len() == 4 => {
+                    self.aud.set_volume(msg[3]);
+                    true
+                }
+                STREAM_STOP if msg.len() == 3 => {
+                    self.aud.stop(self.api);
+                    true
+                }
+                // The title and the host's exciter amount: the stream is tuned on the phone, the watch plays it.
+                STREAM_TITLE | STREAM_EXCITER => msg.len() > 3,
+                _ => false,
+            }
+        }
+
         fn enter_browse(&mut self) {
             self.back_to_list = false;
             self.go(Kind::Browse);
@@ -366,12 +394,19 @@ mod device {
 
         fn phone(&mut self, msg: &[u8]) {
             let now = self.now();
+            if msg.len() >= 3 && self.stream(msg) {
+                return;
+            }
             let was_connected = self.m.connected;
             let fx = self.m.apply(msg, now);
             if fx == Effect::default() {
                 return;
             }
             self.heard = true;
+            // Where the sound plays: the picker follows the phone's answer.
+            if fx.outputs && self.s.kind == Kind::Devices && self.m.output_version != self.out_seen {
+                self.go(Kind::Devices);
+            }
             if fx.ack {
                 // The play round trip finished: show what the phone did with the tap.
                 self.play_pending = None;
@@ -460,6 +495,11 @@ mod device {
         fn back(&mut self) -> bool {
             match self.s.kind {
                 Kind::Home => true,
+                // The picker's own Back only returns to the player.
+                Kind::Devices => {
+                    self.go(Kind::Controller);
+                    false
+                }
                 Kind::Controller => {
                     // A song tapped in a list returns there; the start screen is only the way back from its row.
                     // The watch's page has no start screen, so back there stays on the player.
@@ -513,7 +553,8 @@ mod device {
 
         fn tap(&mut self, handle: u16, code: i16, value: i16) {
             if code == screens::VALUE_CHANGED {
-                // The volume screen's slider: the phone's volume keys only, so each step it moved is one press.
+                // The volume screen's slider: each step is one percent of the phone's own volume, over the app
+                // channel (the loader's media keys need a stock phone media link this fork does not have).
                 if self.s.kind == Kind::Volume && handle == self.s.volume.0 {
                     self.apply_volume(value as i32);
                 }
@@ -522,7 +563,26 @@ mod device {
             if code != screens::CLICKED {
                 return;
             }
+            if self.s.kind == Kind::Controller && handle == self.s.out_btn.0 {
+                self.enter_outputs();
+                return;
+            }
+            if self.s.kind == Kind::Devices {
+                // Back only goes back; a row asks the phone for the sound on that device.
+                if handle == self.s.back_btn.0 {
+                    self.go(Kind::Controller);
+                } else if let Some(i) = screens::row_at(&self.s, handle) {
+                    let id = self.s.row_ids[i];
+                    if id != NONE {
+                        let frame = Model::select_output_frame(id);
+                        self.send(&frame);
+                    }
+                }
+                return;
+            }
             match self.s.kind {
+                // The picker is handled before this match: its rows and its Back button.
+                Kind::Devices => {}
                 Kind::Home => {
                     if handle == self.s.back_btn.0 {
                         // The start screen's arrow leaves the app.
@@ -581,7 +641,10 @@ mod device {
                     } else if handle == self.s.next.0 {
                         self.send(&Model::transport_frame(CMD_NEXT));
                     } else if handle == self.s.vol.0 {
-                        // The volume is its own screen: a capsule that follows and sets the phone's volume.
+                        // The volume is its own screen: a capsule that follows and sets the phone's volume. Its slider
+                        // starts where the phone really is (`S`'s volume byte).
+                        self.vol_level =
+                            (i32::from(self.m.now.vol) * screens::VOL_STEPS / 100).min(screens::VOL_STEPS) as u8;
                         self.go(Kind::Volume);
                     } else if handle == self.s.queue_btn.0 {
                         self.enter_queue();
@@ -640,52 +703,50 @@ mod device {
 
         // ---- the phone's volume ----
 
-        /// Moves the phone's own media volume to step `level` of the app's track, as the stock volume popup does
-        /// (`MEDIA_KEY` 5 and 6): the phone applies it to its system volume, so this is the volume the user hears, not a
-        /// gain inside the music app. Only the steps that reach the phone are kept, so a slider dragged while the phone
-        /// refuses it snaps back to where the volume really is, and the screen says why.
+        /// Moves the phone's player volume to step `level` of the app's track. The frame is the fork's own (`M1v`):
+        /// the phone applies it to its player, which is what the user hears. The loader's media keys are only for the
+        /// stock phone media link, which this phone does not have (`-19`, "No phone media").
         fn apply_volume(&mut self, level: i32) {
             let target = level.clamp(0, screens::VOL_STEPS) as u8;
-            let mut at = self.vol_level;
-            let mut rc = 0;
-            while at < target {
-                rc = self.api.media_key(MEDIA_VOLUME_UP);
-                if rc < 0 {
-                    break;
-                }
-                at += 1;
-            }
-            while at > target {
-                rc = self.api.media_key(MEDIA_VOLUME_DOWN);
-                if rc < 0 {
-                    break;
-                }
-                at -= 1;
-            }
-            self.vol_level = at;
+            self.vol_level = target;
+            let percent = (i32::from(target) * 100 / screens::VOL_STEPS) as u8;
+            let frame = if self.aud.is_open() {
+                // The watch is the speaker: the stream's own level, applied where the samples are made.
+                self.aud.set_volume(percent);
+                Model::watch_volume_frame(percent)
+            } else {
+                Model::volume_frame(percent)
+            };
+            self.send(&frame);
             if self.s.kind != Kind::Volume {
                 return;
             }
-            let text = if rc < 0 {
-                match rc {
-                    -19 => "No phone media",
-                    -22 => "Needs a newer loader",
-                    _ => "Volume refused",
-                }
-            } else {
-                screens::VOL_MSG
-            };
             let s = self.s;
-            let _ = screens::show_volume(&mut self.b, &s, at, text);
+            let _ = screens::show_volume(&mut self.b, &s, self.vol_level, screens::VOL_MSG);
             let _ = self.b.submit(&self.lv);
         }
 
-        /// The crown steps the phone's volume on the player and on the volume screen, one step per detent.
+        /// The crown steps the volume on the player and on the volume screen, one step per detent.
         fn crown(&mut self, delta: i16) {
             if delta == 0 || !matches!(self.s.kind, Kind::Controller | Kind::Volume) {
                 return;
             }
-            self.apply_volume(self.vol_level as i32 + if delta > 0 { 1 } else { -1 });
+            if self.aud.is_open() {
+                // The watch is the output: the crown sets the stream's own level, in steps of five percent.
+                let step = if delta > 0 { 5 } else { -5 };
+                let level = (i32::from(self.aud.volume()) + step).clamp(0, 100) as u8;
+                self.aud.set_volume(level);
+                self.vol_level = (i32::from(level) * screens::VOL_STEPS / 100).min(screens::VOL_STEPS) as u8;
+                let frame = Model::watch_volume_frame(level);
+                self.send(&frame);
+                if self.s.kind == Kind::Volume {
+                    let s = self.s;
+                    let _ = screens::show_volume(&mut self.b, &s, self.vol_level, screens::VOL_MSG);
+                    let _ = self.b.submit(&self.lv);
+                }
+                return;
+            }
+            self.apply_volume(i32::from(self.vol_level) + if delta > 0 { 1 } else { -1 });
         }
 
         // ---- the widget card ----
@@ -715,6 +776,21 @@ mod device {
 
         fn tick(&mut self) {
             let now = self.now();
+            // The sound first: it is the only thing here with a deadline. Everything below can wait a tick; a loader
+            // that is handed no samples plays nothing.
+            self.aud.pump(self.api);
+            // A paused song has nothing to send: opening the speaker for it would only keep the panel lit and the
+            // link busy with frames that carry no sound.
+            if !self.aud.is_open()
+                && self.m.playing_on_watch()
+                && self.m.now.playing
+                && after(now, self.reopen_at)
+            {
+                // The phone still thinks the watch is the output but the loader closed the speaker (a pause, a call,
+                // the panel going dark). Ask for it again instead of leaving the song silent for good.
+                self.reopen_at = now.wrapping_add(REOPEN_MS);
+                self.resume_stream();
+            }
             if self.m.connected && !self.m.alive(now) {
                 self.m.mark_disconnected();
                 self.heard = false;
@@ -742,22 +818,40 @@ mod device {
                     let _ = self.b.submit(&self.lv);
                 }
             }
-            if self.s.kind == Kind::Controller {
-                let mut buf = [0u8; 5];
-                let min = self.clock(&mut buf);
-                if min != self.last_min {
-                    let text = core::str::from_utf8(&buf).unwrap_or("");
-                    let _ = screens::show_clock(&mut self.b, &self.s, text);
-                    let _ = self.b.submit(&self.lv);
-                    self.last_min = min;
-                }
+            // Nothing cosmetic while the speaker is open: a marquee step is another screen batch, and the loader wants
+            // its next block more than the title wants its next pixel.
+            if !self.aud.is_open() {
+                self.roll_tick();
             }
-            self.roll_tick();
+        }
+
+        /// Back on a stream: the pause closed the loader's speaker, so the phone has to open it again.
+        fn resume_stream(&mut self) {
+            if self.m.playing_on_watch() && self.m.now.playing && !self.aud.is_open() {
+                self.hello_now();
+                let frame = Model::outputs_frame();
+                self.send(&frame);
+            }
+        }
+
+        /// The app is leaving: never leave the phone sending blocks to a speaker that is gone.
+        fn leaving(&mut self) {
+            if self.aud.is_open() {
+                let frame = Model::stream_leave_frame();
+                self.send(&frame);
+                self.aud.stop(self.api);
+            }
         }
 
         fn wait(&self) -> u32 {
             let now = self.now();
             let mut w = IDLE_MS;
+            if self.aud.is_open() {
+                // The loader drains a 30 ms block every 30 ms and the ring has to hand it the next one: a block that
+                // is handed over late is a gap in the sound. With nothing waiting, the next block is a message and
+                // wakes the loop by itself.
+                w = w.min(if self.aud.waiting() { audio::PUMP_MS } else { IDLE_MS });
+            }
             if !self.heard && self.needs_phone() {
                 w = w.min((self.next_hello.wrapping_sub(now) as i32).max(0) as u32);
             }
@@ -810,7 +904,6 @@ mod device {
             list_deadline: 0,
             play_pending: None,
             root_seen: 0,
-            last_min: u16::MAX,
             last_colour: 0,
             title_seen: [0; TITLE_MAX],
             title_len: 0,
@@ -822,12 +915,15 @@ mod device {
             last_back: 0,
             on_page: api.on_page(),
             queue_seen: 0,
+            out_seen: 0,
+            aud: audio::Stream::new(),
             query: [0; SEARCH_MAX],
             qlen: 0,
             vol_level: VOL_START,
             widget_value: [0; WIDGET_VALUE],
             widget_len: 0,
             quit: false,
+            reopen_at: 0,
         };
         if app.on_page {
             // The watch's page next to the face: the player alone, no way out (the watch keeps the keys).
@@ -845,6 +941,7 @@ mod device {
                 Some(e) if e.kind == BUTTON => {
                     // Back always walks the app's own screens; only a menu app may leave (a page never exits itself).
                     if app.back_pressed() && app.back() && !app.on_page {
+                        app.leaving();
                         return 0;
                     }
                 }
@@ -863,6 +960,7 @@ mod device {
                         return 0;
                     }
                     app.hello_now();
+                    app.resume_stream();
                     app.refresh();
                 }
                 Some(e) if e.kind == LV => {

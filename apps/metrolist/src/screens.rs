@@ -45,7 +45,7 @@ pub const KEY_GO: u8 = 28;
 const TEXT_X: i16 = 28;
 const TEXT_W: i32 = ROW_W - TEXT_X as i32 - 28;
 
-// The player, as offsets from the screen centre: the clock, the track and its artist above, the play button on the
+// The player, as offsets from the screen centre: the track and its artist above, the play button on the
 // screen's centre point inside the progress ring, the skips beside it and a bottom row of volume and queue.
 const DISC: i32 = 150;
 const RING: i32 = 172;
@@ -54,12 +54,12 @@ const DISC_Y: i16 = 0;
 const SIDE: i32 = 72;
 const SIDE_X: i16 = 156;
 const BOTTOM_Y: i16 = 168;
-// The clock, the track and its artist share the band above the ring: the ring's top edge is -86 from the centre and
-// the play disc's -75, so the text ends well clear of the button that used to cover it.
-const CLOCK_Y: i16 = -218;
-const TITLE_Y: i16 = -165;
+// The track and its artist share the band above the ring: the ring's top edge is -86 from the centre and the play
+// disc's -75, so the text ends well clear of the button. The top of the band stays under the loader's status bar
+// (the time at y = 4, about 30 px tall): it is drawn over every app and cannot be switched off.
+const TITLE_Y: i16 = -178;
 const TITLE_H: i32 = 52;
-const ARTIST_Y: i16 = -124;
+const ARTIST_Y: i16 = -136;
 const ARTIST_H: i32 = 26;
 
 // Volume and Queue: one rounded-rectangle text button each, side by side under the play button.
@@ -67,6 +67,9 @@ const PILL_W: i32 = 118;
 const PILL_H: i32 = 54;
 const PILL_X: i16 = 64;
 const PILL_R: i32 = 20;
+
+/// The player's bottom row with three pills: Volume, Queue and Output side by side at -PILL_3X, 0 and +PILL_3X.
+const PILL_3X: i16 = 122;
 
 // The glow behind the player: the artwork's colour as concentric opaque bands, because LVGL here has no radial
 // gradient. Stacking see-through circles was a mistake: at 16-bit colour a nearly transparent layer rounds away to
@@ -127,6 +130,7 @@ pub enum Kind {
     Browse,
     List,
     Search,
+    Devices,
 }
 
 /// What the app reacts to on the current screen; unused handles are `ROOT` (never an event target).
@@ -142,7 +146,6 @@ pub struct Screen {
     /// The title's marquee, shown instead of `title` when the text is wider than its box.
     pub title_roll: Obj,
     pub artist: Obj,
-    pub clock: Obj,
     pub progress: Obj,
     pub prev: Obj,
     pub play: Obj,
@@ -151,6 +154,8 @@ pub struct Screen {
     pub glow: [Obj; GLOW_BANDS],
     pub vol: Obj,
     pub queue_btn: Obj,
+    /// The player's Output pill: it opens the "Play on" page.
+    pub out_btn: Obj,
     /// The queue screen's fixed Back pill (`ROOT` elsewhere): it only goes back.
     pub back_btn: Obj,
     /// The play button's two icons (bitmaps): one flag record each, so the two can never be left showing at once.
@@ -182,7 +187,6 @@ const EMPTY: Screen = Screen {
     title: ROOT,
     title_roll: ROOT,
     artist: ROOT,
-    clock: ROOT,
     progress: ROOT,
     prev: ROOT,
     play: ROOT,
@@ -190,6 +194,7 @@ const EMPTY: Screen = Screen {
     glow: [ROOT; GLOW_BANDS],
     vol: ROOT,
     queue_btn: ROOT,
+    out_btn: ROOT,
     back_btn: ROOT,
     pause_icon: ROOT,
     play_icon: ROOT,
@@ -259,7 +264,21 @@ fn heading(b: &mut Batch, flush: Flush, page: Obj, text: &str, h: i32) -> Result
 /// One Material icon as a bitmap of the package: an `lv_img` whose pixels stay in the app block and are drawn in place
 /// (docs/bitmap-assets.md). It is never clickable, so it does not steal its button's tap, and it is centred on `x`, `y`
 /// from its parent's middle.
+///
+/// A round black plate the bitmap's diagonal across sits behind it first: a bitmap has no alpha channel, so its
+/// transparent corners are black, and inside a circle wider than them they become the circle instead of a box.
 fn icon(b: &mut Batch, flush: Flush, parent: Obj, bm: &Bitmap, x: i16, y: i16) -> Result<Obj, LvError> {
+    room(b, flush)?;
+    // The square's corners are at half its diagonal from the middle: the plate is that wide, rounded.
+    let across = ((bm.w as i32).max(bm.h as i32) * 142 / 100).max(8);
+    let plate = b.create(Class::Obj, parent)?;
+    b.size(plate, across, across)?;
+    b.align(plate, Align::Center, x, y)?;
+    b.style(plate, Prop::Radius, 0, CIRCLE)?;
+    b.style(plate, Prop::BgColor, 0, stock::BLACK)?;
+    b.style(plate, Prop::BgOpa, 0, 255)?;
+    b.style(plate, Prop::BorderWidth, 0, 0)?;
+    b.flags(plate, &[], &[Flag::Clickable, Flag::Scrollable])?;
     room(b, flush)?;
     let img = b.image(parent)?;
     b.set_image(img, bm.px, bm.w, bm.h)?;
@@ -286,14 +305,40 @@ fn icon_pill(b: &mut Batch, flush: Flush, parent: Obj, x: i16, y: i16, bm: &Bitm
     Ok(pill)
 }
 
+/// A rounded-rectangle pill with one word in it, in the icon pills' own black: the player's Output control, which has
+/// no glyph of its own in the Material set the app carries.
+fn text_pill(b: &mut Batch, parent: Obj, x: i16, label: &str) -> Result<Obj, LvError> {
+    let pill = b.create(Class::Btn, parent)?;
+    b.size(pill, PILL_W, PILL_H)?;
+    b.align(pill, Align::Center, x, BOTTOM_Y)?;
+    b.style(pill, Prop::Radius, 0, PILL_R)?;
+    b.style(pill, Prop::BgColor, 0, stock::BLACK)?;
+    b.style(pill, Prop::BgOpa, 0, 255)?;
+    b.style(pill, Prop::BgColor, stock::PRESSED, WHITE)?;
+    b.style(pill, Prop::BgOpa, stock::PRESSED, 40)?;
+    b.style(pill, Prop::BorderWidth, 0, 0)?;
+    b.events(pill, &[Ev::Clicked])?;
+    let text = b.create(Class::Label, pill)?;
+    b.text(text, label)?;
+    b.style(text, Prop::TextFont, 0, F24 as i32)?;
+    b.style(text, Prop::TextColor, 0, WHITE)?;
+    b.align(text, Align::Center, 0, 0)?;
+    b.flags(text, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    Ok(pill)
+}
+
 /// The top-left Back button: a round plate with the arrow, a child of the root so a scrolling page never takes it with
 /// it. It only goes back; the app reads the tap.
+///
+/// The plate is black, like every other plate a glyph sits on. The build flattens a bitmap's transparency onto black
+/// (docs/bitmap-assets.md: there is no alpha channel in v1), so a glyph on anything but black shows its own black
+/// square - on the grey it used to be, the arrow sat in a box. Black on black is the app's rule everywhere else.
 fn back_button(b: &mut Batch, flush: Flush) -> Result<Obj, LvError> {
     let btn = b.create(Class::Btn, ROOT)?;
     b.size(btn, BACK_SIZE, BACK_SIZE)?;
     b.align(btn, Align::TopLeft, BACK_X, BACK_Y)?;
     b.style(btn, Prop::Radius, 0, CIRCLE)?;
-    b.style(btn, Prop::BgColor, 0, ROW_BG)?;
+    b.style(btn, Prop::BgColor, 0, stock::BLACK)?;
     b.style(btn, Prop::BgOpa, 0, 255)?;
     b.style(btn, Prop::BgColor, stock::PRESSED, WHITE)?;
     b.style(btn, Prop::BgOpa, stock::PRESSED, 40)?;
@@ -618,14 +663,13 @@ fn round_btn(b: &mut Batch, parent: Obj, size: i32, x: i16, y: i16, fill: i32, o
 
 /// The player: the phone's current track, play / pause, previous / next, the volume on the crown and the queue. One
 /// page; the queue is its own screen ([`queue`]), opened by the bottom row's Queue button.
-pub fn controller(b: &mut Batch, flush: Flush, m: &Model, clock: &str) -> Result<Screen, LvError> {
+pub fn controller(b: &mut Batch, flush: Flush, m: &Model) -> Result<Screen, LvError> {
     room(b, flush)?;
     let mut s = Screen { kind: Kind::Controller, ..EMPTY };
     let body = page_black(b, ROOT)?;
     s.page = body;
     // Behind everything: the artwork's colour as a soft glow around the play button, fading into the black page.
     glow(b, flush, body, m.now.colour, &mut s.glow)?;
-    s.clock = centred(b, body, CLOCK_Y, 160, 22, clock, GREY, Some(F24))?;
     // One line each: the title centred when it fits and a marquee when it does not, never wrapped (a second line would
     // push the artist down into the play disc).
     s.title = centred(b, body, TITLE_Y, TITLE_BOX, TITLE_H, m.now.title(), WHITE, Some(F36))?;
@@ -651,6 +695,8 @@ pub fn controller(b: &mut Batch, flush: Flush, m: &Model, clock: &str) -> Result
     b.flags(ring, &[], &[Flag::Clickable, Flag::Scrollable])?;
     s.progress = ring;
 
+    // Opaque black, not see-through: a bitmap has no alpha channel (its transparency is flattened onto black), so a
+    // translucent button would show the icon's black plate as a box. The button's black is the plate's.
     s.play = round_btn(b, body, DISC, 0, DISC_Y, stock::BLACK, 255)?;
     s.pause_icon = icon(b, flush, s.play, &bitmaps::PAUSE, 0, 0)?;
     s.play_icon = icon(b, flush, s.play, &bitmaps::PLAY_ARROW, 2, 0)?;
@@ -660,8 +706,9 @@ pub fn controller(b: &mut Batch, flush: Flush, m: &Model, clock: &str) -> Result
     s.next = round_btn(b, body, SIDE, SIDE_X, DISC_Y, stock::BLACK, 255)?;
     icon(b, flush, s.next, &bitmaps::SKIP_NEXT, 0, 0)?;
 
-    s.vol = icon_pill(b, flush, body, -PILL_X, BOTTOM_Y, &bitmaps::VOLUME_UP)?;
-    s.queue_btn = icon_pill(b, flush, body, PILL_X, BOTTOM_Y, &bitmaps::QUEUE_MUSIC)?;
+    s.vol = icon_pill(b, flush, body, -PILL_3X, BOTTOM_Y, &bitmaps::VOLUME_UP)?;
+    s.queue_btn = icon_pill(b, flush, body, 0, BOTTOM_Y, &bitmaps::QUEUE_MUSIC)?;
+    s.out_btn = text_pill(b, body, PILL_3X, "Output")?;
 
     show_now(b, flush, &s, m, false)?;
     Ok(s)
@@ -669,6 +716,54 @@ pub fn controller(b: &mut Batch, flush: Flush, m: &Model, clock: &str) -> Result
 
 /// The phone's queue: the current entry filled, each row a tap that plays that queue position, and a fixed Back pill
 /// at the bottom that only goes back.
+/// The devices the phone can play on, the one in use filled, and a Back button. A tap moves the sound there: choosing
+/// the watch starts the phone's stream to this app (`audio.rs`), choosing anything else stops it.
+pub fn devices(b: &mut Batch, flush: Flush, m: &Model) -> Result<Screen, LvError> {
+    room(b, flush)?;
+    let (page, _bar) = stock::focus_page(b, 0)?;
+    opaque(b, page)?;
+    let mut s = Screen { kind: Kind::Devices, page, ..EMPTY };
+    s.title = heading(b, flush, page, "Play on", stock::FOCUS_ROW_H)?;
+    if m.output_count == 0 {
+        let text = if m.alive(m.last_rx) { "No devices yet" } else { "Waiting for phone" };
+        s.hint = hint(b, flush, page, text)?;
+        s.back_btn = back_button(b, flush)?;
+        return Ok(s);
+    }
+    for i in 0..m.output_count as usize {
+        let o = &m.outputs[i];
+        let row = focus_row(b, flush, page, o.label(), kind_text(o.kind))?;
+        s.rows[i] = row;
+        s.row_ids[i] = o.id;
+        s.row_count = (i + 1) as u8;
+    }
+    s.back_btn = back_button(b, flush)?;
+    show_outputs(b, &s, m)?;
+    Ok(s)
+}
+
+/// The second line of an output row: what the device is, since a Cast receiver and a pair of buds both have names of
+/// their own.
+fn kind_text(kind: u8) -> &'static str {
+    match kind {
+        OUT_PHONE => "Phone speaker",
+        OUT_EARPHONES => "Bluetooth",
+        OUT_CAST => "Cast",
+        OUT_WATCH => "Watch speaker",
+        _ => "",
+    }
+}
+
+/// The output in use is the filled row (the fisheye's CHECKED alone would move with the scroll).
+pub fn show_outputs(b: &mut Batch, s: &Screen, m: &Model) -> Result<(), LvError> {
+    for i in 0..s.row_count as usize {
+        let on = m.output_sel != NONE && s.row_ids[i] == m.output_sel;
+        b.style(s.rows[i], Prop::BgColor, 0, ROW_BG)?;
+        b.style(s.rows[i], Prop::BgOpa, 0, if on { 255 } else { 0 })?;
+    }
+    Ok(())
+}
+
 pub fn queue(b: &mut Batch, flush: Flush, m: &Model) -> Result<Screen, LvError> {
     room(b, flush)?;
     let (page, _bar) = stock::focus_page(b, 0)?;
@@ -700,7 +795,7 @@ pub fn volume(b: &mut Batch, flush: Flush, level: u8) -> Result<Screen, LvError>
     let mut s = Screen { kind: Kind::Volume, ..EMPTY };
     let body = page_black(b, ROOT)?;
     s.page = body;
-    s.clock = centred(b, body, VOL_TITLE_Y, 300, 40, "Volume", WHITE, Some(F36))?;
+    s.volume = centred(b, body, VOL_TITLE_Y, 300, 40, "Volume", WHITE, Some(F36))?;
     s.hint = centred(b, body, VOL_MSG_Y, 380, 36, VOL_MSG, GREY, Some(F24))?;
     room(b, flush)?;
     let slider = b.create(Class::Slider, body)?;
@@ -850,8 +945,9 @@ pub fn show_state(b: &mut Batch, s: &Screen, playing: bool) -> Result<(), LvErro
     Ok(())
 }
 
-/// The title's box: wide enough for about twenty characters of the heading face.
-pub const TITLE_BOX: i32 = 380;
+/// The title's box: wide enough for about eighteen characters of the heading face, and narrow enough that its ends
+/// stay clear of the loader's status bar, which sits centred at the top of every app and cannot be switched off.
+pub const TITLE_BOX: i32 = 340;
 /// A rough advance for one character of F36. Only used to decide whether the title has to scroll and how far the
 /// marquee travels: a title this underestimates is ellipsised, one it overestimates scrolls a little and repeats.
 const TITLE_CHAR: i32 = 20;
@@ -958,10 +1054,6 @@ pub fn show_queue(b: &mut Batch, s: &Screen, m: &Model) -> Result<(), LvError> {
 
 pub fn show_title(b: &mut Batch, s: &Screen, m: &Model) -> Result<(), LvError> {
     b.text(s.title, m.list_title())
-}
-
-pub fn show_clock(b: &mut Batch, s: &Screen, text: &str) -> Result<(), LvError> {
-    if s.clock == ROOT { Ok(()) } else { b.text(s.clock, text) }
 }
 
 /// True when `handle` is one of the screen's clickable rows.
@@ -1092,6 +1184,7 @@ mod tests {
                 Kind::Queue,
                 Kind::Volume,
                 Kind::Search,
+                Kind::Devices,
                 Kind::Home,
             ] {
                 leave(b, &s).unwrap();
@@ -1100,10 +1193,11 @@ mod tests {
                     Kind::Home => home(b, &mut |b| l.flush(b)).unwrap(),
                     Kind::Browse => browse(b, &mut |b| l.flush(b), &m).unwrap(),
                     Kind::List => list(b, &mut |b| l.flush(b), &m).unwrap(),
-                    Kind::Controller => controller(b, &mut |b| l.flush(b), &m, text).unwrap(),
+                    Kind::Controller => controller(b, &mut |b| l.flush(b), &m).unwrap(),
                     Kind::Queue => queue(b, &mut |b| l.flush(b), &m).unwrap(),
                     Kind::Volume => volume(b, &mut |b| l.flush(b), 8).unwrap(),
                     Kind::Search => search(b, &mut |b| l.flush(b), "song").unwrap(),
+                    Kind::Devices => devices(b, &mut |b| l.flush(b), &m).unwrap(),
                 };
                 assert_eq!(s.page, first, "{kind:?} reuses the freed handles");
                 l.flush(b).unwrap();
@@ -1142,7 +1236,7 @@ mod tests {
             batch.clear();
             Ok(())
         };
-        let s = controller(&mut b, &mut flush, &m, "12:00").unwrap();
+        let s = controller(&mut b, &mut flush, &m).unwrap();
         assert_eq!(s.row_count, 0);
         assert_eq!(s.queue_count, 0);
         assert_ne!(s.queue_btn, ROOT);
