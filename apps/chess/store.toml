@@ -1,0 +1,5 @@
+name = "Chess"
+summary = "Play chess against the watch on three levels: tap a piece, tap where it goes"
+version = "0.1.0"
+author = "Abdalrahman"
+screenshots = ["shots/board.png", "shots/moves.png", "shots/promotion.png", "shots/result.png"]
