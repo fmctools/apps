@@ -53,6 +53,11 @@ Worked examples: `sdk/examples/hello` (both, smallest), `sdk/examples/herdr-agen
 The look is always the stock one: `stock::font`, `stock::theme`, the `stock` colours, the system font. Text has to fit
 the round 466×466 panel (`app-guide.md` section 2, Screen table) and stay clear of the loader's status bar at the top.
 
+For full-frame canvas animation, see `app-guide.md`, "Direct display", for frame leases,
+pause/resume and unsupported-backend handling. For larger runtime buffers, see "Memory"
+and handle an unavailable arena. Verify both services in QEMU or on the matching Watch
+Pro 2 loader. The desktop simulator supports neither service.
+
 ## 4. Scaffold and build it
 
 ```bash

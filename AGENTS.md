@@ -54,6 +54,24 @@ One package can offer several of these; ask which the owner wants before buildin
 The user adds a widget or a page on the watch: long press on the app's row in Apps → "Add widget" / "Add page".
 Details: `app-guide.md`, "Widget" and "Page". A "full-screen widget" means a page.
 
+## Memory and direct display
+
+The pinned SDK includes `cmf_wp2_app::memory::Memory::open(api)` and `api.display()`.
+Probe support before use. The Watch Pro 2 loader grants one arena per app and releases it
+on unload. Handle unsupported and insufficient-memory responses. Keep LVGL command
+records and `IMAGE_SRC` pixels in the app image. Arena pixels can feed synchronous `BLIT`.
+See the SDK's `docs/app-guide.md`, "Memory", and `docs/abi-1.4.md`, "Memory service v1".
+
+Direct display provides two RGB565 buffers on a Watch Pro 2 loader with that service.
+It is exclusive with LVGL mode for the app run. Follow frame leases and pause/resume
+handling in `docs/app-guide.md`, "Direct display". Older loaders, Watch 3 Pro and the
+desktop simulator return unsupported. The simulator also lacks the memory service.
+Compilation with this SDK does not upgrade an installed loader.
+
+Stub 12 adds Watch 3 Pro face formats on Watch Pro 2. Stub 13 adds opt-in animation
+replay on screen wake. Both need the matching patched firmware OTA. The SDK ABI remains
+1.3. See the SDK's `docs/abi-1.4.md` and `docs/recon.md` for the firmware requirements.
+
 ## Loop
 
 ```bash
