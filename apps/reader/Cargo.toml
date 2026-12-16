@@ -1,0 +1,12 @@
+[package]
+name = "reader"
+version.workspace = true
+edition.workspace = true
+license = "GPL-3.0-only"
+publish = false
+
+[features]
+locale-ru = ["fmc-reader/locale-ru"]
+
+[dependencies]
+fmc-reader = { git = "https://github.com/lavafrai/fmc-reader.git", rev = "d830edc0d11c29cb9b26622f0867c7d30b9693c4", features = ["haptic"] }

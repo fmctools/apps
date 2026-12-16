@@ -44,7 +44,7 @@ name = "authenticator"
 version = "0.1.0"
 dependencies = [
  "aes-siv",
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "hkdf",
  "hmac",
  "sha1",
@@ -57,7 +57,7 @@ dependencies = [
 name = "blackjack"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -83,14 +83,14 @@ dependencies = [
 name = "blocks"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
 name = "calendar"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "companion-rpc",
  "wp2-core",
@@ -101,6 +101,13 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "chess"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+]
 
 [[package]]
 name = "cipher"
@@ -128,10 +135,15 @@ name = "cmf-wp2-app"
 version = "0.1.0"
 
 [[package]]
+name = "cmf-wp2-app"
+version = "0.1.0"
+source = "git+https://github.com/fmctools/cmf-watch-sdk?rev=4452f41902dcd4a39e8cd918e5d1d190f6e9ff2b#4452f41902dcd4a39e8cd918e5d1d190f6e9ff2b"
+
+[[package]]
 name = "cmf-wp2-ui"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "wp2-core",
 ]
 
@@ -149,7 +161,7 @@ version = "0.1.0"
 name = "connect-four"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -241,10 +253,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "document-store"
+version = "0.3.0"
+source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+dependencies = [
+ "reader-text",
+ "sha2",
+]
+
+[[package]]
+name = "document-sync"
+version = "0.3.0"
+source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+dependencies = [
+ "document-store",
+]
+
+[[package]]
+name = "fmc-reader"
+version = "1.0.0"
+source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+dependencies = [
+ "cmf-wp2-app 0.1.0 (git+https://github.com/fmctools/cmf-watch-sdk?rev=4452f41902dcd4a39e8cd918e5d1d190f6e9ff2b)",
+ "document-store",
+ "document-sync",
+ "reader-core",
+ "reader-layout",
+ "reader-text",
+ "watch-keyboard",
+]
+
+[[package]]
 name = "focus-timer"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "wp2-core",
 ]
 
@@ -252,7 +295,7 @@ dependencies = [
 name = "gemini-watch"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
@@ -269,7 +312,7 @@ dependencies = [
 name = "glitch"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -277,7 +320,7 @@ dependencies = [
 name = "ha-remote"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "wp2-core",
 ]
 
@@ -321,7 +364,7 @@ dependencies = [
 name = "lake-cast"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -335,7 +378,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 name = "markets"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "companion-rpc",
 ]
@@ -344,7 +387,7 @@ dependencies = [
 name = "metrolist"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "wp2-core",
 ]
 
@@ -352,14 +395,14 @@ dependencies = [
 name = "metronome"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
 name = "mood"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "wp2-core",
 ]
 
@@ -367,7 +410,7 @@ dependencies = [
 name = "music-controller"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -375,14 +418,14 @@ dependencies = [
 name = "nocturne"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
 name = "notes"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "wp2-core",
 ]
 
@@ -390,7 +433,7 @@ dependencies = [
 name = "orbit"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -398,7 +441,7 @@ dependencies = [
 name = "prayer-times"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "companion-rpc",
 ]
@@ -410,10 +453,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
 
 [[package]]
+name = "reader"
+version = "0.1.0"
+dependencies = [
+ "fmc-reader",
+]
+
+[[package]]
+name = "reader-core"
+version = "0.3.0"
+source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+dependencies = [
+ "reader-layout",
+ "reader-text",
+]
+
+[[package]]
+name = "reader-layout"
+version = "0.3.0"
+source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+dependencies = [
+ "reader-text",
+]
+
+[[package]]
+name = "reader-text"
+version = "0.1.0"
+source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+
+[[package]]
 name = "reminders"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "companion-rpc",
  "wp2-core",
 ]
@@ -444,21 +516,21 @@ dependencies = [
 name = "site-calc"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
 name = "sketch"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
 name = "sky-hop"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -466,14 +538,14 @@ dependencies = [
 name = "snake"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
 name = "spin-decide"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -481,7 +553,7 @@ dependencies = [
 name = "storage"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "wp2-core",
 ]
 
@@ -495,7 +567,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 name = "tech-news"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "companion-rpc",
 ]
@@ -504,14 +576,14 @@ dependencies = [
 name = "telegram"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
 name = "tetris"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -519,14 +591,14 @@ dependencies = [
 name = "tic-tac-toe"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
 name = "trip-computer"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "wp2-core",
 ]
@@ -535,7 +607,7 @@ dependencies = [
 name = "twenty48"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
@@ -548,7 +620,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 name = "ui-gallery"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "wp2-core",
 ]
@@ -557,7 +629,7 @@ dependencies = [
 name = "v-maps"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -565,7 +637,7 @@ dependencies = [
 name = "vault-rush"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -573,7 +645,7 @@ dependencies = [
 name = "vela-nav"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -587,14 +659,19 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 name = "vibration-lab"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
+
+[[package]]
+name = "watch-keyboard"
+version = "0.1.0"
+source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
 
 [[package]]
 name = "watch-music"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "wp2-core",
 ]
@@ -603,7 +680,7 @@ dependencies = [
 name = "watch-remote"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -611,7 +688,7 @@ dependencies = [
 name = "watch-replies"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -619,7 +696,7 @@ dependencies = [
 name = "weather"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "companion-rpc",
  "wp2-core",
 ]
@@ -628,7 +705,7 @@ dependencies = [
 name = "word-guess"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
 ]
 
@@ -640,7 +717,7 @@ version = "0.1.0"
 name = "wrist-doom"
 version = "0.1.0"
 dependencies = [
- "cmf-wp2-app",
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]

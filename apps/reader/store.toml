@@ -1,0 +1,10 @@
+name = "Reader"
+summary = "Read text and Markdown, search documents, save bookmarks and check off tasks offline."
+version = "1.0.0"
+author = "lavafrai"
+screenshots = [
+    "shots/01-library.png",
+    "shots/02-markdown.png",
+    "shots/03-search.png",
+    "shots/04-checklist.png",
+]

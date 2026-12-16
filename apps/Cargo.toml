@@ -31,3 +31,9 @@ opt-level = "z"
 
 [profile.release.package.authenticator]
 opt-level = "z"
+
+[profile.release.package.reader]
+opt-level = "z"
+
+[profile.release.package.fmc-reader]
+opt-level = "z"
