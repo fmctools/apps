@@ -1,5 +1,0 @@
-name = "CMF Doom"
-summary = "Play classic DOOM offline on the CMF Watch Pro 2 after a one-time data install"
-version = "1.0.0"
-author = "DuGanTaDa"
-screenshots = ["shots/setup.png"]
