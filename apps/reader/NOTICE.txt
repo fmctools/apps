@@ -16,6 +16,3 @@ https://github.com/lavafrai/fmc-reader
 Each release includes a matching fmc-reader-<version>-source.tar.gz
 archive with the Reader sources, build scripts and dependency lockfiles.
 https://github.com/lavafrai/fmc-reader/releases
-
-The FMC store release archive pins the exact Reader commit in
-apps/reader/Cargo.toml. The adapter and build instructions are in store/.

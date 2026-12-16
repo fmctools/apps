@@ -255,7 +255,7 @@ dependencies = [
 [[package]]
 name = "document-store"
 version = "0.3.0"
-source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
 dependencies = [
  "reader-text",
  "sha2",
@@ -264,7 +264,7 @@ dependencies = [
 [[package]]
 name = "document-sync"
 version = "0.3.0"
-source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
 dependencies = [
  "document-store",
 ]
@@ -272,7 +272,7 @@ dependencies = [
 [[package]]
 name = "fmc-reader"
 version = "1.0.0"
-source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
 dependencies = [
  "cmf-wp2-app 0.1.0 (git+https://github.com/fmctools/cmf-watch-sdk?rev=4452f41902dcd4a39e8cd918e5d1d190f6e9ff2b)",
  "document-store",
@@ -462,7 +462,7 @@ dependencies = [
 [[package]]
 name = "reader-core"
 version = "0.3.0"
-source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
 dependencies = [
  "reader-layout",
  "reader-text",
@@ -471,7 +471,7 @@ dependencies = [
 [[package]]
 name = "reader-layout"
 version = "0.3.0"
-source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
 dependencies = [
  "reader-text",
 ]
@@ -479,7 +479,7 @@ dependencies = [
 [[package]]
 name = "reader-text"
 version = "0.1.0"
-source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
 
 [[package]]
 name = "reminders"
@@ -665,7 +665,7 @@ dependencies = [
 [[package]]
 name = "watch-keyboard"
 version = "0.1.0"
-source = "git+https://github.com/lavafrai/fmc-reader.git?rev=d830edc0d11c29cb9b26622f0867c7d30b9693c4#d830edc0d11c29cb9b26622f0867c7d30b9693c4"
+source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
 
 [[package]]
 name = "watch-music"

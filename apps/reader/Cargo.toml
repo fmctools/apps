@@ -9,4 +9,4 @@ publish = false
 locale-ru = ["fmc-reader/locale-ru"]
 
 [dependencies]
-fmc-reader = { git = "https://github.com/lavafrai/fmc-reader.git", rev = "d830edc0d11c29cb9b26622f0867c7d30b9693c4", features = ["haptic"] }
+fmc-reader = { git = "https://github.com/lavafrai/fmc-reader.git", tag = "v1.0.0", features = ["haptic"] }
