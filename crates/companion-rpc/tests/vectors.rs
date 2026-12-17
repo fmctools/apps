@@ -249,6 +249,25 @@ fn reminders() {
     }
     assert_eq!(companion_rpc::reminders(3, 20).to_vec(), hex("523151031114"));
     assert_eq!(companion_rpc::reminders_complete(4, 0xCBE7AE7D).to_vec(), hex("52315104127daee7cb"));
+    let x = v.get("requests").arr().iter().map(|r| r.get("hex").hex()).find(|h| h.starts_with(b"R1Q\x05\x11")).unwrap();
+    let list = u32::from_le_bytes([x[6], x[7], x[8], x[9]]);
+    assert_eq!(companion_rpc::reminders_in(5, 20, list).to_vec(), x);
+    assert_eq!(companion_rpc::reminders_lists(6).to_vec(), hex("5231510613"));
+    for r in v.get("reminders").get("lists").arr() {
+        let (i, bytes) = (r.get("in"), r.get("hex").hex());
+        let x = ReminderList::decode(&bytes).unwrap();
+        let short = v.get("reminders").get("ids").arr().iter().find(|d| d.get("id").str() == i.get("id").str());
+        if let Some(s) = short {
+            assert_eq!(x.list as i64, s.get("short").int());
+        }
+        assert_eq!((x.count as i64, x.color as i64), (i.get("count").int().min(255), i.get("color").int()));
+        let show = i.get("show").truthy();
+        assert_eq!(x.flags & HIDDEN != 0, !show);
+        assert_eq!(x.name.as_str(), if show { utf8_cut(i.get("name").str().as_bytes(), 64) } else { "" });
+        let mut out = [0u8; ReminderList::RECORD_MAX];
+        let n = x.encode(&mut out);
+        assert_eq!(&out[..n], &bytes[..]);
+    }
 }
 
 #[test]

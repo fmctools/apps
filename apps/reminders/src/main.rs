@@ -1,13 +1,16 @@
 //! reminders: the iPhone's open reminders on the watch, from FMC Companion (`reminders`, `reminders.complete`).
 //!
-//! - The list (`screen::list_view`): overdue first in red, today, then by day, then the ones without a date; the
+//! - The lists (`screen::lists_view`), as in iOS Reminders: "All", then each list with its colour and how many are
+//!   open. A tap opens it. With a companion from before `reminders.lists` the app opens on "All" instead.
+//! - A list (`screen::list_view`): overdue first in red, today, then by day, then the ones without a date; the
 //!   crown scrolls. A tap on a row asks "Done?" (`screen::confirm_view`); Done ticks it off on the phone, buzzes
-//!   once and the row goes. BUTTON (the right swipe, `own_back`) on "Done?" comes back, on the list exits.
+//!   once and the row goes. BUTTON (the right swipe, `own_back`) goes one screen back, and from the first one out.
 //! - The card left of the watch face (`app_features!(WIDGET)`): how many are due today and the next one, written
 //!   whenever it changes while the app runs.
 //!
-//! The list comes from the phone at start and every 3 minutes while open, and is kept in the app's storage so it
-//! opens at once without the phone (`model.rs`). Ticks the phone hasn't confirmed are kept too and sent again.
+//! The lists and the reminders of every list come from the phone at start and every 3 minutes while open, and are
+//! kept in the app's storage so they open at once without the phone; a list's own reminders come when it opens
+//! (`model.rs`). Ticks the phone hasn't confirmed are kept too and sent again.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
@@ -21,7 +24,7 @@ fn main() {}
 #[cfg(target_os = "none")]
 mod device {
     use crate::model::{self, BLOB_MAX, Got, Line, Model, When, wall_min};
-    use crate::screen::{self, ConfirmView, ListView};
+    use crate::screen::{self, ConfirmView, ListView, ListsView};
     use cmf_wp2_app::lv::{Batch, Lv, Obj, ROOT};
     use cmf_wp2_app::{Api, BUTTON, LV, MESSAGE, MSG_MAX, PAUSE, RESUME};
 
@@ -45,6 +48,7 @@ mod device {
 
     #[derive(Clone, Copy)]
     enum View {
+        Lists(ListsView),
         List(ListView),
         Confirm(ConfirmView),
     }
@@ -64,14 +68,47 @@ mod device {
     impl App {
         fn root(&self) -> Obj {
             match self.view {
+                View::Lists(v) => v.root,
                 View::List(v) => v.root,
                 View::Confirm(v) => v.root,
             }
         }
 
         fn key(&self, w: i32) -> (i32, usize) {
-            let m = &*self.model;
+            let m = self.model.rows();
             (w.div_euclid(1440), (0..m.n).filter(|&i| m.when(i, w) == When::Overdue).count())
+        }
+
+        /// The first screen: the lists, or every reminder with a companion that has no lists.
+        fn home(&mut self) {
+            if self.model.has_lists == Some(false) {
+                self.list();
+            } else {
+                self.model.show(None, self.api.now());
+                self.lists();
+            }
+        }
+
+        fn lists(&mut self) {
+            let lv = self.lv;
+            let mut flush = |b: &mut Batch| b.submit(&lv);
+            let old = self.root();
+            let r = screen::leave(&mut self.b, old)
+                .and_then(|_| screen::lists_view(&mut self.b, &mut flush, self.model))
+                .and_then(|v| self.b.submit(&lv).map(|_| v));
+            if let Ok(v) = r {
+                self.view = View::Lists(v);
+            }
+        }
+
+        /// The screen again, after an answer: the lists or a list ("Done?" waits for its buttons).
+        fn redraw(&mut self) {
+            match self.view {
+                View::Lists(_) if self.model.has_lists == Some(false) => self.list(),
+                View::Lists(_) => self.lists(),
+                View::List(_) => self.list(),
+                View::Confirm(_) => {}
+            }
         }
 
         fn list(&mut self) {
@@ -110,7 +147,7 @@ mod device {
 
         /// The card, when its text changes.
         fn card(&mut self) {
-            let v = model::card_value(self.model, wall(self.api));
+            let v = model::card_value(&self.model.all, wall(self.api));
             if v.as_str() != self.card.as_str() {
                 self.api.widget("Reminders", v.as_str());
                 self.card = v;
@@ -119,15 +156,13 @@ mod device {
 
         fn done(&mut self, id: u32) {
             let now = self.api.now();
-            if let Some(i) = (0..self.model.n).find(|&i| self.model.list[i].id == id) {
-                if self.model.complete(i, now) {
-                    self.save();
-                    let (duty, hz, ms) = BUZZ;
-                    if self.api.vibrate(duty, hz) == 0 {
-                        self.buzz_off = Some(now.wrapping_add(ms));
-                    } else {
-                        self.api.vibrate(0, hz); // -4: clear the lock, skip this buzz
-                    }
+            if self.model.complete(id, now) {
+                self.save();
+                let (duty, hz, ms) = BUZZ;
+                if self.api.vibrate(duty, hz) == 0 {
+                    self.buzz_off = Some(now.wrapping_add(ms));
+                } else {
+                    self.api.vibrate(0, hz); // -4: clear the lock, skip this buzz
                 }
             }
             self.list();
@@ -155,9 +190,7 @@ mod device {
                 self.save();
             }
             if got != Got::Nothing {
-                if let View::List(_) = self.view {
-                    self.list();
-                }
+                self.redraw();
                 self.card();
             }
         }
@@ -191,8 +224,8 @@ mod device {
         model.ask_now(api.now());
         let placeholder = View::List(ListView { root: ROOT, rows: [ROOT; model::MAX], index: [0; model::MAX], n: 0 });
         let mut app = App { api, lv, b, model, view: placeholder, shown: (0, 0), card: Line::new(), buzz_off: None };
-        api.own_back(true); // the right swipe on "Done?" comes back to the list, not out (no-op before ABI 1.3)
-        app.list();
+        api.own_back(true); // the right swipe goes one screen back, not out (no-op before ABI 1.3)
+        app.home();
         app.card();
         let mut paused = false;
         let mut msg = [0u8; MSG_MAX];
@@ -216,7 +249,8 @@ mod device {
             match e.kind {
                 BUTTON => match app.view {
                     View::Confirm(_) => app.list(),
-                    View::List(_) => break,
+                    View::List(_) if app.model.has_lists != Some(false) => app.home(),
+                    View::List(_) | View::Lists(_) => break,
                 },
                 PAUSE => {
                     app.stop_buzz();
@@ -235,6 +269,13 @@ mod device {
                 LV if e.y == CLICKED && !paused => {
                     let h = e.x as u16;
                     match app.view {
+                        View::Lists(v) => {
+                            if let Some(k) = v.rows[..v.n].iter().position(|r| r.0 == h) {
+                                let id = (k > 0).then(|| app.model.lists[k - 1].list);
+                                app.model.show(id, api.now());
+                                app.list();
+                            }
+                        }
                         View::List(v) => {
                             if let Some(k) = v.rows[..v.n].iter().position(|r| r.0 == h) {
                                 app.confirm(v.index[k] as usize);

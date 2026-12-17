@@ -53,6 +53,7 @@ pub mod method {
     pub const CALENDAR_EVENTS: u8 = 0x10;
     pub const REMINDERS: u8 = 0x11;
     pub const REMINDERS_COMPLETE: u8 = 0x12;
+    pub const REMINDERS_LISTS: u8 = 0x13;
     pub const LOCATION: u8 = 0x20;
     pub const WEATHER: u8 = 0x30;
     pub const HTTP_GET: u8 = 0x40;
@@ -205,6 +206,17 @@ pub fn calendar_events(id: u8, from_day: i8, days: u8, limit: u8) -> Msg {
 /// `reminders`: at most `limit` (1-20) open reminders, iOS only.
 pub fn reminders(id: u8, limit: u8) -> Msg {
     Msg::small(id, method::REMINDERS, &[limit])
+}
+
+/// `reminders` of one list ([`ReminderList::list`]). A companion without `reminders.lists` sends every list's.
+pub fn reminders_in(id: u8, limit: u8, list: u32) -> Msg {
+    let l = list.to_le_bytes();
+    Msg::small(id, method::REMINDERS, &[limit, l[0], l[1], l[2], l[3]])
+}
+
+/// `reminders.lists`: every reminders list (≤ 20), by name. A companion without it answers [`BAD_REQUEST`].
+pub fn reminders_lists(id: u8) -> Msg {
+    Msg::small(id, method::REMINDERS_LISTS, &[])
 }
 
 /// `reminders.complete`: marks reminder [`Reminder::id`] done.
@@ -671,6 +683,43 @@ impl Reminder {
         let t = self.title.as_str().as_bytes();
         out[Reminder::HEAD..Reminder::HEAD + t.len()].copy_from_slice(t);
         Reminder::HEAD + t.len()
+    }
+}
+
+/// `reminders.lists` record.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ReminderList {
+    /// What [`reminders_in`] takes.
+    pub list: u32,
+    /// Its open reminders, at most 255.
+    pub count: u8,
+    /// [`HIDDEN`].
+    pub flags: u8,
+    /// RGB565.
+    pub color: u16,
+    /// Empty with [`HIDDEN`].
+    pub name: Text,
+}
+
+impl ReminderList {
+    const HEAD: usize = 8;
+    pub const RECORD_MAX: usize = ReminderList::HEAD + TEXT_MAX;
+    pub const EMPTY: ReminderList = ReminderList { list: 0, count: 0, flags: 0, color: 0, name: Text::EMPTY };
+
+    pub fn decode(r: &[u8]) -> Option<ReminderList> {
+        let mut r = Rd(r);
+        Some(ReminderList { list: r.u32()?, count: r.u8()?, flags: r.u8()?, color: r.u16()?, name: Text::new(r.0) })
+    }
+
+    /// The record again, for a cache; `out` holds [`ReminderList::RECORD_MAX`]. Its length.
+    pub fn encode(&self, out: &mut [u8]) -> usize {
+        out[..4].copy_from_slice(&self.list.to_le_bytes());
+        out[4] = self.count;
+        out[5] = self.flags;
+        out[6..8].copy_from_slice(&self.color.to_le_bytes());
+        let t = self.name.as_str().as_bytes();
+        out[ReminderList::HEAD..ReminderList::HEAD + t.len()].copy_from_slice(t);
+        ReminderList::HEAD + t.len()
     }
 }
 
