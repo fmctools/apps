@@ -27,6 +27,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`tech-news`](apps/tech-news) | The Hacker News front page: top headlines with points, comments and age, a page next to the face and a widget card (needs FMC Companion) |
 | [`word-guess`](apps/word-guess) | Guess the hidden five-letter word in six tries: a daily word, unlimited practice and statistics |
 | [`guitar-chords`](apps/guitar-chords) | Finger charts for 20 open and barre chords |
+| [`moody-teas`](apps/moody-teas) | A Moody Teas member code to scan at the register, with the leaves, sent over by the Moody Teas phone app |
 
 ## Make your own app
 
