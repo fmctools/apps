@@ -34,6 +34,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`did-i-already`](apps/did-i-already) | Took meds, fed the cat, locked the door: one tap marks it done today with the time; a built-in list until FMC Companion can edit it |
 | [`workout`](apps/workout) | Heart rate with its zone color, elapsed time, and on outdoor runs distance and pace from the watch's GPS; a buzz on each zone change and a summary at the end |
 | [`wallet`](apps/wallet) | Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes on a white screen; cards come from the phone (needs FMC Companion on an iPhone) |
+| [`slumber-cafe`](apps/slumber-cafe) | A resident of your Slumber Cafe in a pixel room: pet them until they purr themselves to sleep |
 
 ## Make your own app
 
