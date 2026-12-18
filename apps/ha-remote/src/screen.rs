@@ -464,7 +464,9 @@ impl Screen {
     }
 
     fn phone_status(m: &Model) -> &'static str {
-        if !m.connected {
+        if let Some(note) = m.note {
+            note
+        } else if !m.connected {
             "Offline"
         } else if m.error == Some(2) {
             "Timeout"

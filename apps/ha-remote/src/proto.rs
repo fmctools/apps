@@ -35,7 +35,6 @@ pub const ERROR: u8 = b'E';
 pub const TOGGLE: u8 = b'T';
 pub const BRIGHTNESS: u8 = b'B';
 pub const RESULT_OK: u8 = 0;
-pub const HELLO: [u8; 3] = *b"H1?";
 
 /// One persisted controls blob: `D4`, count, favorites, then ten fixed records including an icon id.
 pub const SAVE_LEN: usize = 3 + MAX_FAVORITES + MAX_BUTTONS * (6 + NAME_MAX + 1 + SECTION_MAX);
@@ -109,6 +108,8 @@ pub struct Model {
     /// Latest brightness the user dragged to while another command was in flight.
     pub later: Option<(u8, u8)>,
     pub error: Option<u8>,
+    /// Why there is no link to Home Assistant, for the status row ("Set up", "Allow"...); None when linked.
+    pub note: Option<&'static str>,
 }
 
 impl Model {
@@ -123,6 +124,7 @@ impl Model {
             pending_seq: None,
             later: None,
             error: None,
+            note: None,
         }
     }
 

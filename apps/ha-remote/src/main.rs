@@ -5,6 +5,8 @@
 )]
 
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod bridge;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod proto;
 mod screen;
 
@@ -13,6 +15,7 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
+    use crate::bridge::Bridge;
     use crate::proto::{self, Effect, MAX_BUTTONS, Model};
     use crate::screen::{Mode, Screen, View};
     use cmf_wp2_app::lv::{Batch, Lv};
@@ -35,13 +38,15 @@ mod device {
 
     static mut MODEL: Model = Model::new();
     static mut STORE: [u8; 384] = [0; 384];
+    // two 1-2 KiB buffers: off the 8 KiB stack
+    static mut BRIDGE: Bridge = Bridge::new();
 
     /// The widget card: the first favorite's name and state (or the first enabled control).
     fn update_widget(api: &Api, m: &Model) -> i32 {
         let chosen = m.primary().and_then(|i| m.buttons.get(i)).copied();
         let mut val = [0u8; 40];
         let value = if !m.connected {
-            "Phone offline"
+            m.note.unwrap_or("Offline")
         } else {
             match chosen {
                 Some(b) if b.enabled => {
@@ -56,8 +61,8 @@ mod device {
                         k += 8;
                     } else {
                         let state: &[u8] = if b.on { b"ON" } else { b"OFF" };
-                        val[k..k + 2].copy_from_slice(state);
-                        k += 2;
+                        val[k..k + state.len()].copy_from_slice(state);
+                        k += state.len();
                         if b.is_dimmer() {
                             val[k] = b' ';
                             k += 1;
@@ -79,7 +84,7 @@ mod device {
                     }
                     core::str::from_utf8(&val[..k]).unwrap_or("")
                 }
-                _ => "Set up in the phone app",
+                _ => "Label entities watch",
             }
         };
         api.widget("Home Assistant", value)
@@ -109,31 +114,37 @@ mod device {
     }
 
     struct Link {
-        last_rx: u32,
         last_connection: bool,
+        last_note: Option<&'static str>,
         widget_last: u32,
-        widget_reported: bool,
         widget_dirty: bool,
         last_state: [u8; MAX_BUTTONS],
     }
 
     impl Link {
-        fn new(api: &Api, m: &Model) -> Self {
+        fn new(m: &Model) -> Self {
             Self {
-                last_rx: api.now(),
                 last_connection: m.connected,
+                last_note: m.note,
                 widget_last: 0,
-                widget_reported: false,
                 widget_dirty: true,
                 last_state: [0xFF; MAX_BUTTONS],
             }
         }
     }
 
-    fn sync(api: &Api, m: &mut Model, stored: &mut [u8; 384], link: &mut Link) -> bool {
+    fn sync(api: &Api, m: &mut Model, stored: &mut [u8; 384], link: &mut Link, br: &mut Bridge) -> bool {
         let mut dirty = false;
-        if m.connected != link.last_connection {
+        // requests due now, as far as the outbox takes them (-11 full, -107 no phone: the retry timer asks again)
+        while let Some(req) = br.poll(api.now(), m) {
+            if api.send(&req) < 0 {
+                br.unsend();
+                break;
+            }
+        }
+        if m.connected != link.last_connection || m.note != link.last_note {
             link.last_connection = m.connected;
+            link.last_note = m.note;
             dirty = true;
             link.widget_dirty = true;
         }
@@ -148,8 +159,7 @@ mod device {
         }
         let mut rx = [0u8; MSG_MAX];
         while let Some(msg) = api.recv(&mut rx) {
-            link.last_rx = api.now();
-            match m.apply(msg) {
+            match br.reply(msg, api.now(), m) {
                 Effect::Ignored | Effect::Heartbeat | Effect::Ack(_) => {}
                 Effect::Linked => {
                     dirty = true;
@@ -169,42 +179,18 @@ mod device {
             }
         }
         let now = api.now();
-        if m.pending.is_some() && now.wrapping_sub(link.last_rx) > 12_000 {
-            m.cancel_pending(2);
-            link.last_rx = now;
-            dirty = true;
-            link.widget_dirty = true;
-        }
-        if m.connected && now.wrapping_sub(link.last_rx) > 30_000 {
-            m.mark_disconnected();
-            dirty = true;
-            link.widget_dirty = true;
-        }
         if link.widget_dirty && now.wrapping_sub(link.widget_last) >= 1000 {
-            let result = update_widget(api, m);
+            update_widget(api, m); // -22 on a loader without widgets
             link.widget_dirty = false;
             link.widget_last = now;
-            if !link.widget_reported && api.send(&[b'H', b'1', b'W', result as i8 as u8]) >= 0 {
-                link.widget_reported = true;
-            }
         }
         dirty
     }
 
-    /// Maps a negative `send` result to a diagnostic code shown on the phone row.
-    fn send_code(r: i32) -> u8 {
-        match r {
-            -11 => 11,
-            -107 => 107,
-            _ => 255,
-        }
-    }
-
-    /// Sends one already-built command and consumes its sequence number.
-    fn send_cmd(api: &Api, m: &mut Model, frame: [u8; 6], seq: &mut u8) {
+    /// Starts one already-built command as a Home Assistant service call and consumes its sequence number.
+    fn send_cmd(api: &Api, m: &mut Model, br: &mut Bridge, frame: [u8; 6], seq: &mut u8) {
         *seq = seq.wrapping_add(1);
-        let sent = api.send(&frame);
-        if sent < 0 { m.cancel_pending(send_code(sent)); }
+        if !br.command(frame, api.now(), m) { m.cancel_pending(107); }
     }
 
     fn list_main(
@@ -225,11 +211,13 @@ mod device {
         let mut dirty = true;
         let mut redraw_retry = false;
         let mut last_redraw_retry = api.now();
-        let mut link = Link::new(api, m);
+        let mut link = Link::new(m);
+        // SAFETY: a single app thread owns BRIDGE.
+        let br = unsafe { &mut *core::ptr::addr_of_mut!(BRIDGE) };
         let mut long_at = 0u32;
         let mut long_slot = usize::MAX;
 
-        let _ = api.send(&proto::HELLO);
+        br.start(api.now(), m);
         loop {
             let mut timeout = 250;
             if m.pending.is_some() { timeout = 20; }
@@ -253,7 +241,7 @@ mod device {
                         let cur = m.buttons[slot].value.min(100) as i16;
                         let v = (cur + e.delta * CROWN_STEP).clamp(0, 100) as u8;
                         if let Some(frame) = m.brightness_frame(slot, v, seq) {
-                            send_cmd(api, m, frame, &mut seq);
+                            send_cmd(api, m, br, frame, &mut seq);
                         } else if !m.connected {
                             m.cancel_pending(107);
                         }
@@ -273,14 +261,14 @@ mod device {
                                 // Short press on a device: jump between 0 and 100.
                                 let target = if on && value > 0 { 0 } else { 100 };
                                 if let Some(frame) = m.brightness_frame(slot, target, seq) {
-                                    send_cmd(api, m, frame, &mut seq);
+                                    send_cmd(api, m, br, frame, &mut seq);
                                 } else if !m.connected {
                                     m.cancel_pending(107);
                                 }
                                 dirty = true;
                             } else if enabled {
                                 if let Some(frame) = m.toggle_frame(slot, seq) {
-                                    send_cmd(api, m, frame, &mut seq);
+                                    send_cmd(api, m, br, frame, &mut seq);
                                     dirty = true;
                                 } else if !m.connected {
                                     m.cancel_pending(107);
@@ -321,7 +309,7 @@ mod device {
                         let slot = screen.slider_slot as usize;
                         if let (Some(v), true) = (screen.finish_slider(), slot < MAX_BUTTONS) {
                             if let Some(frame) = m.brightness_frame(slot, v, seq) {
-                                send_cmd(api, m, frame, &mut seq);
+                                send_cmd(api, m, br, frame, &mut seq);
                             } else if !m.connected {
                                 m.cancel_pending(107);
                             }
@@ -345,21 +333,21 @@ mod device {
                             Err(_) => return 7,
                         };
                     }
-                    let _ = api.send(&proto::HELLO);
+                    br.resume(api.now(), m);
                     dirty = true;
                 }
                 _ => {}
             }
             // Flush a brightness queued behind an in-flight command.
             if let Some(frame) = m.take_later(seq) {
-                send_cmd(api, m, frame, &mut seq);
+                send_cmd(api, m, br, frame, &mut seq);
                 dirty = true;
             }
             if redraw_retry && api.now().wrapping_sub(last_redraw_retry) >= 1000 {
                 dirty = true;
                 last_redraw_retry = api.now();
             }
-            if sync(api, m, stored, &mut link) { dirty = true; }
+            if sync(api, m, stored, &mut link, br) { dirty = true; }
             if dirty {
                 let redraw = screen
                     .update(&mut batch, m, &mut flush)
