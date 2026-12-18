@@ -26,8 +26,16 @@ const E_IO: i32 = -5;
 pub const ASK_HOURS: u8 = 12;
 pub const HOURS: usize = 24;
 pub const DAYS: usize = 7;
-const MAGIC: &[u8; 2] = b"W1";
-pub const BLOB_MAX: usize = 2 + 4 + 1 + rpc::TEXT_MAX + 8 + HOURS * 3 + 1 + DAYS * 5;
+/// The cache with the unit byte; `W1` (before the unit) still loads, in Celsius.
+const MAGIC: &[u8; 2] = b"W2";
+const MAGIC_V1: &[u8; 2] = b"W1";
+pub const BLOB_MAX: usize = 2 + 1 + 4 + 1 + rpc::TEXT_MAX + 8 + HOURS * 3 + 1 + DAYS * 5;
+/// The unit byte: Fahrenheit, and a choice the phone hasn't stored yet.
+const UNIT_F: u8 = 1;
+const UNIT_UNSENT: u8 = 2;
+/// The key in the app's store on the phone that FMC Companion reads to draw the hourly card in the same unit:
+/// one byte, 1 for Fahrenheit, 0 or no value for Celsius.
+pub const UNIT_KEY: &[u8] = b"unit";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -47,6 +55,8 @@ pub enum Got {
     Changed,
     /// The data: redraw and store.
     Saved,
+    /// Only what the blob keeps changed (the phone stored the unit): store, the screen stays.
+    Stored,
 }
 
 /// The order is a contract: a value is the index of its drawing by day in `widget-icons/` and of the icon in the card
@@ -103,6 +113,10 @@ const EMPTY: Data = Data { now: None, age: 0, hour0: 0, nh: 0, hours: [NO_HOUR; 
 
 pub struct Model {
     pub status: Status,
+    /// Temperatures in °F instead of °C.
+    pub fahrenheit: bool,
+    /// The phone hasn't stored [`Model::fahrenheit`] yet: sent at the next start until it has.
+    unit_unsent: bool,
     pub now: Option<Now>,
     /// The last answer had no hours: a companion from before them (or a source without).
     pub no_hours: bool,
@@ -117,6 +131,7 @@ pub struct Model {
     with_hours: bool,
     weather: rpc::Call,
     location: rpc::Call,
+    unit: rpc::Call,
     ids: u8,
 }
 
@@ -168,10 +183,24 @@ pub fn condition(code: u8) -> &'static str {
     }
 }
 
+/// Halves away from zero: `x` in 1/`d` degrees to whole degrees; never "-0".
+fn round(x: i32, d: i32) -> i16 {
+    (if x >= 0 { (x + d / 2) / d } else { -((d / 2 - x) / d) }) as i16
+}
+
 /// 0.1 °C to whole degrees, halves away from zero; −0.4 is 0, never "-0".
 pub fn deg(t10: i16) -> i16 {
-    let t = t10 as i32;
-    (if t >= 0 { (t + 5) / 10 } else { -((5 - t) / 10) }) as i16
+    round(t10 as i32, 10)
+}
+
+/// 0.1 °C to whole °F (F = C × 9/5 + 32, in 0.01 °F), rounded as [`deg`].
+pub fn deg_f(t10: i16) -> i16 {
+    round(t10 as i32 * 18 + 3200, 100)
+}
+
+/// Whole °C to whole °F, rounded as [`deg`].
+pub fn whole_f(c: i8) -> i16 {
+    round(c as i32 * 180 + 3200, 100)
 }
 
 /// A short text built in place; what doesn't fit is cut at a character.
@@ -264,6 +293,8 @@ impl Model {
     pub const fn new() -> Self {
         Model {
             status: Status::Waiting,
+            fahrenheit: false,
+            unit_unsent: false,
             now: None,
             no_hours: false,
             data: EMPTY,
@@ -274,6 +305,7 @@ impl Model {
             with_hours: true,
             weather: rpc::Call::new(60_000),
             location: rpc::Call::new(60_000),
+            unit: rpc::Call::new(60_000),
             ids: 0,
         }
     }
@@ -284,12 +316,39 @@ impl Model {
         if !self.located {
             self.location.now(now);
         }
+        if self.unit_unsent && !self.unit.open() {
+            self.unit.now(now);
+        }
+    }
+
+    /// Celsius to Fahrenheit and back; the phone is told so its hourly card follows. Store the model next.
+    pub fn toggle_unit(&mut self, now: u32) {
+        self.fahrenheit = !self.fahrenheit;
+        self.unit_unsent = true;
+        self.unit.now(now);
+    }
+
+    /// Whole degrees in the unit shown, of 0.1 °C.
+    pub fn temp10(&self, t10: i16) -> i16 {
+        if self.fahrenheit { deg_f(t10) } else { deg(t10) }
+    }
+
+    /// Whole degrees in the unit shown, of whole °C.
+    pub fn temp(&self, c: i8) -> i16 {
+        if self.fahrenheit { whole_f(c) } else { c as i16 }
     }
 
     /// A request to send now, if one is due.
     pub fn poll(&mut self, now: u32) -> Option<rpc::Msg> {
         if let Some(id) = self.location.due(now, &mut self.ids) {
             return Some(rpc::location(id));
+        }
+        if let Some(id) = self.unit.due(now, &mut self.ids) {
+            let mut put = [0u8; 1 + UNIT_KEY.len() + 1];
+            put[0] = UNIT_KEY.len() as u8;
+            put[1..1 + UNIT_KEY.len()].copy_from_slice(UNIT_KEY);
+            put[1 + UNIT_KEY.len()] = self.fahrenheit as u8;
+            return rpc::parts(id, rpc::method::STORAGE_PUT, &put).and_then(|mut p| p.next());
         }
         let id = self.weather.due(now, &mut self.ids)?;
         self.pending = EMPTY;
@@ -298,7 +357,7 @@ impl Model {
 
     /// Ms until [`Model::poll`] has something to do.
     pub fn wait(&self, now: u32) -> u32 {
-        self.weather.wait(now).min(self.location.wait(now))
+        self.weather.wait(now).min(self.location.wait(now)).min(self.unit.wait(now))
     }
 
     /// The phone left the last weather request unanswered.
@@ -326,6 +385,20 @@ impl Model {
                 let Some(l) = rpc::Location::decode(record) else { return Got::Nothing };
                 self.place = l.place;
                 return Got::Saved;
+            }
+        }
+        match self.unit.take(m) {
+            rpc::Got::Nothing => {}
+            // stored: no more to send, and the blob says so
+            rpc::Got::Status(rpc::OK) => {
+                self.unit.stop();
+                self.unit_unsent = false;
+                return Got::Stored;
+            }
+            // refused (quota, an old companion): the next start tries again
+            _ => {
+                self.unit.stop();
+                return Got::Nothing;
             }
         }
         match self.weather.take(m) {
@@ -483,9 +556,9 @@ impl Model {
             let _ = v.write_str("Open the app");
             return (t, v);
         };
-        let _ = write!(v, "{}{DEG} {}", deg(n.temp), condition(n.code));
+        let _ = write!(v, "{}{DEG} {}", self.temp10(n.temp), condition(n.code));
         if let Some(d) = self.today(wall) {
-            let _ = write!(v, "\nH {}{DEG} L {}{DEG}", d.max, d.min);
+            let _ = write!(v, "\nH {}{DEG} L {}{DEG}", self.temp(d.max), self.temp(d.min));
         }
         (t, v)
     }
@@ -498,7 +571,7 @@ impl Model {
         let mut cols = [(Line::new(), 0, Line::new()); COLUMNS];
         let _ = cols[0].0.write_str("Now");
         cols[0].1 = widget_icon(now.code, self.night_now(wall));
-        let _ = write!(cols[0].2, "{}°", deg(now.temp));
+        let _ = write!(cols[0].2, "{}°", self.temp10(now.temp));
         let mut n = 1;
         // not `hour_at`: with the watch's clock behind the answer, that would show hours further ahead than three
         let next = wall.div_euclid(60) + 1 - self.base();
@@ -509,7 +582,7 @@ impl Model {
             let (h, (caption, pic, value)) = (self.data.hours[i as usize], &mut cols[n]);
             let _ = write!(caption, "{:02}:00", hour_label(self.data.hour0, i as u8));
             *pic = widget_icon(h.code, h.night);
-            let _ = write!(value, "{}°", h.temp);
+            let _ = write!(value, "{}°", self.temp(h.temp));
             n += 1;
         }
         let cols: [Column; COLUMNS] = core::array::from_fn(|i| Column {
@@ -524,7 +597,7 @@ impl Model {
     pub fn save(&self, out: &mut [u8]) -> usize {
         let (Some(n), d) = (self.data.now, &self.data) else { return 0 };
         let place = self.place.as_str().as_bytes();
-        let len = 2 + 4 + 1 + place.len() + 8 + d.nh * 3 + 1 + d.nd * 5;
+        let len = 2 + 1 + 4 + 1 + place.len() + 8 + d.nh * 3 + 1 + d.nd * 5;
         if out.len() < len {
             return 0;
         }
@@ -534,6 +607,7 @@ impl Model {
             k += b.len();
         };
         put(MAGIC);
+        put(&[if self.fahrenheit { UNIT_F } else { 0 } | if self.unit_unsent { UNIT_UNSENT } else { 0 }]);
         put(&self.at.to_le_bytes());
         put(&[place.len() as u8]);
         put(place);
@@ -552,17 +626,20 @@ impl Model {
     /// Reads a blob of [`Model::save`]; anything else (another version, cut short, counts out of range) is left
     /// alone and the model stays as it was.
     pub fn load(&mut self, b: &[u8]) -> bool {
-        let Some((at, place, data)) = Self::parse(b) else { return false };
+        let Some((unit, at, place, data)) = Self::parse(b) else { return false };
         (self.at, self.place, self.data, self.now) = (at, place, data, data.now);
+        (self.fahrenheit, self.unit_unsent) = (unit & UNIT_F != 0, unit & UNIT_UNSENT != 0);
         self.no_hours = false; // not known until the phone answers
         true
     }
 
-    fn parse(b: &[u8]) -> Option<(i32, rpc::Text, Data)> {
+    fn parse(b: &[u8]) -> Option<(u8, i32, rpc::Text, Data)> {
         let mut r = Rd(b);
-        if r.take(2)? != MAGIC {
-            return None;
-        }
+        let unit = match r.take(2)? {
+            m if m == MAGIC => r.u8()?,
+            m if m == MAGIC_V1 => 0,
+            _ => return None,
+        };
         let at = i32::from_le_bytes(r.take(4)?.try_into().ok()?);
         let n = r.u8()? as usize;
         let place = core::str::from_utf8(r.take(n)?).ok()?;
@@ -590,7 +667,7 @@ impl Model {
         if !r.0.is_empty() || d.nd != nd {
             return None;
         }
-        Some((at, rpc::Text::new(place.as_bytes()), d))
+        Some((unit, at, rpc::Text::new(place.as_bytes()), d))
     }
 }
 

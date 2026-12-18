@@ -10,7 +10,10 @@ temperature. On patched firmware from before stub 10 the card shows the temperat
 and low in text instead. The app brings the card up to date while it runs.
 
 The watch asks the phone when you open the app and every 15 minutes while it's shown, and keeps the last answer, so
-it opens at once without the phone and says how old the weather is. Temperatures are in °C.
+it opens at once without the phone and says how old the weather is.
+
+Temperatures are in °C. To show °F, scroll to the end of the Days page and tap **Units**; tap it again for °C. The
+watch keeps the choice, and the card by the hour follows it too.
 
 The first time, the watch says "Allow Weather in FMC Companion on your phone": open FMC Companion, Apps, Weather, and
 allow it (the phone then asks for your location). The watch gets the weather and the name of the place, never where

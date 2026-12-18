@@ -8,7 +8,8 @@
 //!   written whenever it changes while the app runs, a new hour too.
 //!
 //! The weather comes from the phone at start and every 15 minutes while shown, and is kept in the app's storage so
-//! it opens at once without the phone (`model.rs`).
+//! it opens at once without the phone (`model.rs`). A Units button under the days switches °C and °F: kept with the
+//! weather, and in the app's storage on the phone, where FMC Companion reads it for the card it writes itself.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
@@ -24,7 +25,7 @@ mod device {
     use crate::model::{BLOB_MAX, Card, Got, Model, Widget, wall_min};
     use crate::screen::{self, View};
     use cmf_wp2_app::lv::{Batch, Lv, ROOT};
-    use cmf_wp2_app::{Api, BUTTON, MESSAGE, MSG_MAX, PAUSE, RESUME};
+    use cmf_wp2_app::{Api, BUTTON, LV, MESSAGE, MSG_MAX, PAUSE, RESUME};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -34,6 +35,8 @@ mod device {
     const TICK_MS: u32 = 60_000;
     /// On the page next to the face, coming back asks the phone only when the copy is older than this.
     const FRESH_MIN: i32 = 30;
+    /// LVGL's `LV_EVENT_CLICKED`, in an `LV` event's `y`.
+    const CLICKED: i16 = 7;
 
     static mut STORE: [u8; BLOB_MAX] = [0; BLOB_MAX];
     static mut MODEL: Model = Model::new();
@@ -108,12 +111,27 @@ mod device {
             }
         }
 
+        /// The units button: the other unit everywhere, kept, and sent to the phone for its card. The labels change
+        /// in place, so the days page stays scrolled to the button.
+        fn toggle_unit(&mut self) {
+            self.model.toggle_unit(self.api.now());
+            self.save();
+            let lv = self.lv;
+            let mut flush = |b: &mut Batch| b.submit(&lv);
+            let r = screen::units(&mut self.b, &mut flush, &self.view, self.model).and_then(|_| self.b.submit(&lv));
+            if r.is_err() {
+                self.b.clear();
+                self.draw();
+            }
+            self.card();
+        }
+
         fn message(&mut self, m: &[u8]) {
             let got = self.model.reply(m, self.api.now(), wall(self.api));
-            if got == Got::Saved {
+            if got == Got::Saved || got == Got::Stored {
                 self.save();
             }
-            if got != Got::Nothing {
+            if got == Got::Saved || got == Got::Changed {
                 self.draw();
                 self.card();
             }
@@ -144,7 +162,7 @@ mod device {
             model.load(&blob[..n as usize]);
         }
         model.ask_now(api.now());
-        let view = View { root: ROOT, pager: None, bars: [ROOT; 3] };
+        let view = View::none();
         let mut app =
             App { api, lv, b, model, view, page: 0, on_page: api.on_page(), shown: (0, false, 0), widget: Widget::new() };
         app.draw();
@@ -175,6 +193,9 @@ mod device {
                     while let Some(m) = api.recv(&mut msg) {
                         app.message(m);
                     }
+                }
+                LV if !paused && e.y == CLICKED && app.view.unit != ROOT && e.x as u16 == app.view.unit.0 => {
+                    app.toggle_unit();
                 }
                 _ if !paused => {
                     // the pager settled on a page: move its dots

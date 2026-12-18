@@ -12,8 +12,12 @@ and the watch keeps its text card; so does a watch that answers `-22` to the rec
 
 - Caption: `Now`, then `HH:00` (24 h, zero-padded, `00:00` after `23:00`).
 - Hours count from the forecast's own first hour and the phone's clock, never from a stale first entry.
-- Value: whole degrees C and `°` (U+00B0), no unit. Now is the current record's 0.1° rounded, halves away from zero,
+- Value: whole degrees and `°` (U+00B0), no unit. Now is the current record's 0.1° rounded, halves away from zero,
   never `-0`; an hour is its entry's temperature.
+- Unit: °C, or °F when the user chose it (the Units button under the days). The watch stores the choice in its own
+  blob and in its storage on the phone, key `unit`, one byte: `01` Fahrenheit, `00` (or none) Celsius. The phone reads
+  that key before it writes the card. °F is F = C × 9/5 + 32: Now from the current record's 0.1 °C in 0.01 °F, an hour
+  from its entry's whole °C, rounded the same way (`model::deg_f`, `model::whole_f`).
 - Icon: the index of the condition, from the WMO code of the current record or of that hour. At night index 0 becomes
   8 and index 1 becomes 9; the other six have one drawing.
 - Night is bit 7 of an hourly entry's precip byte: that entry's for its column, and for Now that of the entry that

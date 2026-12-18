@@ -102,6 +102,12 @@ fn the_pages_validate_within_the_budgets_and_free_everything() {
         models.push(full(code, 24, 7));
     }
     models.extend([full(63, 0, 7), full(63, 5, 0), full(63, 0, 0), full(63, 1, 1)]);
+    // in Fahrenheit the numbers are a digit wider: -4 °F for -20 °C, -198 °F for -128 °C
+    for code in [0, 63] {
+        let mut m = full(code, 24, 7);
+        m.toggle_unit(0);
+        models.push(m);
+    }
     for m in &models {
         let mut t = Table::new();
         let mut b = batch();
@@ -119,6 +125,7 @@ fn the_pages_validate_within_the_budgets_and_free_everything() {
                 assert_eq!(t.class(bar.0), Some(lvcmd::Class::ScrollBar));
             }
             assert!(live(&t) <= lvcmd::MAX_OBJS, "{} objects", live(&t));
+            assert_eq!(t.class(v.unit.0), Some(lvcmd::Class::Btn), "the units button");
             std::println!("page {page}: {} objects, batches {sizes:?}", live(&t));
             // leaving frees every handle
             run(&mut t, &mut b, |b, _| leave(b, v.root));
@@ -126,6 +133,7 @@ fn the_pages_validate_within_the_budgets_and_free_everything() {
         }
         let (v, _) = run(&mut t, &mut b, |b, f| face_view(b, f, m, WALL));
         assert!(v.pager.is_none());
+        assert_eq!(v.unit, ROOT, "no units button next to the face");
         run(&mut t, &mut b, |b, _| leave(b, v.root));
         assert_eq!(live(&t), before);
     }
@@ -226,6 +234,9 @@ fn mixed(hour0: u8) -> Model {
 #[test]
 fn the_views_build_from_any_fill_level() {
     let mut models = Vec::from([mixed(22), mixed(9)]);
+    let mut f = mixed(22);
+    f.toggle_unit(0);
+    models.push(f);
     for code in [0, 2, 3, 45, 55, 63, 73, 95] {
         models.push(full(code, 12, 7));
     }
@@ -253,4 +264,39 @@ fn the_views_build_from_any_fill_level() {
             assert_eq!(r, Ok(()), "model {i}, the face page");
         }
     }
+}
+
+#[test]
+fn the_units_button_says_the_unit_shown() {
+    let mut m = mixed(22);
+    assert_eq!(unit_text(&m), "Units: Celsius");
+    m.toggle_unit(0);
+    assert_eq!(unit_text(&m), "Units: Fahrenheit");
+}
+
+/// The units button rewrites every temperature label where it is: one per label, all labels, in validated batches.
+#[test]
+fn the_unit_changes_in_place() {
+    let mut m = mixed(22);
+    let mut t = Table::new();
+    let mut b = batch();
+    run(&mut t, &mut b, |b, _| theme(b));
+    let (v, _) = run(&mut t, &mut b, |b, f| pages_view(b, f, &m, WALL, 2));
+    // now, high and low, 12 hours, 7 days of two
+    assert_eq!(v.temps.len(), 2 + 12 + 14);
+    for &(o, _) in &v.temps.list[..v.temps.len()] {
+        assert_eq!(t.class(o.0), Some(lvcmd::Class::Label));
+    }
+    assert_eq!(t.class(v.unit_label.0), Some(lvcmd::Class::Label));
+    let before = live(&t);
+    m.toggle_unit(0);
+    assert_eq!(temp_line(&m, Temp::Now(216)).as_str(), "71");
+    assert_eq!(temp_line(&m, Temp::HighLow(23, 13)).as_str(), "H:73 L:55");
+    assert_eq!(temp_line(&m, Temp::Whole(-3)).as_str(), "27");
+    let (_, sizes) = run(&mut t, &mut b, |b, f| units(b, f, &v, &m));
+    assert!(sizes.iter().all(|&s| s <= BUF));
+    assert_eq!(live(&t), before, "nothing built, nothing freed");
+    // the face page: its two
+    let (v, _) = run(&mut t, &mut b, |b, f| face_view(b, f, &m, WALL));
+    assert_eq!((v.temps.len(), v.unit_label), (2, ROOT));
 }

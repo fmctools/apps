@@ -634,3 +634,105 @@ fn stub_9_refuses_the_card_and_stub_10_takes_it() {
     });
     assert_eq!(written, [87, 64]);
 }
+
+// Fahrenheit
+
+#[test]
+fn fahrenheit_rounds_like_celsius() {
+    // 0.1 °C: -40.0 is -40, 0.0 is 32, 37.0 is 98.6, -17.8 is -0.04 (0, never -0), 21.6 is 70.88
+    assert_eq!([deg_f(-400), deg_f(0), deg_f(370), deg_f(-178), deg_f(216), deg_f(-34)], [-40, 32, 99, 0, 71, 26]);
+    // halves away from zero: -17.5 °C is 0.5 °F, -18.1 °C is -0.58 °F
+    assert_eq!([deg_f(-175), deg_f(-181)], [1, -1]);
+    // whole °C
+    assert_eq!([whole_f(-40), whole_f(0), whole_f(100), whole_f(-128), whole_f(127), whole_f(-18)], [-40, 32, 212, -198, 261, 0]);
+    assert_eq!(temp_text(deg_f(-178)).as_str(), "0", "never -0");
+}
+
+#[test]
+fn the_unit_changes_every_temperature_shown() {
+    let mut m = answered(&week());
+    assert_eq!(m.card(WALL).1.as_str(), "-3 Snow\nH 1 L -5");
+    m.toggle_unit(0);
+    // -3.4 °C is 25.88 °F, today's 1 and -5 °C are 33.8 and 23
+    assert_eq!(m.card(WALL).1.as_str(), "26 Snow\nH 34 L 23");
+    assert_eq!((m.temp10(NOW_T10), m.temp(1), m.temp(-5)), (26, 34, 23));
+    m.toggle_unit(0);
+    assert_eq!(m.card(WALL).1.as_str(), "-3 Snow\nH 1 L -5");
+}
+const NOW_T10: i16 = -34;
+
+#[test]
+fn the_columns_card_in_fahrenheit() {
+    let now = at(20_777, 22, 20);
+    let mut m = answered_at(&forecast(-34, 71, 22, &[(9, 1), (-4, 3), (-5, 0), (0, 95), (8, 45)]), "", now);
+    m.toggle_unit(0);
+    let values: Vec<_> = drawn(&m, now).into_iter().map(|c| c.2).collect();
+    assert_eq!(values, ["26°", "25°", "23°", "32°"]);
+}
+
+/// The `storage.put` requests in `q`: (key, value).
+fn puts(q: &[Vec<u8>]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    q.iter()
+        .filter(|q| q[4] == 0x61)
+        .map(|q| {
+            assert_eq!(q[5..7], [0, 1], "one part");
+            let n = q[7] as usize;
+            (q[8..8 + n].to_vec(), q[8 + n..].to_vec())
+        })
+        .collect()
+}
+
+#[test]
+fn the_phone_is_told_the_unit_until_it_stored_it() {
+    let mut m = answered(&week());
+    // nothing to tell while it is the default
+    m.ask_now(1_000);
+    assert!(puts(&sent(&mut m, 1_000)).is_empty());
+    m.toggle_unit(2_000);
+    let q = sent(&mut m, 2_000);
+    assert_eq!(puts(&q), [(b"unit".to_vec(), [1].to_vec())]);
+    let id = q.iter().find(|q| q[4] == 0x61).unwrap()[3];
+    // not stored yet: a new start sends it again
+    let mut blob = [0u8; BLOB_MAX];
+    let n = m.save(&mut blob);
+    let mut next = Model::new();
+    assert!(next.load(&blob[..n]) && next.fahrenheit);
+    next.ask_now(0);
+    assert_eq!(puts(&sent(&mut next, 0)), [(b"unit".to_vec(), [1].to_vec())]);
+    // stored: saved as such, and the next start sends nothing
+    assert_eq!(m.reply(&msg(id, rpc::OK, 0, 0, &[]), 2_100, WALL), Got::Stored, "store, no redraw");
+    let n = m.save(&mut blob);
+    let mut next = Model::new();
+    assert!(next.load(&blob[..n]) && next.fahrenheit);
+    next.ask_now(0);
+    assert!(puts(&sent(&mut next, 0)).is_empty());
+    // back to Celsius is sent too
+    m.toggle_unit(3_000);
+    assert_eq!(puts(&sent(&mut m, 3_000)), [(b"unit".to_vec(), [0].to_vec())]);
+}
+
+#[test]
+fn a_refused_unit_is_tried_at_the_next_start() {
+    let mut m = answered(&week());
+    m.toggle_unit(0);
+    let id = sent(&mut m, 0).iter().find(|q| q[4] == 0x61).unwrap()[3];
+    assert_eq!(m.reply(&msg(id, rpc::BAD_REQUEST, 0, 0, &[]), 10, WALL), Got::Nothing);
+    assert!(puts(&sent(&mut m, 60_000)).is_empty(), "not again in this run");
+    m.ask_now(100_000);
+    assert_eq!(puts(&sent(&mut m, 100_000)).len(), 1);
+}
+
+#[test]
+fn a_cache_from_before_the_unit_loads_in_celsius() {
+    let m = answered_in(&week(), "Berlin");
+    let mut blob = [0u8; BLOB_MAX];
+    let n = m.save(&mut blob);
+    // the same blob as the version before wrote it: "W1", no unit byte
+    let old = [&b"W1"[..], &blob[3..n]].concat();
+    let mut back = Model::new();
+    assert!(back.load(&old));
+    assert!(!back.fahrenheit);
+    assert_eq!((back.place(), back.now, back.days_len(WALL)), ("Berlin", m.now, 7));
+    back.ask_now(0);
+    assert!(puts(&sent(&mut back, 0)).is_empty());
+}
