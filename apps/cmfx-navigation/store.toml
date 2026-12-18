@@ -1,0 +1,5 @@
+name = "CMFX Navigation"
+summary = "Turn by turn on the watch from a route planned in CMFX; on Android also from Google Maps' own navigation."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
