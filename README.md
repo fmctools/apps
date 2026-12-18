@@ -27,6 +27,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`tech-news`](apps/tech-news) | The Hacker News front page: top headlines with points, comments and age, a page next to the face and a widget card (needs FMC Companion) |
 | [`word-guess`](apps/word-guess) | Guess the hidden five-letter word in six tries: a daily word, unlimited practice and statistics |
 | [`guitar-chords`](apps/guitar-chords) | Finger charts for 20 open and barre chords |
+| [`backtrack`](apps/backtrack) | Drops GPS points as you walk and points the way back to the start, straight or along the trail |
 
 ## Make your own app
 
