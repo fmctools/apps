@@ -40,6 +40,19 @@ y = 4, about 72 px wide, over every app: keep titles clear of the top ~30 px (`a
 
 The current SDK also provides `Api::touch_moves`, `TOUCH_MOVE`, `Api::status_bar` and `Api::swipe_back`; probe their return values on older loaders (see `docs/abi-1.4.md`). `accent::Accent::open` probes the optional face-accent service; keep an app palette fallback (see `docs/accent-color.md`). WP3 loaders now provide GPS, heart rate and phone media; `Class::Music` remains unsupported there. LVGL bitmap assets can opt into RGB565+alpha using `Batch::set_image_alpha`; use the standard bitmap generator (see `docs/bitmap-assets.md`). These SDK additions do not install a new loader or change firmware.
 
+**Both watches, one package.** Every app runs on the Watch Pro 2 and the Watch 3 Pro. A call the watch can't do
+answers `-95` (`cmf_wp2_app::E_UNSUPPORTED`) on loaders built from cmf-watch-sdk #65 on: on the Watch 3 Pro the music tile, audio,
+mic, files (`file_*`, `emoji_read`) and memory arenas; on the Watch Pro 2 the gyroscope. Treat any non-zero result
+as "not on this watch" and hide the feature; older loaders answer `-22` or `-19` for the same. Only an app that has
+nothing to show without one watch's calls declares it: `app_features!(flags, cmf_wp2_app::MODEL_WP2)` (or
+`MODEL_WP3`); the store, FMC Companion, `wp2apps install` and the loader then keep it off the other watch. Don't
+tag an app that merely loses a feature. SDK `docs/abi-1.4.md`, "Watch models".
+
+Motion: `Api::accelerometer(true)` on both watches, `Api::gyroscope(true)` on the Watch 3 Pro only, then `MOTION`
+events and `Api::motion()` (SDK `docs/abi-1.4.md`, "Motion"; the loader with motion, not yet in the simulator).
+Stub 15 lets the owner install an emoji pack for notifications; `emoji_read` reads that pack when one is installed
+(SDK `docs/emoji.md`).
+
 ## What an app can be
 
 One package can offer several of these; ask which the owner wants before building.
