@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Wallet"
+summary = "Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes, added from your phone"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/qr.png", "shots/code128.png", "shots/pdf417.png", "shots/sync.png"]
