@@ -38,6 +38,9 @@ mod device {
     const DRAG_GRACE_MS: u32 = 1000;
     /// Percent per crown detent on the slider page.
     const CROWN_STEP: i16 = 5;
+    /// The crown moves the slider at once and sends the level once it has rested this long, so the phone's
+    /// slower answers don't pull the number back between detents.
+    const CROWN_SETTLE_MS: u32 = 350;
 
     static mut MODEL: Model = Model::new();
     static mut STORE: [u8; 384] = [0; 384];
@@ -227,11 +230,25 @@ mod device {
         let mut long_slot = usize::MAX;
         let mut bar_at = 0u32;
         let mut bar_moved = false;
+        let mut crown_at = 0u32;
+        let mut crown_moved = false;
 
         br.start(api.now(), m);
         loop {
             let mut timeout = 250;
             if m.pending.is_some() { timeout = 20; }
+            if crown_moved { timeout = timeout.min(50); }
+            // the crown rested, or the page is about to close: send its level
+            let settle = |screen: &mut Screen, m: &mut Model, br: &mut Bridge, seq: &mut u8| {
+                let slot = screen.slider_slot as usize;
+                if let (Some(v), true) = (screen.finish_slider(), slot < MAX_BUTTONS) {
+                    if let Some(frame) = m.brightness_frame(slot, v, *seq) {
+                        send_cmd(api, m, br, frame, seq);
+                    } else if !m.connected {
+                        m.cancel_pending(107);
+                    }
+                }
+            };
             match api.event(timeout) {
                 Some(e) if e.kind == BUTTON
                     && e.x == FROM_SWIPE
@@ -239,6 +256,10 @@ mod device {
                     && api.now().wrapping_sub(bar_at) < DRAG_GRACE_MS => {}
                 Some(e) if e.kind == BUTTON => {
                     if screen.view == View::Slider {
+                        if crown_moved {
+                            crown_moved = false;
+                            settle(&mut screen, m, br, &mut seq);
+                        }
                         // Own back: close the slider page instead of leaving the app.
                         if screen.leave(&mut batch).is_err() { return 7; }
                         screen = match Screen::build(&mut batch, m, mode, accent, &mut flush) {
@@ -253,13 +274,10 @@ mod device {
                 Some(e) if e.kind == CROWN && screen.view == View::Slider => {
                     let slot = screen.slider_slot as usize;
                     if slot < MAX_BUTTONS {
-                        let cur = m.buttons[slot].value.min(100) as i16;
-                        let v = (cur + e.delta * CROWN_STEP).clamp(0, 100) as u8;
-                        if let Some(frame) = m.brightness_frame(slot, v, seq) {
-                            send_cmd(api, m, br, frame, &mut seq);
-                        } else if !m.connected {
-                            m.cancel_pending(107);
-                        }
+                        // from where the last detent left it, not from the phone's latest answer
+                        let cur = screen.slider_value().unwrap_or(m.buttons[slot].value).min(100) as i16;
+                        screen.preview_slider((cur + e.delta * CROWN_STEP).clamp(0, 100) as u8);
+                        (crown_at, crown_moved) = (api.now(), true);
                         dirty = true;
                     }
                 }
@@ -338,6 +356,10 @@ mod device {
                     }
                 }
                 Some(e) if e.kind == PAUSE => {
+                    if crown_moved {
+                        crown_moved = false;
+                        settle(&mut screen, m, br, &mut seq);
+                    }
                     loop {
                         match api.event(u32::MAX).map(|e| e.kind) {
                             Some(BUTTON) if mode == Mode::Menu && screen.view == View::List => return 0,
@@ -357,6 +379,11 @@ mod device {
                     dirty = true;
                 }
                 _ => {}
+            }
+            if crown_moved && api.now().wrapping_sub(crown_at) >= CROWN_SETTLE_MS {
+                crown_moved = false;
+                settle(&mut screen, m, br, &mut seq);
+                dirty = true;
             }
             // Flush a brightness queued behind an in-flight command.
             if let Some(frame) = m.take_later(seq) {

@@ -540,6 +540,11 @@ impl Screen {
         self.drag.take().filter(|&(s, _)| s == slot).map(|(_, v)| v)
     }
 
+    /// The slider page's value while the finger or the crown is moving it.
+    pub(crate) fn slider_value(&self) -> Option<u8> {
+        self.slider_preview
+    }
+
     pub(crate) fn preview_slider(&mut self, value: u8) {
         self.slider_preview = Some(value.min(100));
     }
