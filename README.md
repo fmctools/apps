@@ -11,6 +11,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 |---|---|
 | [`reader`](apps/reader) | Offline text and Markdown, bookmarks, search and tasks. Transfer documents with FMC Reader for Android or the web |
 | [`storage`](apps/storage) | Writable capacity, installed apps, watch faces and system reservations |
+| [`cmf-doom`](apps/cmf-doom) | Play DOOM offline after a one-time Bluetooth data install through CMF Arcade |
 | [`vibration-lab`](apps/vibration-lab) | A test bench for the vibration motor. The template for new apps |
 | [`ui-gallery`](apps/ui-gallery) | The stock firmware's widgets as an app can use them |
 | [`orbit`](apps/orbit) | Round-screen Pong: turn the crown to keep the ball inside the ring |

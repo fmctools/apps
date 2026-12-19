@@ -140,6 +140,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmf-doom"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+]
+
+[[package]]
 name = "cmf-wp2-app"
 version = "0.1.0"
 
