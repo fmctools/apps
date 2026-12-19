@@ -215,9 +215,13 @@ def build(name):
     if (APPS / name / "bitmaps").is_dir():
         wp2apps(APPS / name, module="wp2apps.bitmaps")
     # the SDK sits outside the workspace, so panic locations would carry this machine's absolute path to it;
-    # remapped, a package is the same on every machine (appended to apps/.cargo/config.toml's rustflags)
+    # remap the workspace as well: shared crates can otherwise embed checkout paths and overflow a tight image.
+    # Flags append to apps/.cargo/config.toml; the more specific SDK mapping comes last.
     # Cargo parses --config as TOML; native Windows backslashes in a quoted value are escapes there.
-    remap = f'target.thumbv7em-none-eabi.rustflags=["--remap-path-prefix={SDK.as_posix()}=wp2-apps"]'
+    remap = "target.thumbv7em-none-eabi.rustflags=" + json.dumps([
+        f"--remap-path-prefix={ROOT.as_posix()}=apps",
+        f"--remap-path-prefix={SDK.as_posix()}=wp2-apps",
+    ])
     subprocess.run(["cargo", "build", "--release", "-p", name, "--config", remap], cwd=APPS, env=env, check=True)
     elf = TARGET / "thumbv7em-none-eabi/release" / name
     subprocess.run(["llvm-objcopy", "-O", "binary", "--set-section-flags", ".data=alloc,load,contents",

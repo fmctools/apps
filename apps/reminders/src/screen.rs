@@ -1,5 +1,6 @@
-//! The two screens, in the stock look (`cmf_wp2_app::stock`):
-//! - the list: the accent "Reminders" title, then a section per day (overdue in red first, today, tomorrow, later
+//! The three screens, in the stock look (`cmf_wp2_app::stock`):
+//! - the lists, as in iOS Reminders: "All", then each list of the phone with its colour and how many are open;
+//! - a list (or all of them): its name as the accent title, then a section per day (overdue in red first, today, tomorrow, later
 //!   days, no date), a row card per reminder with its list's colour as a dot, the title and its time; or one line
 //!   saying why there is nothing (allow on the phone, not an iPhone, all done);
 //! - the confirm: "Done?", the reminder, Cancel and Done.
@@ -7,7 +8,8 @@
 //! Each screen is one root under `ROOT`, built hidden over as many batches as it needs and shown in the last one;
 //! leaving it deletes the root and everything in it.
 
-use crate::model::{self, Model, Status, When, MAX};
+use crate::model::{self, Model, Status, When, LISTS_MAX, MAX};
+use core::fmt::Write;
 use cmf_wp2_app::lv::*;
 use cmf_wp2_app::stock::{self, ACCENT, BLACK, CIRCLE, GREY, ROW_BG, ROW_PRESSED, SCREEN, WHITE};
 
@@ -51,6 +53,8 @@ pub fn empty_text(m: &Model) -> &'static str {
         Status::Unavailable => "Reminders need an iPhone",
         _ if m.silent() => "Phone not reachable",
         Status::Waiting => "Asking your phone...",
+        // a list just opened
+        Status::Ok if m.rows().fetched.is_none() => "Asking your phone...",
         Status::Ok => "All done",
     }
 }
@@ -110,12 +114,108 @@ pub struct ListView {
     pub n: usize,
 }
 
-/// The list at `wall` (minutes, `model::wall_min`).
-pub fn list_view(b: &mut Batch, flush: &mut Flush, m: &Model, wall: i32) -> Result<ListView, LvError> {
+/// A coloured dot in a row card, left.
+fn dot(b: &mut Batch, card: Obj, color: i32) -> Result<(), LvError> {
+    let dot = b.create(Class::Obj, card)?;
+    b.flags(dot, &[], &[Flag::Clickable])?; // a press goes to the card
+    b.size(dot, 18, 18)?;
+    b.style(dot, Prop::Radius, 0, CIRCLE)?;
+    b.style(dot, Prop::BorderWidth, 0, 0)?;
+    b.style(dot, Prop::BgColor, 0, color)?;
+    b.style(dot, Prop::BgOpa, 0, 255)?;
+    b.align(dot, Align::LeftMid, 30, 0)
+}
+
+/// A tappable row card at `y`.
+fn row(b: &mut Batch, r: Obj, h: i32, y: i32) -> Result<Obj, LvError> {
+    let c = stock::card(b, r, h)?;
+    b.align(c, Align::TopMid, 0, y as i16)?;
+    b.events(c, &[Ev::Clicked])?;
+    b.style(c, Prop::BgColor, stock::PRESSED, ROW_PRESSED)?;
+    Ok(c)
+}
+
+/// One line ending in "...": with CONTENT height a long text would wrap out of the card.
+fn row_text(b: &mut Batch, c: Obj, text: &str, w: i32) -> Result<Obj, LvError> {
+    let t = b.create(Class::Label, c)?;
+    b.size(t, w, 40)?;
+    b.long_mode(t, LongMode::Dot)?;
+    b.style(t, Prop::TextAlign, 0, 1)?; // LV_TEXT_ALIGN_LEFT: the root centres
+    b.text(t, text)?;
+    Ok(t)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ListsView {
+    pub root: Obj,
+    /// "All", then the lists in `Model::lists` order.
+    pub rows: [Obj; LISTS_MAX + 1],
+    pub n: usize,
+}
+
+/// The lists.
+pub fn lists_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<ListsView, LvError> {
     room(b, flush)?;
     let r = root(b)?;
     title(b, r, "Reminders")?;
-    let (order, n) = m.order(wall);
+    let mut v = ListsView { root: r, rows: [ROOT; LISTS_MAX + 1], n: 0 };
+    let mut y = stock::TOP;
+    if m.lists_n == 0 {
+        let text = if m.status == Status::Ok && !m.silent() { "No lists" } else { empty_text(m) };
+        let l = label(b, r, text, MSG_W, 0, y + 40)?;
+        b.long_mode(l, LongMode::Wrap)?;
+        b.style(l, Prop::TextColor, 0, GREY)?;
+        return finish(b, r).map(|_| v);
+    }
+    let total: u32 = m.lists[..m.lists_n].iter().map(|l| l.count as u32).sum();
+    for k in 0..=m.lists_n {
+        room(b, flush)?;
+        let (name, color, count, hidden) = match k {
+            0 => ("All", GREY, total, false),
+            _ => {
+                let l = &m.lists[k - 1];
+                (model::list_name(l), l.color as i32, l.count as u32, l.name.is_empty())
+            }
+        };
+        let c = row(b, r, ROW_1, y)?;
+        v.rows[k] = c;
+        dot(b, c, color)?;
+        let t = row_text(b, c, name, stock::ROW_W - TEXT_X as i32 - 110)?;
+        if hidden {
+            b.style(t, Prop::TextColor, 0, GREY)?;
+        }
+        b.align(t, Align::LeftMid, TEXT_X, 0)?;
+        let mut n = model::Line::new();
+        let _ = write!(n, "{count}");
+        let d = b.create(Class::Label, c)?;
+        b.style(d, Prop::TextColor, 0, GREY)?;
+        b.text(d, n.as_str())?;
+        b.align(d, Align::RightMid, -36, 0)?;
+        y += ROW_1 + stock::ROW_GAP;
+    }
+    v.n = m.lists_n + 1;
+    if let Some(t) = note(m) {
+        let l = label(b, r, t, MSG_W, 0, y + 8)?;
+        b.style(l, Prop::TextFont, 0, F24 as i32)?;
+        b.style(l, Prop::TextColor, 0, GREY)?;
+        b.long_mode(l, LongMode::Wrap)?;
+    }
+    finish(b, r)?;
+    Ok(v)
+}
+
+/// The open list (or all of them) at `wall` (minutes, `model::wall_min`).
+pub fn list_view(b: &mut Batch, flush: &mut Flush, m: &Model, wall: i32) -> Result<ListView, LvError> {
+    room(b, flush)?;
+    let r = root(b)?;
+    let name = match (m.open_list(), m.has_lists) {
+        (Some(l), _) if !l.name.is_empty() => l.name.as_str(),
+        (None, Some(true)) => "All",
+        _ => "Reminders",
+    };
+    title(b, r, name)?;
+    let rows = m.rows();
+    let (order, n) = rows.order(wall);
     let mut v = ListView { root: r, rows: [ROOT; MAX], index: order, n };
     let mut y = stock::TOP;
     if n == 0 {
@@ -130,7 +230,7 @@ pub fn list_view(b: &mut Batch, flush: &mut Flush, m: &Model, wall: i32) -> Resu
     for (k, &i) in order[..n].iter().enumerate() {
         room(b, flush)?;
         let i = i as usize;
-        let w = match m.when(i, wall) {
+        let w = match rows.when(i, wall) {
             When::Later(d) if d > 1 => When::Later(d), // one section per day
             w => w,
         };
@@ -141,28 +241,13 @@ pub fn list_view(b: &mut Batch, flush: &mut Flush, m: &Model, wall: i32) -> Resu
             b.style(h, Prop::TextColor, 0, if w == When::Overdue { RED } else { GREY })?;
             y += HEAD_H;
         }
-        let rem = &m.list[i];
-        let detail = model::detail(m, i, wall);
+        let rem = &rows.list[i];
+        let detail = model::detail(rows, i, wall);
         let h = if detail.as_str().is_empty() { ROW_1 } else { ROW_2 };
-        let c = stock::card(b, r, h)?;
-        b.align(c, Align::TopMid, 0, y as i16)?;
-        b.events(c, &[Ev::Clicked])?;
-        b.style(c, Prop::BgColor, stock::PRESSED, ROW_PRESSED)?;
+        let c = row(b, r, h, y)?;
         v.rows[k] = c;
-        let dot = b.create(Class::Obj, c)?;
-        b.flags(dot, &[], &[Flag::Clickable])?; // a press goes to the card
-        b.size(dot, 18, 18)?;
-        b.style(dot, Prop::Radius, 0, CIRCLE)?;
-        b.style(dot, Prop::BorderWidth, 0, 0)?;
-        b.style(dot, Prop::BgColor, 0, rem.color as i32)?;
-        b.style(dot, Prop::BgOpa, 0, 255)?;
-        b.align(dot, Align::LeftMid, 30, 0)?;
-        let t = b.create(Class::Label, c)?;
-        // one line ending in "...": with CONTENT height a long title would wrap out of the card
-        b.size(t, stock::ROW_W - TEXT_X as i32 - 44, 40)?;
-        b.long_mode(t, LongMode::Dot)?;
-        b.style(t, Prop::TextAlign, 0, 1)?; // LV_TEXT_ALIGN_LEFT: the root centres
-        b.text(t, model::title(rem))?;
+        dot(b, c, rem.color as i32)?;
+        let t = row_text(b, c, model::title(rem), stock::ROW_W - TEXT_X as i32 - 44)?;
         if rem.title.is_empty() {
             b.style(t, Prop::TextColor, 0, GREY)?;
         }
@@ -219,21 +304,22 @@ pub fn confirm_view(b: &mut Batch, flush: &mut Flush, m: &Model, i: usize, wall:
     room(b, flush)?;
     let r = root(b)?;
     title(b, r, "Done?")?;
-    let rem = &m.list[i];
+    let rows = m.rows();
+    let rem = &rows.list[i];
     let t = label(b, r, model::title(rem), MSG_W, 0, 120)?;
     b.long_mode(t, LongMode::Wrap)?;
     if rem.title.is_empty() {
         b.style(t, Prop::TextColor, 0, GREY)?;
     }
-    let mut when = model::detail(m, i, wall);
+    let mut when = model::detail(rows, i, wall);
     if when.as_str().is_empty() {
-        if let Some(d) = m.day(i, wall) {
+        if let Some(d) = rows.day(i, wall) {
             model::day_label(d, wall, &mut when);
         }
     }
     let d = label(b, r, when.as_str(), MSG_W, 0, 232)?;
     b.style(d, Prop::TextFont, 0, F24 as i32)?;
-    b.style(d, Prop::TextColor, 0, if m.when(i, wall) == When::Overdue { RED } else { GREY })?;
+    b.style(d, Prop::TextColor, 0, if rows.when(i, wall) == When::Overdue { RED } else { GREY })?;
     room(b, flush)?;
     let cancel = button(b, r, "Cancel", ROW_BG, -92)?;
     let done = button(b, r, "Done", ACCENT, 92)?;
@@ -282,8 +368,12 @@ mod tests {
         (out, sizes.into_inner())
     }
 
-    /// A model with `n` reminders over every section, long titles, half of them hidden.
+    /// A model with `n` reminders over every section, long titles, half of them hidden, and `lists` lists.
     fn full(n: usize) -> Model {
+        with_lists(n, 0)
+    }
+
+    fn with_lists(n: usize, lists: usize) -> Model {
         let mut blob = Vec::from(*b"M1");
         blob.extend(WALL.to_le_bytes());
         blob.push(n as u8);
@@ -302,11 +392,46 @@ mod tests {
             blob.extend(r);
         }
         blob.push(0);
+        blob.extend([1, lists as u8]);
+        for k in 0..lists {
+            let mut r = (k as u32 + 100).to_le_bytes().to_vec();
+            r.extend([(k * 13) as u8, if k % 2 == 1 { 4 } else { 0 }]);
+            r.extend(0xF800u16.to_le_bytes());
+            if k % 2 == 0 {
+                r.extend("Список покупок на выходные и на всю следующую неделю".as_bytes()[..64].iter());
+            }
+            blob.push(r.len() as u8);
+            blob.extend(r);
+        }
         assert!(blob.len() <= BLOB_MAX);
         let mut m = Model::new();
         m.load(&blob);
-        assert_eq!(m.n, n);
+        assert_eq!((m.all.n, m.lists_n), (n, lists));
         m
+    }
+
+    #[test]
+    fn lists_validate_within_the_budgets_and_free_everything() {
+        for n in [0, 1, LISTS_MAX] {
+            let mut m = with_lists(MAX, n);
+            m.status = Status::Ok;
+            let mut t = Table::new();
+            let mut b = batch();
+            let (v, sizes) = run(&mut t, &mut b, |b, f| {
+                theme(b)?;
+                lists_view(b, f, &m)
+            });
+            assert!(sizes.iter().all(|&s| s <= BUF));
+            std::println!("{n} lists: {} batches, {sizes:?} B", sizes.len());
+            assert_eq!(v.n, if n == 0 { 0 } else { n + 1 });
+            // into a list and back
+            let (_, _) = run(&mut t, &mut b, |b, _| leave(b, v.root));
+            m.open = (n > 0).then_some(100);
+            let (l, _) = run(&mut t, &mut b, |b, f| list_view(b, f, &m, WALL));
+            let (_, _) = run(&mut t, &mut b, |b, _| leave(b, l.root));
+            let (w, _) = run(&mut t, &mut b, |b, f| lists_view(b, f, &m));
+            assert_eq!((w.root, w.rows), (v.root, v.rows));
+        }
     }
 
     #[test]
@@ -349,6 +474,8 @@ mod tests {
         m.status = Status::Unavailable;
         assert_eq!(empty_text(&m), "Reminders need an iPhone");
         m.status = Status::Ok;
+        assert_eq!(empty_text(&m), "Asking your phone...");
+        m.all.fetched = Some(WALL);
         assert_eq!((empty_text(&m), note(&m)), ("All done", None));
     }
 }

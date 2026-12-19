@@ -26,6 +26,13 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`prayer-times`](apps/prayer-times) | The five daily prayers computed on the watch from a location the phone gives: a countdown to the next, the Hijri date, a page next to the face and a widget card (needs FMC Companion) |
 | [`tech-news`](apps/tech-news) | The Hacker News front page: top headlines with points, comments and age, a page next to the face and a widget card (needs FMC Companion) |
 | [`word-guess`](apps/word-guess) | Guess the hidden five-letter word in six tries: a daily word, unlimited practice and statistics |
+| [`guitar-chords`](apps/guitar-chords) | Finger charts for 20 open and barre chords |
+| [`level`](apps/level) | A bubble level: flat on a surface or standing on an edge, with a buzz when level and a zero you can set |
+| [`reps`](apps/reps) | Counts squats, curls, push-ups and jumping jacks from the motion sensor, buzzes on each rep and keeps count of sets |
+| [`handwash`](apps/handwash) | A 20-second hand-washing timer: it starts when the watch feels you scrub, holds when you stop, buzzes at the end and counts the day's washes |
+| [`before-i-go`](apps/before-i-go) | A checklist for the door, keys, wallet, phone, that starts over once it is done; a built-in list until FMC Companion can edit it |
+| [`did-i-already`](apps/did-i-already) | Took meds, fed the cat, locked the door: one tap marks it done today with the time; a built-in list until FMC Companion can edit it |
+| [`workout`](apps/workout) | Heart rate with its zone color, elapsed time, and on outdoor runs distance and pace from the watch's GPS; a buzz on each zone change and a summary at the end |
 
 ## Make your own app
 

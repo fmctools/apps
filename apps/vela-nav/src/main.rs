@@ -5,6 +5,8 @@
 // the host build (tests) has no device loop, so some of the protocol is unused there
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod font;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod cue;
 #[rustfmt::skip]
 mod fonts;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
@@ -18,6 +20,7 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
+    use crate::cue::{Cue, Cues};
     use crate::proto::{self, ASK, Effect, Model};
     use crate::view::{self, Ctx, Fade, Glide, Pose, ZOOM_DEFAULT, ZOOMS};
     use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
@@ -41,7 +44,10 @@ mod device {
     /// How long a tapped button waits for the drive to start before it is a button again.
     const START_WAIT_MS: u32 = 30_000;
 
-    /// Plays a short pattern, waiting it out (it is under 200 ms), and leaves the motor off.
+    /// "Turn now": two strong pulses, stronger than the "coming up" double tap.
+    const TURN_NOW: Pattern = Pattern::new(&[(1000, 110), (0, 90), (1000, 110), (0, 0)]);
+
+    /// Plays a short pattern, waiting it out (it is under 350 ms), and leaves the motor off.
     fn buzz(api: &Api, p: Pattern) {
         for &(duty, ms) in p.steps() {
             api.vibrate(duty, haptic::HZ);
@@ -80,6 +86,7 @@ mod device {
         let mut frame_ms = FRAME_MS;
         // the Home / Work button tapped, and when
         let mut pending: Option<(u8, u32)> = None;
+        let mut cues = Cues::new();
         loop {
             let now = api.now();
             // the car glides between the phone's updates: redraw when it has moved a pixel
@@ -157,6 +164,12 @@ mod device {
                     Effect::Ignored => continue,
                     Effect::Changed => {
                         dirty = true;
+                        match cues.next(&m.state) {
+                            Cue::Soon => buzz(api, haptic::DOUBLE),
+                            Cue::Now | Cue::OffRoute => buzz(api, TURN_NOW),
+                            Cue::Arrived => buzz(api, haptic::DONE),
+                            Cue::None => {}
+                        }
                         glide.target(Pose::of(&m.state), api.now());
                     }
                     Effect::Resync => {

@@ -28,7 +28,19 @@ pub enum Page {
     App(u8),
     File(u8),
     Partition(u8),
+    RecordAreas(u8, u8),
+    RecordArea(u8, u8),
     Accounting,
+    Recordings,
+}
+impl Page {
+    pub fn reference_parent(self) -> Option<Self> {
+        match self {
+            Self::RecordAreas(p, _) => Some(Self::Partition(p)),
+            Self::RecordArea(p, i) => Some(Self::RecordAreas(p, i / 4)),
+            _ => None,
+        }
+    }
 }
 pub struct Screen {
     pub root: Obj,
@@ -37,6 +49,7 @@ pub struct Screen {
     pub complete: bool,
     buttons: [(Obj, u16); 32],
     n: usize,
+    action_text_y: i16,
 }
 impl Screen {
     pub fn action(&self, e: &Event) -> u16 {
@@ -145,6 +158,7 @@ enum Icon {
     Chip,
     Drive,
     Usage,
+    Music,
     App(char),
     Installed(u8),
     Document,
@@ -275,6 +289,12 @@ fn icon(b: &mut Batch, lv: &Lv, p: Obj, kind: Icon, x: i16, y: i16) -> Result<()
             }
             shape(b, p, x + 35, y + 3, 5, 5, stock::ACCENT, 3)?;
         }
+        Icon::Music => {
+            let image = b.image(p)?;
+            b.set_image(image, crate::bitmaps::RECORDINGS.px, 44, 44)?;
+            b.align(image, Align::TopLeft, x, y)?;
+            b.flags(image, &[], &[Flag::Clickable, Flag::Scrollable])?;
+        }
         Icon::Usage => {
             shape(b, p, x, y, 44, 44, stock::WHITE, 22)?;
             shape(b, p, x + 20, y + 10, 4, 4, SURFACE, 2)?;
@@ -385,7 +405,7 @@ fn action_button(
         b,
         button,
         name,
-        Rect::new(12 + dx, ty, (w - 24) as i16, 42),
+        Rect::new(12 + dx, ty + s.action_text_y, (w - 24) as i16, 42),
         0,
         stock::WHITE,
         2,
@@ -405,7 +425,7 @@ fn row(
     if action == BACK || action == REFRESH || action == 200 || action == 201 {
         return action_button(b, lv, s, name, action);
     }
-    if (128..=157).contains(&action) {
+    if (128..=174).contains(&action) {
         let o = block(b, s.root, 104)?;
         b.flags(o, &[Flag::Clickable], &[])?;
         b.style(o, Prop::BgColor, stock::PRESSED, stock::ROW_PRESSED)?;
@@ -441,6 +461,7 @@ fn row(
             3 => Icon::Folder,
             4..=6 => Icon::Chip,
             8 => Icon::Usage,
+            9 => Icon::Music,
             16..=31 => {
                 if name == "Storage" {
                     Icon::Drive
@@ -526,8 +547,76 @@ fn start(b: &mut Batch, lv: &Lv, page: Page, title: &str) -> Result<Screen, LvEr
         complete: false,
         buttons: [(ROOT, 0); 32],
         n: 0,
+        action_text_y: 0,
     })
 }
+// The overview and recording volume share the same capacity hierarchy.
+fn capacity_summary(
+    b: &mut Batch,
+    lv: &Lv,
+    root: Obj,
+    free_bytes: u32,
+    total_bytes: u32,
+    values: &[u32; 5],
+    height: i32,
+) -> Result<Obj, LvError> {
+    let summary = block(b, root, height)?;
+    let free = Text::bytes(free_bytes);
+    let (number, unit) = free
+        .as_str()
+        .split_once(' ')
+        .unwrap_or((free.as_str(), "B"));
+    let mut free_unit = Text::new();
+    let _ = write!(free_unit, "{} free", unit);
+    let nw = model::number_width(number);
+    let uw = match unit {
+        "MiB" => 94,
+        "KiB" => 89,
+        _ => 67,
+    };
+    let left = (418 - nw - 12 - uw) / 2;
+    label(
+        b,
+        summary,
+        number,
+        Rect::new(left, 0, nw + 4, 64),
+        2,
+        stock::WHITE,
+        0,
+        false,
+    )?;
+    label(
+        b,
+        summary,
+        free_unit.as_str(),
+        Rect::new(left + nw + 12, 29, uw + 4, 36),
+        1,
+        SECONDARY,
+        0,
+        false,
+    )?;
+    let mut caption = Text::new();
+    let _ = write!(
+        caption,
+        "{} used / {}",
+        Text::bytes(total_bytes - free_bytes).as_str(),
+        Text::bytes(total_bytes).as_str()
+    );
+    label(
+        b,
+        summary,
+        caption.as_str(),
+        Rect::new(40, 64, 338, 36),
+        1,
+        SECONDARY,
+        2,
+        false,
+    )?;
+    b.submit(lv)?;
+    chart(b, summary, 22, 106, 374, values)?;
+    Ok(summary)
+}
+
 pub fn render(
     b: &mut Batch,
     lv: &Lv,
@@ -538,7 +627,15 @@ pub fn render(
     reading: bool,
     stale: bool,
 ) -> Result<Screen, LvError> {
+    let wp3 = model::wp3_reference(parts);
     let title = match page {
+        Page::Home
+            if parts
+                .iter()
+                .any(|p| p.device == 2 && p.file_id == 15 && p.name() == "res_f") =>
+        {
+            "App storage"
+        }
         Page::Home => "Storage",
         Page::Apps => "Apps",
         Page::Faces(_) => "Watch faces",
@@ -554,10 +651,22 @@ pub fn render(
             }
         }
         Page::File(_) => "File details",
-        Page::Partition(_) => "Reservation",
+        Page::Partition(i) => parts
+            .get(i as usize)
+            .map_or("Reservation", |p| model::purpose(p, wp3)),
+        Page::RecordAreas(_, _) => "Record areas",
+        Page::RecordArea(_, _) => "Record group",
         Page::Accounting => "Usage details",
+        Page::Recordings => "Voice recordings",
     };
     let mut s = start(b, lv, page, title)?;
+    s.action_text_y = if parts.iter().any(|p| p.device == 2 && p.name() == "res_d")
+        && parts.iter().any(|p| p.device == 2 && p.name() == "res_f")
+    {
+        -3
+    } else {
+        0
+    };
     s.complete = inv.ready;
     match page {
         Page::Home => {
@@ -583,60 +692,8 @@ pub fn render(
                     + visible.saturating_sub(1) as i16 * 18;
                 let rows = if legend_width > 374 { 2 } else { 1 };
                 // Keep the legend clear of the bar, with breathing room before the cards.
-                let summary = block(b, s.root, 156 + rows * 32)?;
-                let free = Text::bytes(f.free);
-                let (number, unit) = free
-                    .as_str()
-                    .split_once(' ')
-                    .unwrap_or((free.as_str(), "B"));
-                let mut free_unit = Text::new();
-                let _ = write!(free_unit, "{} free", unit);
-                let nw = model::number_width(number);
-                let uw = match unit {
-                    "MiB" => 94,
-                    "KiB" => 89,
-                    _ => 67,
-                };
-                let left = (418 - nw - 12 - uw) / 2;
-                label(
-                    b,
-                    summary,
-                    number,
-                    Rect::new(left, 0, nw + 4, 64),
-                    2,
-                    stock::WHITE,
-                    0,
-                    false,
-                )?;
-                label(
-                    b,
-                    summary,
-                    free_unit.as_str(),
-                    Rect::new(left + nw + 12, 29, uw + 4, 36),
-                    1,
-                    SECONDARY,
-                    0,
-                    false,
-                )?;
-                let mut caption = Text::new();
-                let _ = write!(
-                    caption,
-                    "{} used / {}",
-                    Text::bytes(f.total - f.free).as_str(),
-                    Text::bytes(f.total).as_str()
-                );
-                label(
-                    b,
-                    summary,
-                    caption.as_str(),
-                    Rect::new(40, 64, 338, 36),
-                    1,
-                    SECONDARY,
-                    2,
-                    false,
-                )?;
-                b.submit(lv)?;
-                chart(b, summary, 22, 106, 374, &values)?;
+                let summary =
+                    capacity_summary(b, lv, s.root, f.free, f.total, &values, 156 + rows * 32)?;
                 b.flags(summary, &[Flag::Clickable], &[])?;
                 s.bind(b, summary, 8)?;
                 b.submit(lv)?;
@@ -733,6 +790,25 @@ pub fn render(
                 3,
                 false,
             )?;
+            if parts
+                .iter()
+                .any(|p| p.device == 2 && p.file_id == 15 && p.name() == "res_f")
+            {
+                let label = inv.recording.ok().map(|v| {
+                    let mut t = Text::bytes(v.free);
+                    let _ = write!(t, " free");
+                    t
+                });
+                row(
+                    b,
+                    lv,
+                    &mut s,
+                    "Voice recordings",
+                    label.as_ref().map_or("Storage details", Text::as_str),
+                    9,
+                    true,
+                )?;
+            }
             row(b, lv, &mut s, "System storage", "Firmware & data", 4, true)?;
             row(
                 b,
@@ -940,27 +1016,32 @@ pub fn render(
                 b,
                 lv,
                 s.root,
-                "Reservations are capacities, not measured used space.",
+                "Free space covers /NAND: only. Other volumes show reserved capacity.",
             )?;
         }
         Page::Nand | Page::Nor => {
             let dev = if page == Page::Nand { 2 } else { 0 };
-            if model::reference_layout(parts) {
+            if let Some(reference) = model::capacity_reference(parts) {
                 value(
                     b,
                     lv,
                     &mut s,
-                    "Chip capacity",
+                    "Reference capacity",
                     if dev == 2 {
-                        model::NAND_MAIN
+                        reference.main
                     } else {
                         model::NOR_MAIN
                     },
                 )?;
                 if dev == 2 {
-                    value(b, lv, &mut s, "Logical NAND", model::NAND_LOGICAL)?;
-                    value(b, lv, &mut s, "Flash management", model::FTL_MANAGEMENT)?;
-                    note(b, lv, s.root, "Management space is not file storage.")?;
+                    value(b, lv, &mut s, "Logical NAND", reference.logical)?;
+                    value(b, lv, &mut s, "Flash management", reference.management)?;
+                    note(
+                        b,
+                        lv,
+                        s.root,
+                        "Capacity reference for this layout. Management space is not available to apps.",
+                    )?;
                 }
             } else {
                 note(
@@ -975,14 +1056,16 @@ pub fn render(
                     b,
                     lv,
                     &mut s,
-                    model::purpose(p),
+                    model::purpose(p, wp3),
                     Text::bytes(p.allocated).as_str(),
                     128 + i as u16,
                     false,
                 )?;
             }
-            if dev == 2 && model::reference_layout(parts) {
-                value(b, lv, &mut s, "Unpartitioned tail", model::LOGICAL_TAIL)?;
+            if let Some(reference) =
+                model::capacity_reference(parts).filter(|r| dev == 2 && r.tail > 0)
+            {
+                value(b, lv, &mut s, "Unpartitioned tail", reference.tail)?;
                 note(
                     b,
                     lv,
@@ -991,11 +1074,89 @@ pub fn render(
                 )?;
             }
         }
+        Page::Recordings => {
+            match inv.recording {
+                Ok(v) => {
+                    capacity_summary(
+                        b,
+                        lv,
+                        s.root,
+                        v.free,
+                        v.total,
+                        &[v.total - v.free, 0, 0, 0, v.free],
+                        156,
+                    )?;
+                }
+                Err(-95) | Err(-22) => note(
+                    b,
+                    lv,
+                    s.root,
+                    "Live recording usage needs an updated App Loader.",
+                )?,
+                Err(_) => note(
+                    b,
+                    lv,
+                    s.root,
+                    "Recording usage is unavailable. Refresh to try again.",
+                )?,
+            }
+            if let Some(i) = parts
+                .iter()
+                .position(|p| p.device == 2 && p.file_id == 15 && p.name() == "res_f")
+            {
+                if inv.recording.is_err() {
+                    value(b, lv, &mut s, "Reserved capacity", parts[i].allocated)?;
+                }
+                row(
+                    b,
+                    lv,
+                    &mut s,
+                    "Storage layout",
+                    "Partition & reservation",
+                    128 + i as u16,
+                    true,
+                )?;
+            }
+        }
         Page::Partition(i) => {
             let p = &parts[i as usize];
-            note(b, lv, s.root, model::purpose(p))?;
+            note(b, lv, s.root, model::description(p, wp3))?;
             value(b, lv, &mut s, "Reserved capacity", p.allocated)?;
             row(b, lv, &mut s, "Partition name", p.name(), 0, false)?;
+            row(
+                b,
+                lv,
+                &mut s,
+                "Address space",
+                if p.device == 2 { "Logical NAND" } else { "NOR" },
+                0,
+                false,
+            )?;
+            if p.device == 2 && p.file_id == 15 && p.name() == "res_f" {
+                row(b, lv, &mut s, "Mount", "/NAND2:", 0, false)?;
+                match inv.recording {
+                    Ok(v) => {
+                        value(b, lv, &mut s, "Usable space", v.total)?;
+                        value(b, lv, &mut s, "Used", v.total - v.free)?;
+                        value(b, lv, &mut s, "Free", v.free)?;
+                    }
+                    Err(-95) | Err(-22) => note(
+                        b,
+                        lv,
+                        s.root,
+                        "Live recording usage needs an updated App Loader.",
+                    )?,
+                    Err(_) => note(
+                        b,
+                        lv,
+                        s.root,
+                        "Recording usage is unavailable. Refresh to try again.",
+                    )?,
+                }
+            }
+            if !model::record_areas(parts, p).is_empty() {
+                row(b, lv, &mut s, "Record areas", "15 groups", 158, false)?;
+            }
             let mut t = Text::new();
             let _ = write!(t, "0x{:08X}", p.offset);
             row(b, lv, &mut s, "Device offset", t.as_str(), 0, false)?;
@@ -1005,6 +1166,79 @@ pub fn render(
                 s.root,
                 "Reserved capacity does not report how many bytes are in use.",
             )?;
+        }
+        Page::RecordAreas(part, page) => {
+            let areas = parts
+                .get(part as usize)
+                .map_or(&[][..], |p| model::record_areas(parts, p));
+            if areas.is_empty() {
+                note(
+                    b,
+                    lv,
+                    s.root,
+                    "Record layout is not verified for this device.",
+                )?;
+            } else {
+                note(b, lv, s.root, "Stock format, not live usage.")?;
+                value(b, lv, &mut s, "Configured areas", 0x1e0000)?;
+                value(b, lv, &mut s, "Outside this table", 0x20000)?;
+                let start = usize::from(page.min(3)) * 4;
+                for (i, area) in areas.iter().enumerate().skip(start).take(4) {
+                    row(
+                        b,
+                        lv,
+                        &mut s,
+                        area.name,
+                        Text::bytes(area.bytes).as_str(),
+                        160 + i as u16,
+                        false,
+                    )?;
+                }
+                if start > 0 {
+                    row(b, lv, &mut s, "Previous", "", 201, false)?;
+                }
+                if start + 4 < areas.len() {
+                    row(b, lv, &mut s, "Next", "", 200, false)?;
+                }
+            }
+        }
+        Page::RecordArea(part, i) => {
+            let areas = parts
+                .get(part as usize)
+                .map_or(&[][..], |p| model::record_areas(parts, p));
+            if let Some(area) = areas.get(i as usize) {
+                note(b, lv, s.root, area.name)?;
+                value(b, lv, &mut s, "Group capacity", area.bytes)?;
+                value(b, lv, &mut s, "Slot size", area.stride)?;
+                let mut slots = Text::new();
+                let _ = write!(slots, "{} reserved", area.slots);
+                row(b, lv, &mut s, "Slots", slots.as_str(), 0, false)?;
+                value(b, lv, &mut s, "Object size", area.object_bytes)?;
+                let mut offset = Text::new();
+                let _ = write!(offset, "0x{:06X}", area.offset);
+                row(
+                    b,
+                    lv,
+                    &mut s,
+                    "Offset in records",
+                    offset.as_str(),
+                    0,
+                    false,
+                )?;
+                note(
+                    b,
+                    lv,
+                    s.root,
+                    "Slots show the stock format, not records in use. Personal contents are not read.",
+                )?;
+            } else {
+                note(
+                    b,
+                    lv,
+                    s.root,
+                    "Record layout is not verified for this device.",
+                )?;
+            }
         }
         Page::Accounting => {
             if let Some(f) = fs {

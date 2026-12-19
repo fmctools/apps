@@ -52,6 +52,7 @@ pub struct Inventory {
     pub files: [File; 96],
     pub count: usize,
     pub apps: [App; 16],
+    pub recording: Result<cmf_wp2_app::storage::Volume, i32>,
     pub ready: bool,
     pub partial: bool,
     pub error: i32,
@@ -62,6 +63,7 @@ impl Inventory {
             files: [EMPTY_FILE; 96],
             count: 0,
             apps: [EMPTY_APP; 16],
+            recording: Err(-95),
             ready: false,
             partial: false,
             error: 0,
@@ -126,6 +128,17 @@ impl Inventory {
             }
             self.apps[i as usize] = a;
         }
+    }
+    pub fn load_recording(
+        &mut self,
+        storage: &Storage<'_>,
+        parts: &[cmf_wp2_app::storage::Partition],
+    ) {
+        self.recording = parts
+            .iter()
+            .position(|p| p.device == 2 && p.file_id == 15 && p.name() == "res_f")
+            .ok_or(-2)
+            .and_then(|i| storage.volume(i as u8));
     }
     pub fn sum(&self, cat: Category) -> u32 {
         self.files[..self.count]
