@@ -1,0 +1,13 @@
+[package]
+name = "cmfx-kit"
+description = "What the CMFX apps (apps/cmfx-*) use from a newer cmf-watch-sdk than the pinned one: the rotary dial keyboard, voice typing, key repeat, picture RLE, and the loader's newer switches (each -22 on an older loader)"
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+[lib]
+bench = false
+
+[dependencies]
+cmf-wp2-app = { path = "../../.sdk/wp2-apps/sdk/cmf-wp2-app" }
+cmf-wp2-ui = { path = "../../.sdk/wp2-apps/sdk/cmf-wp2-ui" }
