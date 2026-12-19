@@ -1,9 +1,19 @@
 //! What the screen shows and what a turn, a press or the phone changes. No watch calls here: host-tested.
 
-use cmf_wp2_app::accent::{COLORS, FOLLOW_FACE, STOCK, Setting, Source};
+use cmf_wp2_app::accent::{COLORS, CUSTOM, FOLLOW_FACE, STOCK, Setting, Source, parse_hex, rgb565, rgb888};
 
-/// Choices on the crown: Follow face, then every color.
+/// Choices on the crown: Follow face, then every color, then Custom once the phone has set one.
 pub const CHOICES: usize = COLORS.len() + 1;
+pub const MOST: usize = CHOICES + 1;
+
+/// What a phone value asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    /// Follow face or a palette color.
+    Choice(u8),
+    /// The user's own color, RGB565.
+    Rgb(u16),
+}
 /// The longest phone value kept to tell a new one from the last.
 pub const PHONE_MAX: usize = 24;
 /// Save blob: version, the phone value last applied (length, bytes).
@@ -23,13 +33,29 @@ pub struct Model {
 
 impl Model {
     pub fn new(now: Setting) -> Model {
-        Model { at: now.choice.min(COLORS.len() as u8), now, phone: [0; PHONE_MAX], phone_len: 0 }
+        let at = if now.choice == CUSTOM { CUSTOM } else { now.choice.min(COLORS.len() as u8) };
+        Model { at, now, phone: [0; PHONE_MAX], phone_len: 0 }
+    }
+
+    /// Stops on the crown: Custom only while the watch has a custom color saved.
+    pub fn stops(&self) -> usize {
+        if self.now.custom.is_some() { MOST } else { CHOICES }
+    }
+
+    /// The choice at stop `i`.
+    pub fn choice(i: usize) -> u8 {
+        if i == CHOICES { CUSTOM } else { i as u8 }
+    }
+
+    /// The stop of the choice under the crown.
+    pub fn stop(&self) -> usize {
+        if self.at == CUSTOM { CHOICES } else { usize::from(self.at) }
     }
 
     /// Crown: a step per detent, round the list both ways.
     pub fn turn(&mut self, delta: i32) {
-        let n = CHOICES as i32;
-        self.at = (i32::from(self.at) + delta).rem_euclid(n) as u8;
+        let n = self.stops() as i32;
+        self.at = Model::choice((self.stop() as i32 + delta).rem_euclid(n) as usize);
     }
 
     /// Name of the choice under the crown.
@@ -37,11 +63,18 @@ impl Model {
         name(self.at)
     }
 
+    /// The custom color as `#RRGGBB` when Custom is under the crown.
+    pub fn hex(&self) -> Option<[u8; 7]> {
+        let c = self.now.custom.filter(|_| self.at == CUSTOM)?;
+        Some(hex(rgb888(c)))
+    }
+
     /// The color to preview: the face's for Follow face (the stock accent when nobody knows it).
     pub fn preview(&self) -> u16 {
         match self.at {
             FOLLOW_FACE if self.now.face_rgb != 0 => self.now.face_rgb,
             FOLLOW_FACE => STOCK,
+            CUSTOM => self.now.custom.unwrap_or(STOCK),
             c => COLORS[usize::from(c) - 1].1,
         }
     }
@@ -56,18 +89,21 @@ impl Model {
         self.at == FOLLOW_FACE && self.now.face_rgb == 0
     }
 
-    /// A value from the phone (key `accent`). `Some(choice)` when it is new and names a choice; the caller sets it.
-    /// A value seen before does nothing, so a later pick on the watch is kept.
-    pub fn from_phone(&mut self, value: &[u8]) -> Option<u8> {
+    /// A value from the phone (key `accent`). `Some(wish)` when it is new and names a choice or a color; the caller
+    /// sets it. A value seen before does nothing, so a later pick on the watch is kept.
+    pub fn from_phone(&mut self, value: &[u8]) -> Option<Wish> {
         let v = &value[..value.len().min(PHONE_MAX)];
         if v == &self.phone[..usize::from(self.phone_len)] {
             return None;
         }
-        let choice = parse(v)?;
+        let wish = parse(v)?;
         self.phone[..v.len()].copy_from_slice(v);
         self.phone_len = v.len() as u8;
-        self.at = choice;
-        Some(choice)
+        self.at = match wish {
+            Wish::Choice(c) => c,
+            Wish::Rgb(_) => CUSTOM,
+        };
+        Some(wish)
     }
 
     pub fn save(&self, out: &mut [u8; BLOB_MAX]) -> usize {
@@ -92,21 +128,41 @@ impl Model {
 pub fn name(choice: u8) -> &'static str {
     match choice {
         FOLLOW_FACE => "Follow face",
+        CUSTOM => "Custom",
         c => COLORS.get(usize::from(c) - 1).map_or("", |c| c.0),
     }
 }
 
-/// A phone value: a color's name, "Follow face" or "face" (any case, spaces around ignored), or its number 0..=8.
-pub fn parse(value: &[u8]) -> Option<u8> {
+/// `#RRGGBB` in capitals.
+pub fn hex(rgb: u32) -> [u8; 7] {
+    const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = *b"#000000";
+    for i in 0..6 {
+        out[6 - i] = DIGITS[(rgb >> (4 * i) & 0xF) as usize];
+    }
+    out
+}
+
+/// A phone value: a color's name, "Follow face" or "face" (any case, spaces around ignored), its number 0..=8, or
+/// a hex color: `#22CFE0`, `#2CE`, or six digits without the `#`.
+pub fn parse(value: &[u8]) -> Option<Wish> {
     let v = value.trim_ascii();
     if v.eq_ignore_ascii_case(b"follow face") || v.eq_ignore_ascii_case(b"face") {
-        return Some(FOLLOW_FACE);
+        return Some(Wish::Choice(FOLLOW_FACE));
     }
     if let [d @ b'0'..=b'9'] = v {
         let n = d - b'0';
-        return (usize::from(n) < CHOICES).then_some(n);
+        return (usize::from(n) < CHOICES).then_some(Wish::Choice(n));
     }
-    COLORS.iter().position(|c| c.0.as_bytes().eq_ignore_ascii_case(v)).map(|i| i as u8 + 1)
+    if let Some(i) = COLORS.iter().position(|c| c.0.as_bytes().eq_ignore_ascii_case(v)) {
+        return Some(Wish::Choice(i as u8 + 1));
+    }
+    // a bare hex value has all six digits, so a name or a number never reads as one
+    if v.first() == Some(&b'#') || v.len() == 6 {
+        let rgb = parse_hex(core::str::from_utf8(v).ok()?)?;
+        return Some(Wish::Rgb(rgb565(rgb)));
+    }
+    None
 }
 
 /// What the screen says under the name: whether it is the watch's choice, and where Follow face takes its color.
@@ -129,7 +185,25 @@ mod tests {
             (0, _) => Source::Face,
             _ => Source::User,
         };
-        Setting { choice, source, rgb: 0, count: 8, model: 1, face_color: 1, face_rgb }
+        Setting { choice, source, rgb: 0, count: 8, model: 1, face_color: 1, face_rgb, custom: None }
+    }
+
+    #[test]
+    fn custom_joins_the_crown_once_saved() {
+        let mut m = Model::new(setting(8, 0));
+        m.turn(1);
+        assert_eq!(m.at, FOLLOW_FACE);
+        let mut own = setting(CUSTOM, 0);
+        own.custom = Some(0x8010);
+        let mut m = Model::new(own);
+        assert_eq!((m.at, m.name(), m.preview(), m.current()), (CUSTOM, "Custom", 0x8010, true));
+        assert_eq!(&m.hex().unwrap(), b"#840084");
+        m.turn(1);
+        assert_eq!((m.at, m.hex()), (FOLLOW_FACE, None));
+        m.turn(-2);
+        assert_eq!(m.at, 8);
+        m.turn(1);
+        assert_eq!(m.at, CUSTOM);
     }
 
     #[test]
@@ -159,26 +233,36 @@ mod tests {
 
     #[test]
     fn reads_phone_values() {
-        assert_eq!(parse(b"Teal"), Some(5));
-        assert_eq!(parse(b"  violet\n"), Some(7));
-        assert_eq!(parse(b"Follow Face"), Some(0));
-        assert_eq!(parse(b"face"), Some(0));
-        assert_eq!(parse(b"8"), Some(8));
+        use Wish::*;
+        assert_eq!(parse(b"Teal"), Some(Choice(5)));
+        assert_eq!(parse(b"  violet\n"), Some(Choice(7)));
+        assert_eq!(parse(b"Follow Face"), Some(Choice(0)));
+        assert_eq!(parse(b"face"), Some(Choice(0)));
+        assert_eq!(parse(b"8"), Some(Choice(8)));
         assert_eq!(parse(b"9"), None);
         assert_eq!(parse(b"Magenta"), None);
         assert_eq!(parse(b""), None);
+        assert_eq!(parse(b"#22CFE0"), Some(Rgb(0x267C)));
+        assert_eq!(parse(b"22cfe0"), Some(Rgb(0x267C)));
+        assert_eq!(parse(b"#FFF"), Some(Rgb(0xFFFF)));
+        assert_eq!(parse(b"#12345"), None);
+        assert_eq!(parse(b"123"), None);
+        assert_eq!(parse(b"Violet!"), None);
+        assert_eq!(&hex(0x22CFE0), b"#22CFE0");
     }
 
     #[test]
     fn a_phone_value_applies_once() {
         let mut m = Model::new(setting(0, 0));
-        assert_eq!(m.from_phone(b"Blue"), Some(6));
+        assert_eq!(m.from_phone(b"Blue"), Some(Wish::Choice(6)));
         assert_eq!(m.at, 6);
         // the user picks on the watch; the same phone value again changes nothing
         m.at = 2;
         assert_eq!(m.from_phone(b"Blue"), None);
         assert_eq!(m.from_phone(b"Nonsense"), None);
-        assert_eq!(m.from_phone(b"Green"), Some(4));
+        assert_eq!(m.from_phone(b"Green"), Some(Wish::Choice(4)));
+        assert_eq!(m.from_phone(b"#800080"), Some(Wish::Rgb(0x8010)));
+        assert_eq!(m.at, CUSTOM);
     }
 
     #[test]
@@ -193,6 +277,6 @@ mod tests {
         // a damaged blob is ignored
         let mut fresh = Model::new(setting(0, 0));
         fresh.load(&[1, 200, 1]);
-        assert_eq!(fresh.from_phone(b"Pink"), Some(8));
+        assert_eq!(fresh.from_phone(b"Pink"), Some(Wish::Choice(8)));
     }
 }

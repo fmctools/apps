@@ -1,7 +1,7 @@
 //! One screen: the title in the color under the crown, a big swatch of it, its name, and a dot per choice.
 
-use crate::model::{CHOICES, Model, name, note};
-use cmf_wp2_app::accent::{COLORS, STOCK};
+use crate::model::{Model, name, note};
+use cmf_wp2_app::accent::{COLORS, CUSTOM, STOCK};
 use cmf_wp2_ui::color::{BLACK, Rgb, WHITE};
 use cmf_wp2_ui::{C, SIZE, Surface, draw, font};
 
@@ -20,6 +20,7 @@ fn dot_color(m: &Model, i: u8) -> Rgb {
     match i {
         0 if m.now.face_rgb != 0 => Rgb::from565(m.now.face_rgb),
         0 => Rgb::from565(STOCK),
+        CUSTOM => Rgb::from565(m.now.custom.unwrap_or(STOCK)),
         c => Rgb::from565(COLORS[usize::from(c) - 1].1),
     }
 }
@@ -39,11 +40,22 @@ pub fn frame(s: &mut impl Surface, m: &Model) {
         // Follow face: a ring inside the swatch, the face's own color around a black middle
         draw::disc(s, C, SWATCH_Y, SWATCH_R - 22, BLACK, rgb);
     }
-    font::centre(s, C, NAME_Y, name(m.at), WHITE.rgb565());
+    match m.hex() {
+        // "Custom #RRGGBB"
+        Some(h) => {
+            let mut line = [0u8; 14];
+            line[..7].copy_from_slice(b"Custom ");
+            line[7..].copy_from_slice(&h);
+            font::centre(s, C, NAME_Y, core::str::from_utf8(&line).unwrap_or("Custom"), WHITE.rgb565());
+        }
+        None => font::centre(s, C, NAME_Y, name(m.at), WHITE.rgb565()),
+    }
     font::centre(s, C, NOTE_Y, note(m), DIM.rgb565());
-    let left = C - PITCH * (CHOICES as i32 - 1) / 2;
-    for i in 0..CHOICES as u8 {
-        let x = left + PITCH * i32::from(i);
+    let stops = m.stops();
+    let left = C - PITCH * (stops as i32 - 1) / 2;
+    for stop in 0..stops {
+        let i = Model::choice(stop);
+        let x = left + PITCH * stop as i32;
         if i == m.at {
             draw::disc(s, x, DOTS_Y, DOT_R + 4, WHITE, BLACK);
             draw::disc(s, x, DOTS_Y, DOT_R + 1, BLACK, WHITE);
@@ -85,10 +97,19 @@ mod tests {
 
     #[test]
     fn every_choice_fits() {
-        let now = Setting { choice: 3, source: Source::User, rgb: 0, count: 8, model: 0, face_color: 0, face_rgb: 0 };
-        for at in 0..CHOICES as u8 {
-            let mut m = Model::new(now);
-            m.at = at;
+        let now = Setting {
+            choice: 3,
+            source: Source::User,
+            rgb: 0,
+            count: 8,
+            model: 0,
+            face_color: 0,
+            face_rgb: 0,
+            custom: Some(0xFFFF),
+        };
+        let mut m = Model::new(now);
+        for _ in 0..m.stops() {
+            m.turn(1);
             stays_on_screen(|fb| frame(fb, &m));
         }
         stays_on_screen(|fb| older(fb));

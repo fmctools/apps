@@ -1,5 +1,5 @@
-//! Accent: one accent color for the whole watch. The crown turns through Follow face and the eight colors with a
-//! live preview; a crown press (or a tap) sets the one shown, a right swipe leaves. The loader keeps the choice on
+//! Accent: one accent color for the whole watch. The crown turns through Follow face, the eight colors and the
+//! phone's own color (Custom, once set) with a live preview; a crown press (or a tap) sets the one shown, a right swipe leaves. The loader keeps the choice on
 //! NAND and every app reads it with `cmf_wp2_app::accent`. The phone sets it too: key `accent` in this app's
 //! storage in FMC Companion, applied the next time the app opens.
 #![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
@@ -16,7 +16,7 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
-    use crate::model::{BLOB_MAX, Model};
+    use crate::model::{BLOB_MAX, Model, Wish};
     use crate::phone::Fetch;
     use crate::view;
     use cmf_wp2_app::accent::Accent;
@@ -80,12 +80,13 @@ mod device {
             }
             let wait = if paused { u32::MAX } else { fetch.wait(now).min(motor.wait().unwrap_or(u32::MAX)) };
             let Some(e) = api.event(wait) else { continue };
-            let set = match e.kind {
+            // a palette choice, or the phone's own color
+            let set: Option<Wish> = match e.kind {
                 BUTTON if e.x == FROM_SWIPE => {
                     motor.off();
                     return 0;
                 }
-                BUTTON | TOUCH_DOWN if !paused => true,
+                BUTTON | TOUCH_DOWN if !paused => Some(Wish::Choice(m.at)),
                 BUTTON => {
                     motor.off();
                     return 0;
@@ -93,7 +94,7 @@ mod device {
                 PAUSE => {
                     motor.off();
                     paused = true;
-                    false
+                    None
                 }
                 RESUME => {
                     paused = false;
@@ -102,7 +103,7 @@ mod device {
                     }
                     fetch.start(api.now());
                     draw(api, &m);
-                    false
+                    None
                 }
                 MESSAGE => {
                     let mut buf = [0u8; MSG_MAX];
@@ -115,20 +116,28 @@ mod device {
                     if from_phone.is_some() {
                         save(api, &m);
                     }
-                    from_phone.is_some()
+                    from_phone
                 }
                 CROWN if !paused => {
                     m.turn(i32::from(e.delta).signum());
                     motor.play(TICK);
                     draw(api, &m);
-                    false
+                    None
                 }
-                _ => false,
+                _ => None,
             };
-            if set {
-                if let Ok(s) = accent.set(m.at) {
-                    m.now = s;
-                    motor.play(DONE);
+            if let Some(wish) = set {
+                let done = match wish {
+                    Wish::Choice(c) => accent.set(c),
+                    Wish::Rgb(c) => accent.set_rgb(c),
+                };
+                match done {
+                    Ok(s) => {
+                        m.now = s;
+                        motor.play(DONE);
+                    }
+                    // the first loader with the setting has no custom color: stay on what the watch has
+                    Err(_) => m.at = Model::new(m.now).at,
                 }
                 draw(api, &m);
             }

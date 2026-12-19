@@ -9,12 +9,16 @@ The choices are Follow face and eight colors: Orange (the watch's own), Red, Amb
 Pink. Each reads at least as clearly on black as the watch's own orange. Follow face is the default and uses the
 color you picked in the watch face's editor, when the watch knows that face's colors.
 
-You can also pick from your phone. On the Accent page in FMC Companion's Apps tab, tap a color. The watch takes it
-the next time Accent opens. A color you pick on the watch after that stays until you change it again.
+Any other color comes from your phone as a hex value, like `#22CFE0`. It shows up as Custom, the last stop on the
+crown, and stays there when you switch to another color.
+
+You can also pick from your phone. On the Accent page in FMC Companion's Apps tab, tap a color, or set your own
+with the color picker or a hex value. The page shows the color as the watch will draw it and how well it reads on
+black. The watch takes it the next time Accent opens. A color you pick on the watch after that stays until you change it again.
 
 ## Requirements
 
 - The [App Loader](/firmware) of 2026-12-18 or later, which keeps the setting. An older App Loader shows a note
-  instead.
+  instead. A custom color needs a loader with accent setting version 2; the first one keeps the palette only.
 - Picking from the phone needs **FMC Companion** with the Accent page (iOS). Without it, an `fmc://set` link with
-  `app=accent`, `key=accent` and a color's name as `value` does the same.
+  `app=accent`, `key=accent` and a color's name or a hex value as `value` does the same.
