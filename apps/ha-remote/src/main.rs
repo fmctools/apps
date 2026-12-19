@@ -33,9 +33,11 @@ mod device {
     /// A long press opens the slider page; a CLICKED landing right after it belongs to the
     /// same press and must not flip the brightness.
     const LONG_GRACE_MS: u32 = 900;
-    /// A right swipe is back, and so is dragging a card's slider to the right: a back swipe this soon after the
-    /// slider moved is the drag, not back. The crown press is always back.
+    /// A right swipe is back, and so is dragging a card's slider to the right; on the watch the swipe can come
+    /// before the slider moves at all. So a back swipe while a finger is down on a dimmer card or its slider, or
+    /// this soon after, is the drag, not back. The crown press is always back.
     const DRAG_GRACE_MS: u32 = 1000;
+    const PRESSED: i16 = 1;
     /// Percent per crown detent on the slider page.
     const CROWN_STEP: i16 = 5;
     /// The crown moves the slider at once and sends the level once it has rested this long, so the phone's
@@ -229,7 +231,8 @@ mod device {
         let mut long_at = 0u32;
         let mut long_slot = usize::MAX;
         let mut bar_at = 0u32;
-        let mut bar_moved = false;
+        let mut bar_touched = false;
+        let mut bar_held = false;
         let mut crown_at = 0u32;
         let mut crown_moved = false;
 
@@ -252,8 +255,14 @@ mod device {
             match api.event(timeout) {
                 Some(e) if e.kind == BUTTON
                     && e.x == FROM_SWIPE
-                    && bar_moved
-                    && api.now().wrapping_sub(bar_at) < DRAG_GRACE_MS => {}
+                    && bar_touched
+                    && (bar_held || api.now().wrapping_sub(bar_at) < DRAG_GRACE_MS) => {}
+                Some(e) if e.kind == LV && e.y == PRESSED => {
+                    let bar = screen.bar_slot(e.x as u16).is_some();
+                    if bar || screen.row_slot(e.x as u16).is_some_and(|i| screen.has_bar(m, i)) {
+                        (bar_at, bar_touched, bar_held) = (api.now(), true, bar);
+                    }
+                }
                 Some(e) if e.kind == BUTTON => {
                     if screen.view == View::Slider {
                         if crown_moved {
@@ -321,7 +330,7 @@ mod device {
                 Some(e) if e.kind == LV && e.y == VALUE_CHANGED => {
                     if let Some(slot) = screen.bar_slot(e.x as u16) {
                         screen.drag_bar(slot, e.delta.clamp(0, 100) as u8);
-                        (bar_at, bar_moved) = (api.now(), true);
+                        (bar_at, bar_touched) = (api.now(), true);
                         dirty = true;
                     } else if screen.is_slider(e.x as u16) {
                         let slot = screen.slider_slot as usize;
@@ -334,7 +343,7 @@ mod device {
                 }
                 Some(e) if e.kind == LV && e.y == RELEASED => {
                     if let Some(slot) = screen.bar_slot(e.x as u16) {
-                        bar_at = api.now();
+                        (bar_at, bar_held) = (api.now(), false);
                         if let Some(v) = screen.release_bar(slot) {
                             if let Some(frame) = m.brightness_frame(slot, v, seq) {
                                 send_cmd(api, m, br, frame, &mut seq);

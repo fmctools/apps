@@ -356,7 +356,7 @@ impl Screen {
             b.value(bar, button.value.min(100) as i32, false)?;
             stock::slider(b, bar)?;
             b.style(bar, Prop::BgColor, stock::INDICATOR, accent)?;
-            b.events(bar, &[Ev::ValueChanged, Ev::Released])?;
+            b.events(bar, &[Ev::Pressed, Ev::ValueChanged, Ev::Released])?;
             s.bars[i] = bar;
             Self::row_state_layout(b, row, name_label, pill, pct, inactive, bar, button)?;
         }
@@ -447,7 +447,7 @@ impl Screen {
             b.style(row, p, 0, 0)?;
         }
         b.style(row, Prop::BgColor, stock::PRESSED, stock::ROW_PRESSED)?;
-        b.events(row, &[Ev::Clicked, Ev::LongPressed])?;
+        b.events(row, &[Ev::Pressed, Ev::Clicked, Ev::LongPressed])?;
         Ok(row)
     }
 
@@ -521,6 +521,11 @@ impl Screen {
     /// True when [handle] is the slider page's slider.
     pub(crate) fn is_slider(&self, handle: u16) -> bool {
         self.view == View::Slider && self.slider.0 == handle
+    }
+
+    /// Whether card [slot] shows a brightness slider now.
+    pub(crate) fn has_bar(&self, m: &Model, slot: usize) -> bool {
+        m.buttons.get(slot).is_some_and(slider_shown)
     }
 
     /// The card whose brightness slider is [handle].
