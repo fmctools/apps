@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Accent"
+summary = "One accent color for the whole watch, or follow the watch face"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/teal.png", "shots/face.png"]
