@@ -27,6 +27,12 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`tech-news`](apps/tech-news) | The Hacker News front page: top headlines with points, comments and age, a page next to the face and a widget card (needs FMC Companion) |
 | [`word-guess`](apps/word-guess) | Guess the hidden five-letter word in six tries: a daily word, unlimited practice and statistics |
 | [`guitar-chords`](apps/guitar-chords) | Finger charts for 20 open and barre chords |
+| [`level`](apps/level) | A bubble level: flat on a surface or standing on an edge, with a buzz when level and a zero you can set |
+| [`reps`](apps/reps) | Counts squats, curls, push-ups and jumping jacks from the motion sensor, buzzes on each rep and keeps count of sets |
+| [`handwash`](apps/handwash) | A 20-second hand-washing timer: it starts when the watch feels you scrub, holds when you stop, buzzes at the end and counts the day's washes |
+| [`before-i-go`](apps/before-i-go) | A checklist for the door, keys, wallet, phone, that starts over once it is done; a built-in list until FMC Companion can edit it |
+| [`did-i-already`](apps/did-i-already) | Took meds, fed the cat, locked the door: one tap marks it done today with the time; a built-in list until FMC Companion can edit it |
+| [`workout`](apps/workout) | Heart rate with its zone color, elapsed time, and on outdoor runs distance and pace from the watch's GPS; a buzz on each zone change and a summary at the end |
 | [`wallet`](apps/wallet) | Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes on a white screen; cards come from the phone (needs FMC Companion on an iPhone) |
 
 ## Make your own app

@@ -1,7 +1,9 @@
 Control up to ten Home Assistant entities from the wrist: lights, switches, fans, plugs, anything that turns on and off. The Android companion lists every entity in your Home Assistant; you pick each control's kind, short watch name and section, and the watch shows them grouped and centered.
 
-- **Toggle rows** show a stock switch for on/off controls.
-- **Lights are one tap for 0/100 and a long press for the dimmer page**: a knob-free, text-free vertical capsule — dark track, white fill, drag or crown — the same shape as the settings volume slider. A finger drag sends its brightness after release; the phone confirms the real state back.
+- **Stock cards**, one per control, with the icon in the watch face's accent color while it is on.
+- **Tap a card to turn it on or off.** A light comes back at its last brightness.
+- **Dimmers have a brightness slider in their card**: drag left or right, the level is sent when you let go. A long press opens the full-screen dimmer page, where the crown sets the level once it stops turning.
+- **The newest command wins**: commands go out one at a time, in order, and a tap made while one is running replaces anything still waiting.
 - **Choose a Material icon for each control** in the Android app, or leave it on Auto to match the control name.
 - **Up to five favorites** live on the page next to the watch face and the widget card; everything else stays in the Apps row.
 - **Inactive** appears when Home Assistant has no data for a device (it lost power): the row greys out instead of failing, and comes back when the device does.

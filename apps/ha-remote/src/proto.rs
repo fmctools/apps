@@ -35,7 +35,6 @@ pub const ERROR: u8 = b'E';
 pub const TOGGLE: u8 = b'T';
 pub const BRIGHTNESS: u8 = b'B';
 pub const RESULT_OK: u8 = 0;
-pub const HELLO: [u8; 3] = *b"H1?";
 
 /// One persisted controls blob: `D4`, count, favorites, then ten fixed records including an icon id.
 pub const SAVE_LEN: usize = 3 + MAX_FAVORITES + MAX_BUTTONS * (6 + NAME_MAX + 1 + SECTION_MAX);
@@ -106,9 +105,12 @@ pub struct Model {
     pub pending_target: Option<bool>,
     pub pending_value: Option<u8>,
     pub pending_seq: Option<u8>,
-    /// Latest brightness the user dragged to while another command was in flight.
-    pub later: Option<(u8, u8)>,
+    /// The user's latest command while another was in flight: (slot, TOGGLE or BRIGHTNESS, on or level). Only
+    /// the newest is kept, so an older one never lands after a newer one.
+    pub later: Option<(u8, u8, u8)>,
     pub error: Option<u8>,
+    /// Why there is no link to Home Assistant, for the status row ("Set up", "Allow"...); None when linked.
+    pub note: Option<&'static str>,
 }
 
 impl Model {
@@ -123,6 +125,7 @@ impl Model {
             pending_seq: None,
             later: None,
             error: None,
+            note: None,
         }
     }
 
@@ -372,11 +375,31 @@ impl Model {
         }
     }
 
+    /// Whether slot `i` will be on once the commands sent and queued for it have run.
+    pub fn will_be_on(&self, i: usize) -> bool {
+        match self.later {
+            Some((j, TOGGLE, on)) if j as usize == i => return on == 1,
+            Some((j, _, v)) if j as usize == i => return v > 0,
+            _ => {}
+        }
+        if self.pending == Some(i as u8) {
+            if let Some(t) = self.pending_target { return t; }
+            if let Some(v) = self.pending_value { return v > 0; }
+        }
+        self.buttons[i].on
+    }
+
+    /// Starts (or queues, like [`brightness_frame`]) turning slot `i` the other way.
     pub fn toggle_frame(&mut self, i: usize, seq: u8) -> Option<[u8; 6]> {
-        if i >= MAX_BUTTONS || !self.connected || !self.buttons[i].enabled || self.pending.is_some() {
+        if i >= MAX_BUTTONS || !self.connected || !self.buttons[i].enabled {
             return None;
         }
-        let target = !self.buttons[i].on;
+        let target = !self.will_be_on(i);
+        if self.pending.is_some() {
+            self.later = Some((i as u8, TOGGLE, target as u8));
+            return None;
+        }
+        self.later = None;
         self.pending = Some(i as u8);
         self.pending_target = Some(target);
         self.pending_value = None;
@@ -394,9 +417,10 @@ impl Model {
         // Show the dragged/pressed value immediately; the phone's state confirms it.
         self.buttons[i].value = value;
         if self.pending.is_some() {
-            self.later = Some((i as u8, value));
+            self.later = Some((i as u8, BRIGHTNESS, value));
             return None;
         }
+        self.later = None;
         self.pending = Some(i as u8);
         self.pending_value = Some(value);
         self.pending_target = None;
@@ -404,12 +428,18 @@ impl Model {
         Some([b'H', b'1', BRIGHTNESS, seq, i as u8, value])
     }
 
-    /// Sends the queued drag value once the line is free again.
+    /// Sends the queued command once the line is free again.
     pub fn take_later(&mut self, seq: u8) -> Option<[u8; 6]> {
         if self.pending.is_some() { return None; }
-        let (i, v) = self.later?;
-        self.later = None;
-        self.brightness_frame(i as usize, v, seq)
+        let (i, kind, v) = self.later.take()?;
+        let i = i as usize;
+        if kind == BRIGHTNESS { return self.brightness_frame(i, v, seq); }
+        if !self.connected || !self.buttons[i].enabled { return None; }
+        self.pending = Some(i as u8);
+        self.pending_target = Some(v == 1);
+        self.pending_value = None;
+        self.pending_seq = Some(seq);
+        Some([b'H', b'1', TOGGLE, seq, i as u8, v])
     }
 
     /// A send failed or a command was rejected: drop every trace of it and show the code.
@@ -658,11 +688,33 @@ mod tests {
         assert_eq!(f, [b'H', b'1', b'B', 1, 7, 40]);
         assert_eq!(m.buttons[7].value, 40);
         assert!(m.brightness_frame(7, 80, 2).is_none());
-        assert_eq!(m.later, Some((7, 80)));
+        assert_eq!(m.later, Some((7, BRIGHTNESS, 80)));
         assert_eq!(m.apply(b"H1S\x07\x01\x19\x00"), Effect::Changed);
         let f2 = m.take_later(3).unwrap();
         assert_eq!(f2, [b'H', b'1', b'B', 3, 7, 80]);
         assert_eq!(m.buttons[7].value, 80);
+    }
+
+    #[test]
+    fn the_newest_command_wins() {
+        let mut m = ten_slots();
+        m.apply(b"H1S\x05\x01\x19\x00");
+        // 40 % goes out; 2 % waits behind it; then a tap: off replaces the 2 %, which never goes out
+        m.brightness_frame(5, 40, 1).unwrap();
+        assert!(m.brightness_frame(5, 2, 2).is_none());
+        assert!(m.toggle_frame(5, 3).is_none());
+        assert_eq!(m.later, Some((5, TOGGLE, 0)));
+        assert_eq!(m.apply(b"H1S\x05\x01\x28\x00"), Effect::Changed);
+        assert_eq!(m.take_later(4), Some([b'H', b'1', TOGGLE, 4, 5, 0]));
+        assert_eq!(m.later, None);
+        // a tap while busy is not dropped: queued, and a second tap takes it back
+        assert!(m.toggle_frame(5, 5).is_none());
+        assert_eq!(m.later, Some((5, TOGGLE, 1)));
+        assert!(m.toggle_frame(5, 6).is_none());
+        assert_eq!(m.later, Some((5, TOGGLE, 0)));
+        // a drag after the tap replaces it in turn
+        assert!(m.brightness_frame(5, 30, 7).is_none());
+        assert_eq!(m.later, Some((5, BRIGHTNESS, 30)));
     }
 
     #[test]
@@ -675,7 +727,7 @@ mod tests {
         assert_eq!(m.error, Some(2));
         m.brightness_frame(5, 60, 1).unwrap();
         m.brightness_frame(5, 75, 2); // queued
-        assert_eq!(m.later, Some((5, 75)));
+        assert_eq!(m.later, Some((5, BRIGHTNESS, 75)));
         m.cancel_pending(107);
         assert_eq!(m.pending, None);
         assert_eq!(m.later, None);

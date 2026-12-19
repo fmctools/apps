@@ -54,6 +54,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "before-i-go"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "companion-rpc",
+]
+
+[[package]]
 name = "blackjack"
 version = "0.1.0"
 dependencies = [
@@ -231,6 +240,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "did-i-already"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "companion-rpc",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -329,6 +347,16 @@ name = "ha-remote"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
+ "companion-rpc",
+ "wp2-core",
+]
+
+[[package]]
+name = "handwash"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
  "wp2-core",
 ]
 
@@ -370,6 +398,14 @@ dependencies = [
 
 [[package]]
 name = "lake-cast"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "level"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
@@ -496,6 +532,14 @@ dependencies = [
  "cmf-wp2-app 0.1.0",
  "companion-rpc",
  "wp2-core",
+]
+
+[[package]]
+name = "reps"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]
@@ -720,6 +764,14 @@ dependencies = [
 
 [[package]]
 name = "word-guess"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "workout"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",

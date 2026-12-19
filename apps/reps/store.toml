@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Reps"
+summary = "Counts squats, curls, push-ups and jumping jacks from the motion sensor and buzzes on each rep"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/counting.png", "shots/set-done.png", "shots/pick.png"]
