@@ -21,6 +21,10 @@ which fetches the pinned SDK first and puts llvm-objcopy on PATH.
   scripts/store publish NAME...   send target/<name>.wp2app, -icon.png + the listing to the store
                                   (STORE_URL, STORE_PUBLISH_TOKEN; --dry-run: the store
                                   validates and answers what would change, saves nothing)
+  scripts/store publish-emoji NAME... [--dry-run]
+                                  send emoji/<name>/ (pack.font, store.toml, README.md) to the store's emoji route;
+                                  every name is checked before the first is sent (STORE_URL, STORE_PUBLISH_TOKEN;
+                                  --dry-run as for publish). By hand: CI publishes apps/ only
 """
 import json
 import os
@@ -34,6 +38,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parent.parent
 APPS = ROOT / "apps"
 FIGOS = ROOT / "figos"  # figOS apps (README.md, "figOS apps"); the store keys both kinds by name
+EMOJI = ROOT / "emoji"
 SDK = ROOT / ".sdk/wp2-apps"
 FIGOS_SDK = ROOT / ".sdk/figos"  # figOS's tools/wasm at the Makefile's FIGOS_REV
 TARGET = ROOT / "target"
@@ -42,6 +47,7 @@ SHARED = ("crates/", "apps/Cargo.toml", "apps/Cargo.lock", "apps/.cargo/", "Make
 # key: (type, max length); the store's limits (fmc_pocketbase, migration 1754000000_store.js)
 KEYS = {"name": (str, 60), "summary": (str, 140), "version": (str, 24), "author": (str, 60),
         "screenshots": (list, 8)}
+SLUG = re.compile(r"[a-z0-9_-]{1,23}")
 VERSION = re.compile(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})")
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
 
@@ -137,10 +143,11 @@ def only_dropped_published(base, name, files):
     return old == tomllib.loads((ROOT / where(name) / "store.toml").read_text())
 
 
-def api(method, path, ok=True):
-    """JSON from the store's `path` (STORE_URL, STORE_PUBLISH_TOKEN); raises ValueError."""
+def api(method, path, args=(), ok=True):
+    """JSON from the store's `path` (STORE_URL, STORE_PUBLISH_TOKEN); raises ValueError. `args`: more curl arguments
+    (form fields for a POST)."""
     out = subprocess.run(["curl", "--silent", "--show-error", "--fail-with-body", "--retry", "2", "--request", method,
-                          "--header", "@-", f"{os.environ['STORE_URL'].rstrip('/')}{path}"],
+                          "--header", "@-", f"{os.environ['STORE_URL'].rstrip('/')}{path}", *args],
                          input=f"Authorization: Bearer {os.environ['STORE_PUBLISH_TOKEN']}\n", capture_output=True, text=True)
     if out.returncode:
         raise ValueError(f"{method} {path}: {out.stdout or out.stderr}")
@@ -201,7 +208,7 @@ def listing(name):
         raise ValueError(f"{name}: apps/{name} and figos/{name} both exist; the store's key is the name, "
                          "so a figOS app can't share a native app's name")
     folder = ROOT / where(name)
-    if not re.fullmatch(r"[a-z0-9_-]{1,23}", name):
+    if not SLUG.fullmatch(name):
         raise ValueError(f"{name}: an app name is 1-23 lowercase letters, digits, - and _")
     if not (folder / "store.toml").is_file():
         raise ValueError(f"{name}: {where(name)}/store.toml is missing")
@@ -397,8 +404,57 @@ def publish(name, dry_run):
     print(json.dumps(json.loads(out.stdout)))
 
 
+def emoji(name):
+    """The pack and listing of emoji/NAME, checked; raises ValueError. The listing's glyph count must be the pack's
+    own (its header), so the store never gets a count the pack doesn't have."""
+    folder = EMOJI / name
+    if not SLUG.fullmatch(name):
+        raise ValueError(f"{name}: an emoji name is 1-23 lowercase letters, digits, - and _")
+    for file in ("pack.font", "store.toml"):
+        if not (folder / file).is_file():
+            raise ValueError(f"emoji/{name}/{file} is missing")
+    meta = tomllib.loads((folder / "store.toml").read_text())
+    for key in ("name", "summary", "version", "author", "licence"):
+        if not isinstance(meta.get(key), str) or not meta[key].strip():
+            raise ValueError(f"emoji/{name}/store.toml: {key} is required")
+    if type(meta.get("glyphs")) is not int or not 1 <= meta["glyphs"] <= 1024:
+        raise ValueError(f"emoji/{name}/store.toml: glyphs must be an integer from 1 to 1024")
+    if type(meta.get("stub")) is not int or meta["stub"] < 15:
+        raise ValueError(f"emoji/{name}/store.toml: stub must be an integer, 15 or newer")
+    header = (folder / "pack.font").read_bytes()[:8]
+    if len(header) < 8 or header[:4] != bytes(4):
+        raise ValueError(f"emoji/{name}/pack.font must start with a zero u32")
+    count = int.from_bytes(header[4:], "little")
+    if count != meta["glyphs"]:
+        raise ValueError(f"emoji/{name}: store.toml says {meta['glyphs']} glyphs, the pack has {count}")
+    return meta
+
+
+def publish_emoji(name, dry_run):
+    """Send emoji/NAME to the store's emoji route; prints the store's answer."""
+    meta = emoji(name)
+    repo = os.environ.get("GITHUB_REPOSITORY", "fmctools/apps")
+    readme = EMOJI / name / "README.md"
+    fields = {
+        "slug": name, "name": meta["name"], "summary": meta["summary"],
+        "description": readme.read_text() if readme.exists() else "",
+        "version": meta["version"], "author": meta["author"], "licence": meta["licence"],
+        "glyphs": str(meta["glyphs"]), "stub": str(meta["stub"]),
+        "source": f"https://github.com/{repo}/tree/main/emoji/{name}",
+        "dry": "1" if dry_run else "",
+    }
+    args = ["--form", f"pack=@{EMOJI / name / 'pack.font'}"]
+    for key, value in fields.items():
+        args += ["--form-string", f"{key}={value}"]
+    try:
+        print(json.dumps(api("POST", "/api/store/emoji", args)))
+    except ValueError as error:
+        raise ValueError(f"emoji/{name}: {error}") from None
+
+
 def main(argv):
-    if not argv or argv[0] not in ("changed", "bumps", "owns", "released", "prune", "check", "build", "publish"):
+    if not argv or argv[0] not in ("changed", "bumps", "owns", "released", "prune", "check", "build", "publish",
+                                   "publish-emoji"):
         raise SystemExit(__doc__)
     command, rest = argv[0], argv[1:]
     try:
@@ -421,6 +477,14 @@ def main(argv):
         elif command == "build":
             for name in rest:
                 build(name)
+        elif command == "publish-emoji":
+            names = [a for a in rest if a != "--dry-run"]
+            if not names:
+                raise ValueError("publish-emoji needs at least one NAME")
+            for name in names:  # every listing is checked before the first request
+                emoji(name)
+            for name in names:
+                publish_emoji(name, "--dry-run" in rest)
         else:
             dry_run = "--dry-run" in rest
             for name in (a for a in rest if a != "--dry-run"):
