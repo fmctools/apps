@@ -1,0 +1,7 @@
+name = "Twemoji"
+summary = "Colour emoji for the stock notifications, from Twemoji (519 glyphs)"
+version = "16.0.1"
+author = "Twitter, Inc. and other Twemoji contributors"
+licence = "Graphics CC-BY 4.0 (Twemoji 16.0.1). Attribution: Twemoji by Twitter, Inc. and other contributors, https://github.com/jdecked/twemoji"
+glyphs = 519
+stub = 15
