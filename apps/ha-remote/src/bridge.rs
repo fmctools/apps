@@ -28,6 +28,9 @@ pub const BODY_MAX: usize = 2048;
 pub const REFRESH_MS: u32 = 15_000;
 /// After a command: Home Assistant has the new state by the time the service call answers.
 pub const AFTER_COMMAND_MS: u32 = 300;
+/// How long a service call may take before the watch counts it lost: the phone answers within 8 s (miniapp-rpc),
+/// and a reply that comes later than the 3 s a read waits still ran. Giving up sooner drops the user's next command.
+pub const COMMAND_WAIT_MS: u32 = 8_000;
 /// No address yet, or the phone asks the user to allow the host: look again this often.
 pub const AGAIN_MS: u32 = 5_000;
 /// The longest wait between two tries while the phone is silent.
@@ -288,6 +291,9 @@ impl Bridge {
             if matches!(self.op, Op::Command { .. }) {
                 self.op = Op::Fetch;
             }
+        }
+        if matches!(self.op, Op::Command { .. }) {
+            self.call.after(now, COMMAND_WAIT_MS);
         }
         self.body.clear();
         match self.op {
@@ -671,6 +677,24 @@ mod tests {
             feed(&mut b, http(id, 200, b"[]"), t, &mut m);
         }
         assert!(m.buttons[1].on && m.buttons[1].value == 100);
+
+        // a slow phone: a service call is not given up after a read's 3 s, so a tap behind it is not dropped
+        let t = t + 60_000;
+        b.poll(t, &mut m);
+        assert!(b.command(m.toggle_frame(1, 20).unwrap(), t, &m));
+        let (id, _, _) = request(&mut b, t, &mut m);
+        assert!(m.toggle_frame(1, 21).is_none(), "queued behind the open call");
+        assert!(b.poll(t + rpc::RETRY_MS + 1_000, &mut m).is_none());
+        assert!(m.pending.is_some() && m.later.is_some() && m.connected);
+        feed(&mut b, http(id, 200, b"[]"), t + 6_000, &mut m);
+        assert!(m.pending.is_none() && !m.buttons[1].on);
+        assert_eq!(m.take_later(22), Some([b'H', b'1', proto::TOGGLE, 22, 1, 1]));
+        // and one the phone never answers is given up after COMMAND_WAIT_MS
+        let t = t + 7_000;
+        assert!(b.command([b'H', b'1', proto::TOGGLE, 22, 1, 1], t, &m));
+        request(&mut b, t, &mut m);
+        assert!(b.poll(t + COMMAND_WAIT_MS + 1, &mut m).is_some());
+        assert!(m.pending.is_none() && !m.connected);
     }
 
     #[test]
@@ -735,7 +759,8 @@ mod tests {
         let frame = m.toggle_frame(0, 1).unwrap();
         assert!(b.command(frame, 100, &m));
         request(&mut b, 100, &mut m);
-        assert!(b.poll(100 + rpc::RETRY_MS, &mut m).is_some());
+        assert!(b.poll(100 + rpc::RETRY_MS, &mut m).is_none(), "a service call gets the phone's 8 s");
+        assert!(b.poll(100 + COMMAND_WAIT_MS, &mut m).is_some());
         assert!(m.pending.is_none() && m.error == Some(2) && m.note == Some(note::OFFLINE));
     }
 }

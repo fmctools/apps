@@ -136,9 +136,8 @@ fn glyph_for(button: &Button) -> Glyph {
 
 fn write_label<'a>(m: &'a Model, i: usize, buf: &'a mut [u8; NAME_MAX + 2]) -> &'a str {
     let label = match m.buttons.get(i) { Some(b) => b.label(), None => return "Control" };
-    let prefix: &[u8] = if m.pending == Some(i as u8) {
-        b"\xe2\x80\xa6 "
-    } else if m.error.is_some() {
+    // a command in flight shows as "Busy" under the title (the watch font has no ellipsis)
+    let prefix: &[u8] = if m.error.is_some() {
         b"! "
     } else {
         b""
