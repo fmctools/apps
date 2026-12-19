@@ -19,7 +19,7 @@ mod device {
     use crate::proto::{self, Effect, MAX_BUTTONS, Model};
     use crate::screen::{Mode, Screen, View};
     use cmf_wp2_app::lv::{Batch, Lv};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, LV, MSG_MAX, PAUSE, RESUME, stock};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, FROM_SWIPE, LV, MSG_MAX, PAUSE, RESUME, stock};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -33,6 +33,9 @@ mod device {
     /// A long press opens the slider page; a CLICKED landing right after it belongs to the
     /// same press and must not flip the brightness.
     const LONG_GRACE_MS: u32 = 900;
+    /// A right swipe is back, and so is dragging a card's slider to the right: a back swipe this soon after the
+    /// slider moved is the drag, not back. The crown press is always back.
+    const DRAG_GRACE_MS: u32 = 1000;
     /// Percent per crown detent on the slider page.
     const CROWN_STEP: i16 = 5;
 
@@ -202,7 +205,13 @@ mod device {
         mode: Mode,
     ) -> i32 {
         let mut flush = |b: &mut Batch| b.submit(&lv);
-        let mut screen = match Screen::build(&mut batch, m, mode, &mut flush) {
+        // the face's accent where the watch knows it (cmf-watch-sdk docs/accent-color.md), else the stock one
+        let accent = cmf_wp2_app::accent::Accent::open(api)
+            .and_then(|a| a.face())
+            .ok()
+            .and_then(|f| f.color())
+            .map_or(cmf_wp2_app::stock::ACCENT, |(_, rgb)| rgb as i32);
+        let mut screen = match Screen::build(&mut batch, m, mode, accent, &mut flush) {
             Ok(screen) => screen,
             Err(_) => return 2,
         };
@@ -216,17 +225,23 @@ mod device {
         let br = unsafe { &mut *core::ptr::addr_of_mut!(BRIDGE) };
         let mut long_at = 0u32;
         let mut long_slot = usize::MAX;
+        let mut bar_at = 0u32;
+        let mut bar_moved = false;
 
         br.start(api.now(), m);
         loop {
             let mut timeout = 250;
             if m.pending.is_some() { timeout = 20; }
             match api.event(timeout) {
+                Some(e) if e.kind == BUTTON
+                    && e.x == FROM_SWIPE
+                    && bar_moved
+                    && api.now().wrapping_sub(bar_at) < DRAG_GRACE_MS => {}
                 Some(e) if e.kind == BUTTON => {
                     if screen.view == View::Slider {
                         // Own back: close the slider page instead of leaving the app.
                         if screen.leave(&mut batch).is_err() { return 7; }
-                        screen = match Screen::build(&mut batch, m, mode, &mut flush) {
+                        screen = match Screen::build(&mut batch, m, mode, accent, &mut flush) {
                             Ok(s) => s,
                             Err(_) => return 7,
                         };
@@ -254,19 +269,10 @@ mod device {
                     if let Some(slot) = slot {
                         if slot == long_slot && now.wrapping_sub(long_at) < LONG_GRACE_MS {
                             long_slot = usize::MAX;
-                        } else if let Some((enabled, dimmer, on, value)) =
-                            m.buttons.get(slot).map(|b| (b.enabled, b.is_dimmer(), b.on, b.value))
-                        {
-                            if enabled && dimmer {
-                                // Short press on a device: jump between 0 and 100.
-                                let target = if on && value > 0 { 0 } else { 100 };
-                                if let Some(frame) = m.brightness_frame(slot, target, seq) {
-                                    send_cmd(api, m, br, frame, &mut seq);
-                                } else if !m.connected {
-                                    m.cancel_pending(107);
-                                }
-                                dirty = true;
-                            } else if enabled {
+                        } else if let Some(enabled) = m.buttons.get(slot).map(|b| b.enabled) {
+                            // A tap turns it on or off; a dimmer comes back at its last brightness (its
+                            // slider sets the level).
+                            if enabled {
                                 if let Some(frame) = m.toggle_frame(slot, seq) {
                                     send_cmd(api, m, br, frame, &mut seq);
                                     dirty = true;
@@ -285,7 +291,7 @@ mod device {
                                 long_at = api.now();
                                 long_slot = slot;
                                 if screen.leave(&mut batch).is_err() { return 7; }
-                                screen = match Screen::build_slider(&mut batch, m, mode, &mut flush, slot) {
+                                screen = match Screen::build_slider(&mut batch, m, mode, accent, &mut flush, slot) {
                                     Ok(s) => s,
                                     Err(_) => return 7,
                                 };
@@ -295,7 +301,11 @@ mod device {
                     }
                 }
                 Some(e) if e.kind == LV && e.y == VALUE_CHANGED => {
-                    if screen.is_slider(e.x as u16) {
+                    if let Some(slot) = screen.bar_slot(e.x as u16) {
+                        screen.drag_bar(slot, e.delta.clamp(0, 100) as u8);
+                        (bar_at, bar_moved) = (api.now(), true);
+                        dirty = true;
+                    } else if screen.is_slider(e.x as u16) {
                         let slot = screen.slider_slot as usize;
                         if slot < MAX_BUTTONS {
                             let v = e.delta.clamp(0, 100) as u8;
@@ -305,7 +315,17 @@ mod device {
                     }
                 }
                 Some(e) if e.kind == LV && e.y == RELEASED => {
-                    if screen.is_slider(e.x as u16) {
+                    if let Some(slot) = screen.bar_slot(e.x as u16) {
+                        bar_at = api.now();
+                        if let Some(v) = screen.release_bar(slot) {
+                            if let Some(frame) = m.brightness_frame(slot, v, seq) {
+                                send_cmd(api, m, br, frame, &mut seq);
+                            } else if !m.connected {
+                                m.cancel_pending(107);
+                            }
+                            dirty = true;
+                        }
+                    } else if screen.is_slider(e.x as u16) {
                         let slot = screen.slider_slot as usize;
                         if let (Some(v), true) = (screen.finish_slider(), slot < MAX_BUTTONS) {
                             if let Some(frame) = m.brightness_frame(slot, v, seq) {
@@ -328,7 +348,7 @@ mod device {
                     if screen.view == View::Slider {
                         // Returning from a popup lands back on the main list.
                         if screen.leave(&mut batch).is_err() { return 7; }
-                        screen = match Screen::build(&mut batch, m, mode, &mut flush) {
+                        screen = match Screen::build(&mut batch, m, mode, accent, &mut flush) {
                             Ok(s) => s,
                             Err(_) => return 7,
                         };

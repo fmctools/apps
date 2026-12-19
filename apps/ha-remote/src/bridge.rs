@@ -60,7 +60,8 @@ pub mod note {
 enum Op {
     Url,
     Fetch,
-    Command { seq: u8, slot: u8, on: bool, value: u8 },
+    /// `level`: a brightness from the slider; else a tap's on or off (a dimmer keeps its last brightness).
+    Command { seq: u8, slot: u8, on: bool, value: u8, level: bool },
 }
 
 /// A reply body: record 0 is the head, then the body in chunks of 121 bytes, in any order.
@@ -149,6 +150,16 @@ pub struct Line<'a> {
     pub area: &'a str,
     pub name: &'a str,
     pub entity: &'a str,
+}
+
+/// The row's icon from the entity's domain; anything else gets a power symbol (from the name, unless it says
+/// lamp, light or fan).
+fn icon_for(entity: &str) -> u8 {
+    match entity.split('.').next() {
+        Some("light") => proto::ICON_LIGHT_BULB,
+        Some("fan") => proto::ICON_FAN,
+        _ => proto::ICON_AUTO,
+    }
 }
 
 fn flag(f: &[u8]) -> Option<bool> {
@@ -240,12 +251,15 @@ impl Bridge {
         if !m.connected || slot as usize >= MAX_BUTTONS || self.entity_len[slot as usize] == 0 {
             return false;
         }
-        let (on, value) = match frame[2] {
-            proto::TOGGLE => (frame[5] == 1, if frame[5] == 1 { 100 } else { 0 }),
-            proto::BRIGHTNESS => (frame[5] > 0, frame[5].min(100)),
+        let b = &m.buttons[slot as usize];
+        let (on, value, level) = match frame[2] {
+            // until the next read says, a dimmer turned on shows the level it had, or full
+            proto::TOGGLE if frame[5] == 1 => (true, if b.is_dimmer() && b.value > 0 { b.value } else { 100 }, false),
+            proto::TOGGLE => (false, 0, false),
+            proto::BRIGHTNESS => (frame[5] > 0, frame[5].min(100), true),
             _ => return false,
         };
-        self.begin(Op::Command { seq: frame[3], slot, on, value }, now, 0);
+        self.begin(Op::Command { seq: frame[3], slot, on, value, level }, now, 0);
         true
     }
 
@@ -279,7 +293,7 @@ impl Bridge {
         match self.op {
             Op::Url => rpc::storage_get(id, URL_KEY),
             Op::Fetch => self.build(id, "/api/template", TEMPLATE.as_bytes()),
-            Op::Command { slot, on, value, .. } => {
+            Op::Command { slot, on, value, level, .. } => {
                 let e = &self.entities[slot as usize][..self.entity_len[slot as usize] as usize];
                 let mut body = [0u8; ENTITY_MAX + 48];
                 let mut n = 0;
@@ -290,7 +304,7 @@ impl Bridge {
                 put(b"{\"entity_id\":\"");
                 put(e);
                 put(b"\"");
-                let dim = m.buttons[slot as usize].is_dimmer() && value > 0;
+                let dim = level && m.buttons[slot as usize].is_dimmer() && value > 0;
                 let path = if dim {
                     put(b",\"brightness_pct\":");
                     let mut d = [0u8; 3];
@@ -395,7 +409,7 @@ impl Bridge {
                     }
                 }
             }
-            Op::Command { seq, slot, on, value } => {
+            Op::Command { seq, slot, on, value, .. } => {
                 self.begin(Op::Fetch, now, AFTER_COMMAND_MS);
                 if !matches!(code, Some(200..=299)) {
                     m.apply(&[b'H', b'1', proto::ERROR, seq, if code == Some(401) { 41 } else { 1 }]);
@@ -450,7 +464,7 @@ impl Bridge {
             let b = &mut m.buttons[i];
             b.enabled = true;
             b.kind = if line.dimmer { KIND_DIMMER } else { KIND_TOGGLE };
-            b.icon = proto::ICON_AUTO;
+            b.icon = icon_for(line.entity);
             b.on = line.on;
             b.available = line.available;
             b.value = if line.dimmer { if line.on { line.brightness.max(1) } else { 0 } } else if line.on { 100 } else { 0 };
@@ -643,6 +657,20 @@ mod tests {
         assert_eq!(&p[2 + n..], br#"{"entity_id":"light.ceiling","brightness_pct":25}"#);
         feed(&mut b, answer(id, rpc::TOO_LARGE, &[]), t, &mut m);
         assert!(m.pending.is_none() && m.buttons[1].value == 25 && m.error.is_none());
+
+        // tap the dimmer: off, then on again with no brightness, so Home Assistant brings back its last one
+        for (k, path) in [(0u32, &b"turn_off"[..]), (1, b"turn_on")] {
+            let t = t + 10_000 * (k + 1);
+            b.poll(t, &mut m);
+            let frame = m.toggle_frame(1, 9 + k as u8).unwrap();
+            assert!(b.command(frame, t, &m));
+            let (id, _, p) = request(&mut b, t, &mut m);
+            let n = p[1] as usize;
+            assert!(p[2..2 + n].ends_with(&[b"/api/services/homeassistant/", path].concat()));
+            assert_eq!(&p[2 + n..], br#"{"entity_id":"light.ceiling"}"#);
+            feed(&mut b, http(id, 200, b"[]"), t, &mut m);
+        }
+        assert!(m.buttons[1].on && m.buttons[1].value == 100);
     }
 
     #[test]
