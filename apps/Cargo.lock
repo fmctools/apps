@@ -415,6 +415,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "moody-teas"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "music-controller"
 version = "0.1.0"
 dependencies = [
