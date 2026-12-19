@@ -32,8 +32,11 @@ BLE range who has the pairing secret can read them. The token does not.
 |---|---|---|
 | start, and before each retry after an error | `storage.get ha.url` | the address; none: "Set up"; not `https://`: "Bad address" |
 | start, every 15 s, 0.3 s after a tap | `POST /api/template` with `TEMPLATE` | one line per entity, about 40 bytes each |
-| tap a switch | `POST /api/services/homeassistant/turn_on` or `turn_off` | the changed states, 400-750 bytes |
-| tap a light, drag, crown | `POST /api/services/light/turn_on` with `brightness_pct` (0: `turn_off`) | the same |
+| tap a card | `POST /api/services/homeassistant/turn_on` or `turn_off` (a light keeps its last brightness) | the changed states, 400-750 bytes |
+| release a slider, crown at rest | `POST /api/services/light/turn_on` with `brightness_pct` | the same |
+
+One service call at a time: the watch waits up to 8 s for it (a read: 3 s) and keeps only the newest command made
+meanwhile.
 
 Status row: Set up, Bad address (what's stored isn't an `https://` address), Allow (allow the host in Companion), Denied, Offline (no answer or no network), Token (401/403),
 No HA (any other error), No label (no entity labelled `watch`).
