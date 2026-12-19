@@ -47,6 +47,7 @@ pub const TEMPLATE: &str = concat!(
 /// What the status row says while there is no working link.
 pub mod note {
     pub const SETUP: &str = "Set up";
+    pub const BAD_ADDRESS: &str = "Bad address";
     pub const ALLOW: &str = "Allow";
     pub const DENIED: &str = "Denied";
     pub const OFFLINE: &str = "Offline";
@@ -369,10 +370,10 @@ impl Bridge {
             Op::Url => {
                 let ok = body.starts_with(b"https://") && body.len() <= URL_MAX && core::str::from_utf8(body).is_ok();
                 if code.is_none() || !ok {
-                    m.note = Some(note::SETUP);
-                    m.connected = false;
+                    // something is stored that isn't an https:// address: say so, not "Set up"
+                    let n = if code.is_none() { note::SETUP } else { note::BAD_ADDRESS };
                     self.begin(Op::Url, now, AGAIN_MS);
-                    return Effect::Changed;
+                    return self.down(n, m);
                 }
                 self.url[..body.len()].copy_from_slice(body);
                 self.url_len = body.len();
@@ -383,8 +384,15 @@ impl Bridge {
                 self.begin(Op::Fetch, now, REFRESH_MS);
                 match code {
                     Some(200) => self.configure(body, m),
-                    Some(401) | Some(403) => self.down(note::TOKEN, m),
-                    _ => self.down(note::NO_HA, m),
+                    // the address again first: one changed on the phone counts without reopening the app
+                    Some(401) | Some(403) => {
+                        self.begin(Op::Url, now, REFRESH_MS);
+                        self.down(note::TOKEN, m)
+                    }
+                    _ => {
+                        self.begin(Op::Url, now, REFRESH_MS);
+                        self.down(note::NO_HA, m)
+                    }
                 }
             }
             Op::Command { seq, slot, on, value } => {
@@ -414,8 +422,8 @@ impl Bridge {
             rpc::BAD_REQUEST if matches!(self.op, Op::Url) => (note::SETUP, AGAIN_MS),
             _ => (note::OFFLINE, REFRESH_MS),
         };
-        let op = if matches!(self.op, Op::Url) { Op::Url } else { Op::Fetch };
-        self.begin(op, now, again);
+        // every retry reads the address first, so a fix on the phone counts without reopening the app
+        self.begin(Op::Url, now, again);
         self.down(n, m)
     }
 
@@ -646,9 +654,46 @@ mod tests {
         let (id, _, _) = request(&mut b, 0, &mut m);
         feed(&mut b, answer(id, rpc::ASK, &[]), 0, &mut m);
         assert_eq!(m.note, Some(note::ALLOW));
+        let (id, method, _) = request(&mut b, AGAIN_MS, &mut m);
+        assert_eq!(method, rpc::method::STORAGE_GET);
+        feed(&mut b, stored(id, b"https://ha.example"), AGAIN_MS, &mut m);
         let (id, _, _) = request(&mut b, AGAIN_MS, &mut m);
         feed(&mut b, http(id, 401, b"401: Unauthorized"), AGAIN_MS, &mut m);
         assert_eq!((m.note, m.connected), (Some(note::TOKEN), false));
+    }
+
+    /// The phone's answer to `storage.get`: the length, then the value.
+    fn stored(id: u8, value: &[u8]) -> Vec<Vec<u8>> {
+        let len = (value.len() as u16).to_le_bytes();
+        answer(id, rpc::OK, &[&len, value])
+    }
+
+    #[test]
+    fn something_else_stored_says_bad_address() {
+        let (mut b, mut m) = (Bridge::new(), Model::new());
+        b.start(0, &mut m);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        assert_eq!(feed(&mut b, stored(id, b"not-an-address"), 0, &mut m), Effect::Changed);
+        assert_eq!((m.note, m.connected), (Some(note::BAD_ADDRESS), false));
+        let (_, method, key) = request(&mut b, AGAIN_MS, &mut m);
+        assert_eq!((method, key.as_slice()), (rpc::method::STORAGE_GET, URL_KEY.as_bytes()));
+    }
+
+    #[test]
+    fn an_address_fixed_on_the_phone_counts_without_reopening() {
+        let (mut b, mut m) = (Bridge::new(), Model::new());
+        b.start(0, &mut m);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, stored(id, b"https://wrong.example"), 0, &mut m);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, http(id, 404, b""), 0, &mut m);
+        assert_eq!(m.note, Some(note::NO_HA));
+        let (id, method, _) = request(&mut b, REFRESH_MS, &mut m);
+        assert_eq!(method, rpc::method::STORAGE_GET);
+        feed(&mut b, stored(id, b"https://ha.example.net"), REFRESH_MS, &mut m);
+        let (_, method, p) = request(&mut b, REFRESH_MS, &mut m);
+        assert_eq!(method, rpc::method::HTTP_REQUEST);
+        assert_eq!(&p[2..2 + p[1] as usize], b"https://ha.example.net/api/template");
     }
 
     #[test]

@@ -10,13 +10,16 @@ watch calls Home Assistant's REST API itself with Companion's `http.request` (`s
    that should be on the page and the widget card (at most 5). Names come from the entity names, sections from their
    areas.
 2. **The address:** Home Assistant must be reachable over `https://` from the phone (Companion only makes HTTPS
-   requests). Open this link on the phone, or scan it as a QR code:
-   `fmc://set?app=ha-remote&key=ha.url&value=https://your-home-assistant`. Companion shows it and saves it on your
-   yes (this needs the `app-setting-link` change in FMC Companion).
+   requests). Open Home Assistant on the watch once: it asks the phone for `ha.url`, and the app's page in
+   Companion (Apps tab) then shows `ha.url` under Settings. Type the address there, for example
+   `https://your-home-assistant`. A link does the same (`fmc://set?app=ha-remote&key=ha.url&value=https://...`,
+   tapped or scanned as a QR code). The watch picks it up within a few seconds.
 3. **The token:** make a long-lived access token in Home Assistant (your profile, Security) for an **admin** user:
-   templates need admin. In Companion, open the app's page and allow the `http:<your host>` request when it asks.
-   Under that row, Headers, add `Authorization` = `Bearer <token>`. The token stays in the phone's Keychain and
-   never goes to the watch.
+   templates need admin. In Companion, allow the `http:<your host>` request when it asks, open Headers under that
+   row and tap Add Bearer Token. The token stays in the phone's Keychain and never goes to the watch. Companion
+   refuses a token typed into Settings or put in a link.
+
+Both need the settings change in FMC Companion (fmctools/companion#44); iOS only so far.
 
 ## What goes over Bluetooth
 
@@ -27,10 +30,10 @@ BLE range who has the pairing secret can read them. The token does not.
 
 | When | Request | Answer |
 |---|---|---|
-| start | `storage.get ha.url` | the address, or none: "Set up" |
+| start, and before each retry after an error | `storage.get ha.url` | the address; none: "Set up"; not `https://`: "Bad address" |
 | start, every 15 s, 0.3 s after a tap | `POST /api/template` with `TEMPLATE` | one line per entity, about 40 bytes each |
 | tap a switch | `POST /api/services/homeassistant/turn_on` or `turn_off` | the changed states, 400-750 bytes |
 | tap a light, drag, crown | `POST /api/services/light/turn_on` with `brightness_pct` (0: `turn_off`) | the same |
 
-Status row: Set up, Allow (allow the host in Companion), Denied, Offline (no answer or no network), Token (401/403),
+Status row: Set up, Bad address (what's stored isn't an `https://` address), Allow (allow the host in Companion), Denied, Offline (no answer or no network), Token (401/403),
 No HA (any other error), No label (no entity labelled `watch`).
