@@ -288,6 +288,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fall-alert"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "companion-rpc",
+]
+
+[[package]]
 name = "fmc-reader"
 version = "1.0.0"
 source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"

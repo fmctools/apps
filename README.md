@@ -33,6 +33,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`before-i-go`](apps/before-i-go) | A checklist for the door, keys, wallet, phone, that starts over once it is done; a built-in list until FMC Companion can edit it |
 | [`did-i-already`](apps/did-i-already) | Took meds, fed the cat, locked the door: one tap marks it done today with the time; a built-in list until FMC Companion can edit it |
 | [`workout`](apps/workout) | Heart rate with its zone color, elapsed time, and on outdoor runs distance and pace from the watch's GPS; a buzz on each zone change and a summary at the end |
+| [`fall-alert`](apps/fall-alert) | While open, asks "Are you OK?" after a hard fall and, with no answer, has the phone send a web request to a service you set up (needs FMC Companion; a helper, not an emergency device) |
 | [`wallet`](apps/wallet) | Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes on a white screen; cards come from the phone (needs FMC Companion on an iPhone) |
 
 ## Make your own app
