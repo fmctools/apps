@@ -1,5 +1,6 @@
 //! The board with the score at its left and the best score at its right, the New game button under it. Over the board: "No moves" when
-//! nothing can move, and the question when New game was tapped.
+//! nothing can move, and the question with Start over when New game was tapped; the button under the board then
+//! reads Keep playing, so a second tap on New game starts nothing.
 
 use crate::line::Line;
 use crate::model::{Dir, Hit, Model, value};
@@ -33,10 +34,14 @@ const BOX_X: i32 = LEFT - 9;
 const BOX_W: i32 = 4 * PITCH + 12;
 const BOX_Y: i32 = TOP + PITCH - (PITCH - CELL) / 2;
 const BOX_H: i32 = 2 * PITCH;
-const KEEP_W: i32 = 200;
-const KEEP_H: i32 = 50;
+const START_Y: i32 = BOX_Y + 66;
+const START_W: i32 = 200;
+const START_H: i32 = 50;
 
-pub fn hit(x: i32, y: i32) -> Hit {
+pub fn hit(x: i32, y: i32, m: &Model) -> Hit {
+    if m.asking && (x - C).abs() <= START_W / 2 && (START_Y - 8..START_Y + START_H + 8).contains(&y) {
+        return Hit::StartOver;
+    }
     if y >= BUTTON_TOP {
         return Hit::Button;
     }
@@ -107,11 +112,11 @@ pub fn frame(s: &mut impl Surface, m: &Model) {
     } else if m.asking {
         s.rect(BOX_X, BOX_Y, BOX_W, BOX_H, BLACK.rgb565());
         font::centre(s, C, BOX_Y + 24, "New game?", WHITE.rgb565());
-        pill(s, BOX_Y + 66, KEEP_W, KEEP_H, "Keep playing", CHIP, WHITE);
+        pill(s, START_Y, START_W, START_H, "Start over", ORANGE, BLACK);
     }
     if !m.stuck() {
         if m.asking {
-            pill(s, BUTTON_Y, BUTTON_W, BUTTON_H, "Start over", ORANGE, BLACK);
+            pill(s, BUTTON_Y, BUTTON_W, BUTTON_H, "Keep playing", CHIP, WHITE);
         } else {
             pill(s, BUTTON_Y, BUTTON_W, BUTTON_H, "New game", CHIP, WHITE);
         }
@@ -138,13 +143,22 @@ mod tests {
 
     #[test]
     fn taps_go_toward_the_side_they_are_on() {
-        assert_eq!(hit(60, MID_Y), Hit::Toward(Dir::Left));
-        assert_eq!(hit(400, MID_Y + 20), Hit::Toward(Dir::Right));
-        assert_eq!(hit(C + 10, 80), Hit::Toward(Dir::Up));
-        assert_eq!(hit(C - 10, 340), Hit::Toward(Dir::Down));
-        assert_eq!(hit(C, BUTTON_Y + BUTTON_H / 2), Hit::Button);
-        assert_eq!(hit(C, BUTTON_TOP), Hit::Button);
+        let mut m = Model::new(&mut Rng::new(2));
+        assert_eq!(hit(60, MID_Y, &m), Hit::Toward(Dir::Left));
+        assert_eq!(hit(400, MID_Y + 20, &m), Hit::Toward(Dir::Right));
+        assert_eq!(hit(C + 10, 80, &m), Hit::Toward(Dir::Up));
+        assert_eq!(hit(C - 10, 340, &m), Hit::Toward(Dir::Down));
+        assert_eq!(hit(C, BUTTON_Y + BUTTON_H / 2, &m), Hit::Button);
+        assert_eq!(hit(C, BUTTON_TOP, &m), Hit::Button);
+        assert_eq!(hit(C, START_Y + START_H / 2, &m), Hit::Toward(Dir::Down));
         assert!(TOP + 4 * PITCH - (PITCH - CELL) <= BUTTON_TOP);
+        // while it asks, Start over is in the box and the button stays the button
+        m.asking = true;
+        assert_eq!(hit(C, START_Y + START_H / 2, &m), Hit::StartOver);
+        assert_eq!(hit(C - START_W / 2, START_Y, &m), Hit::StartOver);
+        assert_eq!(hit(C, BUTTON_Y + BUTTON_H / 2, &m), Hit::Button);
+        assert_eq!(hit(C, BUTTON_TOP, &m), Hit::Button);
+        assert!(START_Y + START_H + 8 < BUTTON_TOP && START_Y + START_H <= BOX_Y + BOX_H);
     }
 
     #[test]

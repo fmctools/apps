@@ -2,6 +2,9 @@
 //! of double the value, which scores that value; then a new 2 (or now and then a 4) shows up. The last move can be
 //! taken back. The board, the score and the best score are kept across restarts.
 
+/// After the move that leaves no move, taps wait this long, so a quick extra tap does not hide the board.
+pub const HOLD_MS: u32 = 1_000;
+
 /// Tiles are stored as exponents: 0 is empty, `k` is the tile 2^k.
 pub type Board = [u8; 16];
 
@@ -94,8 +97,10 @@ pub fn stuck(board: &Board) -> bool {
 pub enum Hit {
     /// A tap toward a side of the board.
     Toward(Dir),
-    /// The New game button under the board (Start over while it asks).
+    /// The button under the board: New game, or Keep playing while it asks.
     Button,
+    /// Start over, in the question over the board.
+    StartOver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +111,7 @@ pub enum Tap {
     Joined,
     /// The move left no move after it.
     Stuck,
-    /// Nothing can move that way.
+    /// Nothing can move that way, or the board that just locked up is still showing.
     Nothing,
     /// "New game" asks before it starts over.
     Asking,
@@ -119,16 +124,20 @@ pub enum Tap {
 pub struct Model {
     pub board: Board,
     pub score: u32,
+    /// The best score of the games before this one: the score of this game counts only as it stands, so points
+    /// taken back with the crown never make it in.
     pub best: u32,
     /// The board and score before the last move.
     pub back: Option<(Board, u32)>,
     /// "New game" was tapped: Start over or Keep playing.
     pub asking: bool,
+    /// When the last move locked the board up, while taps still wait.
+    stuck_at: Option<u32>,
 }
 
 impl Model {
     pub fn new(rng: &mut Rng) -> Model {
-        let mut m = Model { board: [0; 16], score: 0, best: 0, back: None, asking: false };
+        let mut m = Model { board: [0; 16], score: 0, best: 0, back: None, asking: false, stuck_at: None };
         m.deal(rng);
         m
     }
@@ -150,6 +159,7 @@ impl Model {
         self.score = 0;
         self.back = None;
         self.asking = false;
+        self.stuck_at = None;
         self.add(rng);
         self.add(rng);
     }
@@ -163,15 +173,19 @@ impl Model {
         self.best.max(self.score)
     }
 
-    pub fn tap(&mut self, hit: Hit, rng: &mut Rng) -> Tap {
+    /// A tap at `now` (milliseconds).
+    pub fn tap(&mut self, hit: Hit, rng: &mut Rng, now: u32) -> Tap {
         if self.stuck() {
+            if self.stuck_at.is_some_and(|t| now.wrapping_sub(t) < HOLD_MS) {
+                return Tap::Nothing;
+            }
             self.best = self.best();
             self.deal(rng);
             return Tap::NewGame;
         }
         if self.asking {
             self.asking = false;
-            if hit == Hit::Button {
+            if hit == Hit::StartOver {
                 self.best = self.best();
                 self.deal(rng);
                 return Tap::NewGame;
@@ -184,6 +198,7 @@ impl Model {
                 return Tap::Asking;
             }
             Hit::Toward(dir) => dir,
+            Hit::StartOver => return Tap::Nothing,
         };
         let (next, points) = slide(&self.board, dir);
         if next == self.board {
@@ -192,9 +207,9 @@ impl Model {
         self.back = Some((self.board, self.score));
         self.board = next;
         self.score += points;
-        self.best = self.best();
         self.add(rng);
         if self.stuck() {
+            self.stuck_at = Some(now);
             Tap::Stuck
         } else if points > 0 {
             Tap::Joined
@@ -220,7 +235,7 @@ impl Model {
         out[..3].copy_from_slice(MAGIC);
         out[3..19].copy_from_slice(&self.board);
         out[19..23].copy_from_slice(&self.score.to_le_bytes());
-        out[23..27].copy_from_slice(&self.best().to_le_bytes());
+        out[23..27].copy_from_slice(&self.best.to_le_bytes());
         BLOB_LEN
     }
 
@@ -235,6 +250,7 @@ impl Model {
         self.best = u32::from_le_bytes([b[20], b[21], b[22], b[23]]);
         self.back = None;
         self.asking = false;
+        self.stuck_at = None;
     }
 }
 
@@ -298,18 +314,44 @@ mod tests {
         let mut m = Model::new(&mut rng);
         m.board = of([2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         let before = m.board;
-        assert_eq!(m.tap(Hit::Toward(Dir::Up), &mut rng), Tap::Nothing);
+        assert_eq!(m.tap(Hit::Toward(Dir::Up), &mut rng, 0), Tap::Nothing);
         assert_eq!(m.back, None);
-        assert_eq!(m.tap(Hit::Toward(Dir::Left), &mut rng), Tap::Joined);
-        assert_eq!((value(m.board[0]), m.score, m.best), (4, 4, 4));
+        assert_eq!(m.tap(Hit::Toward(Dir::Left), &mut rng, 0), Tap::Joined);
+        assert_eq!((value(m.board[0]), m.score, m.best()), (4, 4, 4));
         assert_eq!(m.board.iter().filter(|&&t| t > 0).count(), 2);
         // forward does nothing, back undoes, a second back has nothing left
         assert!(!m.turn(1));
         assert!(m.turn(-1));
         assert_eq!((m.board, m.score), (before, 0));
         assert!(!m.turn(-1));
-        // the best score stays
-        assert_eq!(m.best(), 4);
+    }
+
+    #[test]
+    fn points_taken_back_never_count_for_the_best() {
+        let mut rng = Rng::new(3);
+        let mut m = Model::new(&mut rng);
+        m.best = 50;
+        m.score = 48;
+        m.board = of([2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(m.tap(Hit::Toward(Dir::Left), &mut rng, 0), Tap::Joined);
+        assert_eq!((m.score, m.best()), (52, 52));
+        assert!(m.turn(-1));
+        assert_eq!((m.score, m.best()), (48, 50));
+        // not after a restart either
+        let mut out = [0u8; BLOB_LEN];
+        let n = m.save(&mut out);
+        let mut back = Model::new(&mut rng);
+        back.load(&out[..n]);
+        assert_eq!(back.best(), 50);
+        // nor when the game ends
+        m.board = of([2, 4, 2, 4, 4, 2, 4, 2, 2, 4, 2, 4, 4, 2, 4, 2]);
+        assert_eq!(m.tap(Hit::Toward(Dir::Up), &mut rng, 0), Tap::NewGame);
+        assert_eq!((m.score, m.best()), (0, 50));
+        // a score that stands does count, also into the next game
+        m.score = 70;
+        m.tap(Hit::Button, &mut rng, 0);
+        assert_eq!(m.tap(Hit::StartOver, &mut rng, 0), Tap::NewGame);
+        assert_eq!((m.score, m.best()), (0, 70));
     }
 
     #[test]
@@ -317,18 +359,25 @@ mod tests {
         let mut rng = Rng::new(11);
         let mut m = Model::new(&mut rng);
         m.board = of([2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        m.tap(Hit::Toward(Dir::Left), &mut rng);
+        m.tap(Hit::Toward(Dir::Left), &mut rng, 0);
         let board = m.board;
-        assert_eq!(m.tap(Hit::Button, &mut rng), Tap::Asking);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Asking);
         assert!(m.asking);
         // anywhere but the button keeps playing, without a move
-        assert_eq!(m.tap(Hit::Toward(Dir::Right), &mut rng), Tap::Kept);
+        assert_eq!(m.tap(Hit::Toward(Dir::Right), &mut rng, 0), Tap::Kept);
         assert_eq!((m.board, m.asking), (board, false));
-        m.tap(Hit::Button, &mut rng);
+        m.tap(Hit::Button, &mut rng, 0);
         assert!(m.turn(1));
         assert!(!m.asking);
-        m.tap(Hit::Button, &mut rng);
-        assert_eq!(m.tap(Hit::Button, &mut rng), Tap::NewGame);
+        // a second tap on New game lands on Keep playing
+        m.tap(Hit::Button, &mut rng, 0);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Kept);
+        assert_eq!((m.board, m.asking), (board, false));
+        // Start over only counts while it asks
+        assert_eq!(m.tap(Hit::StartOver, &mut rng, 0), Tap::Nothing);
+        assert_eq!(m.board, board);
+        m.tap(Hit::Button, &mut rng, 0);
+        assert_eq!(m.tap(Hit::StartOver, &mut rng, 0), Tap::NewGame);
         assert_eq!((m.score, m.best, m.back), (0, 4, None));
     }
 
@@ -339,15 +388,45 @@ mod tests {
         // one move left: the 2 slides left into the gap and the board locks up
         m.board = of([0, 2, 4, 2, 4, 2, 4, 2, 2, 4, 2, 4, 4, 2, 4, 2]);
         m.score = 100;
-        let t = m.tap(Hit::Toward(Dir::Left), &mut rng);
+        let t = m.tap(Hit::Toward(Dir::Left), &mut rng, 0);
         assert!(t == Tap::Stuck || t == Tap::Moved, "{t:?}");
         if t == Tap::Stuck {
             assert!(m.stuck());
-            assert_eq!(m.tap(Hit::Toward(Dir::Up), &mut rng), Tap::NewGame);
+            assert_eq!(m.tap(Hit::Toward(Dir::Up), &mut rng, HOLD_MS), Tap::NewGame);
             assert_eq!((m.score, m.best), (0, 100));
         }
         m.board = of([2, 4, 2, 4, 4, 2, 4, 2, 2, 4, 2, 4, 4, 2, 4, 2]);
-        assert_eq!(m.tap(Hit::Button, &mut rng), Tap::NewGame);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::NewGame);
+    }
+
+    #[test]
+    fn a_quick_tap_after_the_board_locks_up_keeps_it_showing() {
+        let mut rng = Rng::new(5);
+        // a full board whose last free square is filled by the new tile, so the move always locks it up
+        let start = of([0, 2, 4, 2, 4, 2, 4, 2, 2, 4, 2, 4, 4, 2, 4, 2]);
+        let mut seen = 0;
+        for seed in 1..50 {
+            let mut rng = Rng::new(seed);
+            let mut m = Model::new(&mut rng);
+            m.board = start;
+            m.score = 30;
+            let t0 = u32::MAX - 10;
+            if m.tap(Hit::Toward(Dir::Left), &mut rng, t0) != Tap::Stuck {
+                continue;
+            }
+            seen += 1;
+            let board = m.board;
+            assert_eq!(m.tap(Hit::Toward(Dir::Left), &mut rng, t0.wrapping_add(HOLD_MS - 1)), Tap::Nothing);
+            assert_eq!(m.tap(Hit::Button, &mut rng, t0.wrapping_add(300)), Tap::Nothing);
+            assert_eq!((m.board, m.score), (board, 30));
+            assert_eq!(m.tap(Hit::Toward(Dir::Up), &mut rng, t0.wrapping_add(HOLD_MS)), Tap::NewGame);
+            assert_eq!((m.score, m.best()), (0, 30));
+        }
+        assert!(seen > 0);
+        // a locked board that was loaded takes the first tap
+        let mut m = Model::new(&mut rng);
+        m.board = of([2, 4, 2, 4, 4, 2, 4, 2, 2, 4, 2, 4, 4, 2, 4, 2]);
+        assert_eq!(m.tap(Hit::Toward(Dir::Up), &mut rng, 0), Tap::NewGame);
     }
 
     #[test]
@@ -362,7 +441,7 @@ mod tests {
         let n = m.save(&mut out);
         let mut back = Model::new(&mut rng);
         back.load(&out[..n]);
-        assert_eq!((back.board, back.score, back.best, back.back), (m.board, 123_456, 123_456, None));
+        assert_eq!((back.board, back.score, back.best(), back.back), (m.board, 123_456, 123_456, None));
         let fresh = Model::new(&mut Rng::new(1));
         let mut broken = fresh;
         broken.load(&out[..n - 1]);
