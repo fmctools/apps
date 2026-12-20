@@ -5,6 +5,8 @@ mod line;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod model;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
 
 #[cfg(not(any(target_os = "none", wp2_sim)))]
@@ -13,8 +15,9 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::model::{BLOB_LEN, Model};
+    use crate::press::Press;
     use crate::view::frame;
-    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -44,6 +47,9 @@ mod device {
             m.load(&blob[..(n as usize).min(BLOB_LEN)]);
         }
         let mut paused = false;
+        let mut press = Press::default();
+        // a finger that moves is no tap: older loaders send no moves and lose only that check
+        api.touch_moves(true);
         // when the value was last turned, while it is not saved yet
         let mut turned: Option<u32> = None;
         let mut awake: Option<u32> = Some(api.now());
@@ -67,6 +73,7 @@ mod device {
             };
             match e.kind {
                 BUTTON => {
+                    press.cancel();
                     if turned.is_some() {
                         save(api, &m);
                     }
@@ -74,6 +81,7 @@ mod device {
                     return 0;
                 }
                 PAUSE => {
+                    press.cancel();
                     if turned.take().is_some() {
                         save(api, &m);
                     }
@@ -83,8 +91,11 @@ mod device {
                     paused = false;
                     draw(api, &m);
                 }
-                TOUCH_DOWN if !paused => {
-                    if m.tap(i32::from(e.x)) {
+                TOUCH_DOWN if !paused => press.down(i32::from(e.x), i32::from(e.y)),
+                TOUCH_MOVE => press.moved(i32::from(e.x), i32::from(e.y)),
+                TOUCH_UP if !paused => {
+                    let Some((x, _)) = press.up() else { continue };
+                    if m.tap(x) {
                         draw(api, &m);
                     }
                     awake = Some(api.now());
