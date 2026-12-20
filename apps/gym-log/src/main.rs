@@ -7,6 +7,8 @@ mod line;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod model;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
 
 #[cfg(not(any(target_os = "none", wp2_sim)))]
@@ -15,8 +17,9 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::model::{BLOB_MAX, Model, Press};
+    use crate::press;
     use crate::view::{Hit, frame, hit};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::haptic::{ALERT, Motor, TICK};
 
     cmf_wp2_app::entry!(main);
@@ -86,11 +89,14 @@ mod device {
         let mut blob = [0u8; BLOB_MAX];
         let n = api.load(&mut blob);
         if n > 0 {
-            app.m.load(&blob[..n as usize]);
+            app.m.load(&blob[..n as usize], api.now());
         }
         app.wake();
         app.draw();
         let mut paused = false;
+        let mut finger = press::Press::default();
+        // a finger that moves is no tap: older loaders send no moves and lose only that check
+        api.touch_moves(true);
         loop {
             app.motor.update();
             let wait = if paused { u32::MAX } else { app.wait() };
@@ -102,11 +108,13 @@ mod device {
             };
             match e.kind {
                 BUTTON => {
+                    finger.cancel();
                     app.motor.off();
                     api.keep_screen_on(false);
                     return 0;
                 }
                 PAUSE => {
+                    finger.cancel();
                     app.motor.off();
                     paused = true;
                 }
@@ -116,21 +124,25 @@ mod device {
                     app.draw();
                     app.check_rest();
                 }
-                TOUCH_DOWN if !paused => {
+                TOUCH_DOWN if !paused => finger.down(i32::from(e.x), i32::from(e.y)),
+                TOUCH_MOVE => finger.moved(i32::from(e.x), i32::from(e.y)),
+                TOUCH_UP if !paused => {
+                    let Some((x, y)) = finger.up() else { continue };
                     app.wake();
-                    match hit(i32::from(e.x), i32::from(e.y)) {
+                    match hit(x, y) {
                         Hit::Field(f) => app.m.pick(f),
                         Hit::Button => {
                             if app.m.press(api.now()) == Press::SetDone {
                                 app.motor.play(TICK);
                             }
+                            app.save();
                         }
                     }
                     app.draw();
                 }
                 CROWN if !paused => {
                     app.wake();
-                    if app.m.turn(i32::from(e.delta)) {
+                    if app.m.turn(i32::from(e.delta), api.now()) {
                         app.save();
                     }
                     app.draw();

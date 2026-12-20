@@ -110,13 +110,13 @@ mod tests {
             stays_on_screen(&m, 0);
         }
         m.pick(Field::Weight);
-        m.turn(WEIGHT_MAX);
+        m.turn(WEIGHT_MAX, 0);
         m.pick(Field::Reps);
-        m.turn(REPS_MAX);
+        m.turn(REPS_MAX, 0);
         m.pick(Field::Sets);
-        m.turn(SETS_MAX);
+        m.turn(SETS_MAX, 0);
         m.pick(Field::Rest);
-        m.turn(REST_MAX);
+        m.turn(REST_MAX, 0);
         stays_on_screen(&m, 0);
         m.press(0);
         stays_on_screen(&m, 1);
