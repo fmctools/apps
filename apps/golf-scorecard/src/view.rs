@@ -6,16 +6,17 @@ use crate::line::Line;
 use cmf_wp2_ui::color::{BLACK, Rgb, WHITE};
 use cmf_wp2_ui::{C, SIZE, Surface, draw, font, text};
 
-/// `stock::GREY`, `stock::ROW_BG`.
+/// `stock::GREY`, `stock::ACCENT`, `stock::ROW_BG`.
 const GREY: u16 = 0x8C92;
+const ACCENT: u16 = 0xFA23;
 const ROW_BG: u16 = 0x2966;
 
 const HOLE_Y: i32 = 70;
 const PAR_Y: i32 = 106;
 const PAR_W: i32 = 120;
 const PAR_H: i32 = 46;
-/// Taps above this line change the par.
-const PAR_BOTTOM: i32 = 166;
+/// How far past the drawn par a tap still changes it.
+const PAR_PAD: i32 = 10;
 const STROKES_Y: i32 = 176;
 const PITCH: i32 = 10;
 const DOT: i32 = 8;
@@ -33,9 +34,10 @@ const BUTTON_H: i32 = 56;
 const BUTTON_X: [i32; 2] = [157, 309];
 
 pub fn hit(c: &Card, x: i32, y: i32) -> Option<Tap> {
+    let on_par = (x - C).abs() <= PAR_W / 2 + PAR_PAD && (PAR_Y - PAR_PAD..PAR_Y + PAR_H + PAR_PAD).contains(&y);
     if y >= BUTTON_Y - 10 {
         Some(if x < C { Tap::Back } else { Tap::Next })
-    } else if !c.summary() && y < PAR_BOTTOM {
+    } else if !c.summary() && on_par {
         Some(Tap::Par)
     } else {
         None
@@ -59,7 +61,8 @@ pub fn frame(s: &mut impl Surface, c: &Card) {
     s.rect(0, 0, SIZE, SIZE, BLACK.rgb565());
     let white = WHITE.rgb565();
     if c.summary() {
-        font::centre(s, C, SUM_TITLE_Y, "18 holes", GREY);
+        let (title, ink) = if c.asking { ("Clear this round?", white) } else { ("18 holes", GREY) };
+        font::centre(s, C, SUM_TITLE_Y, title, ink);
         let mut total = Line::<4>::new();
         total.num(c.total());
         text::dots_centre(s, C, SUM_TOTAL_Y, total.as_str(), SUM_PITCH, SUM_DOT, white);
@@ -68,8 +71,13 @@ pub fn frame(s: &mut impl Surface, c: &Card) {
             c.versus_text(&mut v);
             font::centre(s, C, SUM_VERSUS_Y, v.as_str(), white);
         }
-        pill(s, BUTTON_X[0], BUTTON_Y, BUTTON_W, BUTTON_H, "Back", white);
-        pill(s, BUTTON_X[1], BUTTON_Y, BUTTON_W, BUTTON_H, "New", white);
+        if c.asking {
+            pill(s, BUTTON_X[0], BUTTON_Y, BUTTON_W, BUTTON_H, "Clear", ACCENT);
+            pill(s, BUTTON_X[1], BUTTON_Y, BUTTON_W, BUTTON_H, "Keep", white);
+        } else {
+            pill(s, BUTTON_X[0], BUTTON_Y, BUTTON_W, BUTTON_H, "Back", white);
+            pill(s, BUTTON_X[1], BUTTON_Y, BUTTON_W, BUTTON_H, "New", white);
+        }
         return;
     }
     let h = c.hole;
@@ -121,6 +129,9 @@ mod tests {
             c.hole = hole;
             stays_on_screen(&c);
         }
+        c.asking = true;
+        stays_on_screen(&c);
+        assert!(font::width("Clear this round?") < 300);
         let mut total = Line::<24>::new();
         total_line(&c, &mut total);
         assert_eq!(total.as_str(), "Total 270, +216");
@@ -132,6 +143,10 @@ mod tests {
         let mut c = Card::new();
         assert_eq!(hit(&c, C, PAR_Y + PAR_H / 2), Some(Tap::Par));
         assert_eq!(hit(&c, C, STROKES_Y + 40), None);
+        // only the par itself, not the row it sits in or the hole number above it
+        assert_eq!(hit(&c, C + PAR_W / 2 + 20, PAR_Y + PAR_H / 2), None);
+        assert_eq!(hit(&c, C, HOLE_Y), None);
+        assert_eq!(hit(&c, C - PAR_W / 2, PAR_Y + PAR_H + 5), Some(Tap::Par));
         assert_eq!(hit(&c, BUTTON_X[0], BUTTON_Y + 20), Some(Tap::Back));
         assert_eq!(hit(&c, BUTTON_X[1], BUTTON_Y + 20), Some(Tap::Next));
         c.hole = HOLES;

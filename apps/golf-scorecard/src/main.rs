@@ -26,6 +26,8 @@ mod device {
     const AWAKE_MS: u32 = 20_000;
     /// The strokes are saved once the crown has been still this long.
     const SETTLE_MS: u32 = 1000;
+    /// A tapped New waits this long for Clear, then goes back to the summary.
+    const ASK_MS: u32 = 4000;
 
     fn draw(api: &'static Api, c: &Card) {
         let mut screen = api;
@@ -62,12 +64,20 @@ mod device {
         api.touch_moves(true);
         let mut lit_until = Some(api.now().wrapping_add(AWAKE_MS));
         let mut save_at: Option<u32> = None;
+        let mut ask_until: Option<u32> = None;
         api.keep_screen_on(true);
         draw(api, &c);
         loop {
             let now = api.now();
-            let wait = if paused { u32::MAX } else { left(now, lit_until).min(left(now, save_at)) };
+            let wait =
+                if paused { u32::MAX } else { left(now, lit_until).min(left(now, save_at)).min(left(now, ask_until)) };
             let Some(e) = api.event(wait) else {
+                if due(api, ask_until) {
+                    ask_until = None;
+                    if c.keep() {
+                        draw(api, &c);
+                    }
+                }
                 if due(api, save_at) {
                     save(api, &c);
                     save_at = None;
@@ -80,6 +90,7 @@ mod device {
             };
             let (changed, turned) = match e.kind {
                 BUTTON => {
+                    press.cancel();
                     if save_at.is_some() {
                         save(api, &c);
                     }
@@ -88,6 +99,8 @@ mod device {
                 }
                 PAUSE => {
                     press.cancel();
+                    c.keep();
+                    ask_until = None;
                     if save_at.take().is_some() {
                         save(api, &c);
                     }
@@ -109,7 +122,16 @@ mod device {
                 }
                 TOUCH_UP if !paused => {
                     let Some((x, y)) = press.up() else { continue };
-                    (hit(&c, x, y).is_some_and(|t| c.tap(t)), false)
+                    let changed = match hit(&c, x, y) {
+                        Some(t) => c.tap(t),
+                        None => c.keep(),
+                    };
+                    ask_until = if c.asking { Some(api.now().wrapping_add(ASK_MS)) } else { None };
+                    (changed, false)
+                }
+                CROWN if !paused && c.keep() => {
+                    ask_until = None;
+                    (true, false)
                 }
                 CROWN if !paused => (c.turn(i32::from(e.delta)), true),
                 _ => (false, false),

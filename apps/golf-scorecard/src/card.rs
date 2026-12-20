@@ -14,8 +14,9 @@ pub const MAX_STROKES: u8 = 15;
 pub enum Tap {
     /// The par: 4, 5, 3, then 4 again.
     Par,
+    /// The left button: the hole before; on the summary, Back, or Clear once New was tapped.
     Back,
-    /// Next hole, or a new round on the summary.
+    /// The right button: the next hole; on the summary, New, or Keep once New was tapped.
     Next,
 }
 
@@ -26,11 +27,18 @@ pub struct Card {
     pub pars: [u8; HOLES],
     /// 0 to 17, or `HOLES` for the summary after the last hole.
     pub hole: usize,
+    /// New was tapped on the summary and waits for Clear or Keep. Not saved.
+    pub asking: bool,
 }
 
 impl Card {
     pub fn new() -> Card {
-        Card { strokes: [0; HOLES], pars: [4; HOLES], hole: 0 }
+        Card { strokes: [0; HOLES], pars: [4; HOLES], hole: 0, asking: false }
+    }
+
+    /// Drops a pending New. `true` if one was pending.
+    pub fn keep(&mut self) -> bool {
+        core::mem::replace(&mut self.asking, false)
     }
 
     pub fn summary(&self) -> bool {
@@ -84,6 +92,13 @@ impl Card {
                 true
             }
             Tap::Par => false,
+            Tap::Back if self.asking => {
+                // the pars stay, for the next round on the same course
+                self.strokes = [0; HOLES];
+                self.hole = 0;
+                self.asking = false;
+                true
+            }
             Tap::Back if self.hole > 0 => {
                 self.hole -= 1;
                 true
@@ -93,10 +108,9 @@ impl Card {
                 self.hole += 1;
                 true
             }
+            // New sits where Next was, so it only asks; Clear is on the other side
             Tap::Next => {
-                // the pars stay, for the next round on the same course
-                self.strokes = [0; HOLES];
-                self.hole = 0;
+                self.asking = !self.asking;
                 true
             }
         }
@@ -122,6 +136,7 @@ impl Card {
             self.strokes.copy_from_slice(strokes);
             self.pars.copy_from_slice(pars);
             self.hole = hole;
+            self.asking = false;
         }
     }
 }
@@ -193,8 +208,34 @@ mod tests {
         c.tap(Tap::Back);
         assert_eq!(c.hole, HOLES - 1);
         c.tap(Tap::Next);
+        // New asks first; Clear, on the other side, starts the next round with the same pars
         c.tap(Tap::Next);
-        assert_eq!((c.hole, c.total(), c.pars[0]), (0, 0, 5));
+        assert!(c.asking);
+        assert_eq!(c.total(), 4 * 17 + 5);
+        c.tap(Tap::Back);
+        assert_eq!((c.hole, c.total(), c.pars[0], c.asking), (0, 0, 5, false));
+    }
+
+    #[test]
+    fn taps_on_next_never_clear_the_round() {
+        let mut c = Card::new();
+        for _ in 0..HOLES - 1 {
+            c.turn(1);
+            c.tap(Tap::Next);
+        }
+        c.turn(1);
+        // Next on hole 18, then the same spot again and again: New asks, Keep takes it back, New asks again
+        for _ in 0..6 {
+            c.tap(Tap::Next);
+            assert!(c.summary());
+            assert_eq!(c.total(), 4 * 18);
+        }
+        assert!(c.asking);
+        assert!(c.keep());
+        assert!(!c.keep());
+        // with nothing pending the left button is Back again
+        c.tap(Tap::Back);
+        assert_eq!((c.hole, c.total()), (HOLES - 1, 4 * 18));
     }
 
     #[test]
