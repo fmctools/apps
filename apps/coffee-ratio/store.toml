@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Coffee Ratio"
+summary = "How much water to pour: grams of coffee and the brew ratio give the water in grams and fluid ounces"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/main.png", "shots/ratio.png"]
