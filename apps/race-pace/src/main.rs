@@ -80,6 +80,7 @@ mod device {
             };
             match e.kind {
                 BUTTON => {
+                    press.cancel();
                     if save_at.is_some() {
                         save(api, &c);
                     }

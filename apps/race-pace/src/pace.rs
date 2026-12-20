@@ -55,10 +55,10 @@ impl Plan {
         NAMES[usize::from(self.race)]
     }
 
-    /// Seconds over `unit_mm`, rounded to the nearest second.
+    /// Seconds over `unit_mm`, rounded down: held all the way, the shown pace finishes on the goal or under it.
     pub fn pace(&self, unit_mm: u64) -> u32 {
         let length = LENGTH_MM[usize::from(self.race)];
-        ((u64::from(self.goal) * unit_mm * 2 + length) / (2 * length)) as u32
+        (u64::from(self.goal) * unit_mm / length) as u32
     }
 
     pub fn per_mile(&self) -> u32 {
@@ -69,13 +69,16 @@ impl Plan {
         self.pace(KM_MM)
     }
 
-    /// The crown: the race (which resets the goal to that race's start) or the chosen part of the goal.
+    /// The crown: the race (which resets the goal to that race's start) or the chosen part of the goal. At either
+    /// end of the goal's range the turn goes only as many whole steps as fit, so the other parts stay as they are.
     pub fn turn(&mut self, steps: i32) {
         if self.field == Field::Race {
             self.race = (i32::from(self.race) + steps).rem_euclid(i32::from(RACES)) as u8;
             self.goal = START[usize::from(self.race)];
         } else {
-            self.goal = (i32::from(self.goal) + steps * self.field.seconds()).clamp(GOAL_MIN, GOAL_MAX) as u16;
+            let (step, goal) = (self.field.seconds(), i32::from(self.goal));
+            let steps = steps.clamp(-((goal - GOAL_MIN) / step), (GOAL_MAX - goal) / step);
+            self.goal = (goal + steps * step) as u16;
         }
     }
 
@@ -115,19 +118,31 @@ mod tests {
     }
 
     #[test]
-    fn paces_round_like_the_original() {
+    fn paces_round_down_so_they_finish_on_time() {
         let mut p = Plan::new();
         // 30:00 5K: 6:00 a km, 9:39.4 a mile
         assert_eq!((p.per_km(), p.per_mile()), (360, 579));
         p.race = 4;
         p.goal = 3 * 3600;
         // 3:00 marathon: 4:15.9 a km, 6:51.6 a mile
-        assert_eq!((clock_of(p.per_km()), clock_of(p.per_mile())), ("4:16".into(), "6:52".into()));
+        assert_eq!((clock_of(p.per_km()), clock_of(p.per_mile())), ("4:15".into(), "6:51".into()));
+        // held for every race and goal, the shown pace never finishes late
+        for race in 0..RACES {
+            p.race = race;
+            for goal in (GOAL_MIN..=GOAL_MAX).step_by(13) {
+                p.goal = goal as u16;
+                let length = LENGTH_MM[usize::from(race)];
+                for (pace, unit) in [(p.per_km(), KM_MM), (p.per_mile(), MILE_MM)] {
+                    assert!(u64::from(pace) * length <= u64::from(p.goal) * unit, "{race} {goal}");
+                    assert!(u64::from(pace + 1) * length > u64::from(p.goal) * unit, "{race} {goal}");
+                }
+            }
+        }
         p.race = 0;
         p.goal = 35_999;
         assert_eq!(p.per_mile(), 35_999);
         assert_eq!(clock_of(p.per_mile()), "599:59");
-        assert_eq!(clock_of(p.per_km()), "372:49");
+        assert_eq!(clock_of(p.per_km()), "372:48");
         p.race = 3;
         p.goal = 2 * 3600;
         assert_eq!(clock_of(p.per_km()), "5:41");
@@ -139,10 +154,23 @@ mod tests {
         p.turn(5);
         assert_eq!(p.goal, 2100);
         p.field = Field::Hours;
+        // 0:35:00 has no hour to take off: the minutes stay
         p.turn(-1);
-        assert_eq!(p.goal, 60);
+        assert_eq!(p.goal, 2100);
         p.turn(20);
-        assert_eq!(p.goal, 35_999);
+        assert_eq!(p.goal, 9 * 3600 + 2100);
+        p.goal = 2 * 3600 + 45 * 60 + 10;
+        p.turn(-5);
+        assert_eq!(p.goal, 45 * 60 + 10);
+        p.field = Field::Minutes;
+        p.turn(-50);
+        assert_eq!(p.goal, 60 + 10);
+        p.turn(-1);
+        assert_eq!(p.goal, 70);
+        p.goal = 9 * 3600 + 59 * 60 + 30;
+        p.turn(1);
+        assert_eq!(p.goal, 9 * 3600 + 59 * 60 + 30);
+        p.goal = 35_999;
         p.field = Field::Seconds;
         p.turn(1);
         assert_eq!(p.goal, 35_999);
