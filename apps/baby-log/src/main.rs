@@ -1,0 +1,120 @@
+#![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
+
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod big;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod clock;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod line;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod model;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod view;
+
+#[cfg(not(any(target_os = "none", wp2_sim)))]
+fn main() {}
+
+#[cfg(any(target_os = "none", wp2_sim))]
+mod device {
+    use crate::clock::{Date, stamp};
+    use crate::model::{BLOB_MAX, Model, Tap};
+    use crate::view::{frame, hit};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_ui::haptic::{DONE, DOUBLE, Motor, TICK};
+
+    cmf_wp2_app::entry!(main);
+    cmf_wp2_app::app_icon!();
+
+    /// How often "how long ago" is redrawn.
+    const TICK_MS: u32 = 30_000;
+    /// The screen stays on this long after the last turn or tap.
+    const AWAKE_MS: u32 = 15_000;
+
+    static mut MODEL: Model = Model::new();
+    static mut BLOB: [u8; BLOB_MAX] = [0; BLOB_MAX];
+
+    /// Local minutes since 2000; 0 without a clock.
+    fn now(api: &Api) -> u32 {
+        api.time().map_or(0, |t| {
+            stamp(Date { year: t.year, month: t.month, day: t.day }, u16::from(t.hour) * 60 + u16::from(t.minute))
+        })
+    }
+
+    fn draw(api: &'static Api, m: &Model) {
+        let mut screen = api;
+        frame(&mut screen, m, now(api));
+        api.show();
+    }
+
+    fn save(api: &Api, m: &Model, blob: &mut [u8; BLOB_MAX]) {
+        let n = m.save(blob);
+        api.save(&blob[..n]);
+    }
+
+    fn main(api: &'static Api) -> i32 {
+        // SAFETY: one app thread; both are only used here
+        let (m, blob) = unsafe { (&mut *core::ptr::addr_of_mut!(MODEL), &mut *core::ptr::addr_of_mut!(BLOB)) };
+        let n = api.load(blob);
+        if n > 0 {
+            m.load(&blob[..n as usize]);
+        }
+        let mut motor = Motor::new(api);
+        let mut paused = false;
+        api.keep_screen_on(true);
+        let mut awake_from = Some(api.now());
+        let mut drawn = api.now();
+        draw(api, m);
+        loop {
+            motor.update();
+            let t = api.now();
+            let tick = TICK_MS.saturating_sub(t.wrapping_sub(drawn));
+            let awake = awake_from.map_or(u32::MAX, |from| AWAKE_MS.saturating_sub(t.wrapping_sub(from)));
+            let wait = if paused { u32::MAX } else { tick.min(awake).min(motor.wait().unwrap_or(u32::MAX)) };
+            let Some(e) = api.event(wait) else {
+                let t = api.now();
+                if awake_from.is_some_and(|from| t.wrapping_sub(from) >= AWAKE_MS) {
+                    api.keep_screen_on(false);
+                    awake_from = None;
+                }
+                if t.wrapping_sub(drawn) >= TICK_MS {
+                    drawn = t;
+                    draw(api, m);
+                }
+                continue;
+            };
+            match e.kind {
+                BUTTON => {
+                    motor.off();
+                    api.keep_screen_on(false);
+                    return 0;
+                }
+                PAUSE => {
+                    motor.off();
+                    paused = true;
+                    continue;
+                }
+                RESUME => paused = false,
+                TOUCH_DOWN if !paused => {
+                    let buzz = match m.tap(hit(m, i32::from(e.x), i32::from(e.y)), now(api)) {
+                        Tap::Nothing => None,
+                        Tap::Asked | Tap::Kept => Some(None),
+                        Tap::Logged => Some(Some(DONE)),
+                        Tap::Undone | Tap::Removed => Some(Some(TICK)),
+                        Tap::Cleared => Some(Some(DOUBLE)),
+                    };
+                    let Some(buzz) = buzz else { continue };
+                    if let Some(p) = buzz {
+                        motor.play(p);
+                        save(api, m, blob);
+                    }
+                }
+                CROWN if !paused => m.turn(i32::from(e.delta)),
+                _ => continue,
+            }
+            api.keep_screen_on(true);
+            awake_from = Some(api.now());
+            drawn = api.now();
+            draw(api, m);
+        }
+    }
+}
