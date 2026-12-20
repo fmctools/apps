@@ -20,6 +20,10 @@ const ROW_W: i32 = 360;
 const ROW_H: i32 = 84;
 const ROW_PAD: i32 = 20;
 const UNDO_Y: i32 = 368;
+const UNDO_HALF_W: i32 = 100;
+const UNDO_H: i32 = 64;
+/// Where the log says it has no time to log with.
+const NO_TIME_Y: i32 = 52;
 
 // today
 const TODAY_Y: i32 = 70;
@@ -37,8 +41,9 @@ type Button = (i32, i32);
 const BUTTON_H: i32 = 64;
 const REMOVE: Button = (262, 200);
 const CLEAR: Button = (214, 240);
-const DELETE: Button = (164, 260);
-const KEEP: Button = (258, 200);
+/// Keep sits where Clear was, so a second tap there keeps the log; Delete is well below it.
+const KEEP: Button = CLEAR;
+const DELETE: Button = (310, 260);
 /// A tap this far around a button still hits it.
 const SLOP: i32 = 10;
 
@@ -50,10 +55,20 @@ fn on(b: Button, x: i32, y: i32) -> bool {
     (x - C).abs() <= b.1 / 2 + SLOP && (b.0 - SLOP..b.0 + BUTTON_H + SLOP).contains(&y)
 }
 
+/// The log's rows: each pill and half the gap around it.
+fn row_at(x: i32, y: i32) -> Option<u8> {
+    let on_pill = (ROW_X..ROW_X + ROW_W).contains(&x) && (ROW_TOP..ROW_TOP + 3 * ROW_PITCH).contains(&y);
+    on_pill.then(|| ((y - ROW_TOP) / ROW_PITCH) as u8)
+}
+
+fn on_undo(x: i32, y: i32) -> bool {
+    (x - C).abs() <= UNDO_HALF_W && (UNDO_Y..UNDO_Y + UNDO_H).contains(&y)
+}
+
 pub fn hit(m: &Model, x: i32, y: i32) -> Option<Target> {
     match m.page {
-        Page::Log if y >= UNDO_Y => Some(Target::Undo),
-        Page::Log if y >= ROW_TOP => Some(Target::Row(((y - ROW_TOP) / ROW_PITCH).min(2) as u8)),
+        Page::Log if on_undo(x, y) => Some(Target::Undo),
+        Page::Log => row_at(x, y).map(Target::Row),
         Page::History(_) if on(REMOVE, x, y) => Some(Target::Remove),
         Page::Clear if !m.confirming && on(CLEAR, x, y) => Some(Target::Clear),
         Page::Clear if m.confirming && on(DELETE, x, y) => Some(Target::Clear),
@@ -85,11 +100,7 @@ fn log(s: &mut impl Surface, m: &Model, now: u32) {
         let on = kind == SLEEP && m.asleep();
         let (fill, ink, accent) = if on { (ORANGE, BLACK, BLACK) } else { (CHIP, WHITE, ORANGE) };
         draw::rrect(s, ROW_X, y, ROW_W, ROW_H, 24, fill, BLACK);
-        let label = match kind {
-            SLEEP if on => "Asleep",
-            SLEEP => "Awake",
-            _ => KINDS[usize::from(kind)],
-        };
+        let label = row_label(m, kind);
         let ty = y + (ROW_H - 2 * font::HEIGHT) / 2;
         big::draw(s, ROW_X + ROW_PAD, ty, label, 2, ink.rgb565());
         let mut ago = Line::<32>::new();
@@ -103,6 +114,18 @@ fn log(s: &mut impl Surface, m: &Model, now: u32) {
     }
     if m.can_undo() {
         big::centre(s, C, UNDO_Y + 10, "Undo", 2, DIM.rgb565());
+    }
+    if now == 0 {
+        font::centre(s, C, NO_TIME_Y, "No time yet", DIM.rgb565());
+    }
+}
+
+/// Sleep says Asleep while it goes on and Awake after one ended; before any sleep it is plain Sleep.
+fn row_label(m: &Model, kind: u8) -> &'static str {
+    match kind {
+        SLEEP if m.asleep() => "Asleep",
+        SLEEP if m.since(SLEEP, 0).is_some() => "Awake",
+        _ => KINDS[usize::from(kind)],
     }
 }
 
@@ -144,16 +167,16 @@ fn entry(s: &mut impl Surface, m: &Model, n: usize, today: u32) {
 }
 
 fn clear(s: &mut impl Surface, m: &Model) {
-    if m.confirming {
-        button(s, DELETE, "Delete everything", ORANGE, BLACK);
-        button(s, KEEP, "Keep it", CHIP, WHITE);
-        return;
-    }
     let n = m.entries().len() as u32;
     let mut count = Line::<24>::new();
     count.num(n).push(if n == 1 { " entry" } else { " entries" });
     font::centre(s, C, CLEAR.0 - 56, count.as_str(), DIM.rgb565());
-    button(s, CLEAR, "Clear the log", CHIP, WHITE);
+    if m.confirming {
+        button(s, KEEP, "Keep it", CHIP, WHITE);
+        button(s, DELETE, "Delete everything", ORANGE, BLACK);
+    } else {
+        button(s, CLEAR, "Clear the log", CHIP, WHITE);
+    }
 }
 
 /// One dot per screen kind there is: log, today, history, clear.
@@ -234,6 +257,8 @@ mod tests {
         assert_eq!(hit(&m, C, ROW_TOP + 40), Some(Target::Row(FEED)));
         assert_eq!(hit(&m, C, ROW_TOP + ROW_PITCH + 40), Some(Target::Row(DIAPER)));
         assert_eq!(hit(&m, C, ROW_TOP + 2 * ROW_PITCH + 40), Some(Target::Row(SLEEP)));
+        assert_eq!(hit(&m, ROW_X + 2, ROW_TOP + 40), Some(Target::Row(FEED)));
+        assert_eq!(hit(&m, ROW_X + ROW_W - 2, ROW_TOP + 2 * ROW_PITCH + 40), Some(Target::Row(SLEEP)));
         assert_eq!(hit(&m, C, UNDO_Y + 20), Some(Target::Undo));
         assert_eq!(hit(&m, C, 60), None);
         assert_eq!(m.tap(hit(&m, C, 150), NOON), Tap::Logged);
@@ -245,6 +270,61 @@ mod tests {
         m.confirming = true;
         assert_eq!(hit(&m, C, DELETE.0 + 30), Some(Target::Clear));
         assert_eq!(hit(&m, C, KEEP.0 + 30), Some(Target::Keep));
-        assert!(DELETE.0 + BUTTON_H + SLOP < KEEP.0 - SLOP + 1, "the two buttons do not overlap");
+        assert!(KEEP.0 + BUTTON_H + SLOP < DELETE.0 - SLOP, "the two buttons do not overlap");
+    }
+
+    #[test]
+    fn only_the_row_pills_log() {
+        let m = Model::new();
+        // beside the pills, on the black either side
+        for y in [ROW_TOP + 40, ROW_TOP + ROW_PITCH + 40, ROW_TOP + 2 * ROW_PITCH + 40] {
+            assert_eq!(hit(&m, ROW_X - 5, y), None);
+            assert_eq!(hit(&m, ROW_X + ROW_W + 5, y), None);
+            assert_eq!(hit(&m, 10, y), None);
+            assert_eq!(hit(&m, 456, y), None);
+        }
+        // beside Undo, and below it
+        assert_eq!(hit(&m, C - UNDO_HALF_W - 10, UNDO_Y + 20), None);
+        assert_eq!(hit(&m, C + UNDO_HALF_W + 10, UNDO_Y + 20), None);
+        assert_eq!(hit(&m, C, UNDO_Y + UNDO_H + 5), None);
+    }
+
+    #[test]
+    fn a_second_tap_on_clear_keeps_the_log() {
+        let mut m = Model::new();
+        m.tap(Some(Target::Row(FEED)), NOON);
+        m.page = Page::Clear;
+        // every point that was Clear the log, tapped twice
+        for y in (CLEAR.0 - SLOP..CLEAR.0 + BUTTON_H + SLOP).step_by(4) {
+            for x in (C - CLEAR.1 / 2 - SLOP..=C + CLEAR.1 / 2 + SLOP).step_by(8) {
+                assert_eq!(m.tap(hit(&m, x, y), NOON), Tap::Asked, "{x},{y} is Clear the log");
+                assert_eq!(m.tap(hit(&m, x, y), NOON), Tap::Kept, "{x},{y} keeps the log the second time");
+                assert_eq!(m.entries().len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn sleep_reads_sleep_until_one_is_logged() {
+        let mut m = Model::new();
+        assert_eq!(row_label(&m, SLEEP), "Sleep");
+        m.tap(Some(Target::Row(SLEEP)), NOON);
+        assert_eq!(row_label(&m, SLEEP), "Asleep");
+        m.tap(Some(Target::Row(SLEEP)), NOON + 60);
+        assert_eq!(row_label(&m, SLEEP), "Awake");
+        assert_eq!(row_label(&m, FEED), "Feed");
+    }
+
+    #[test]
+    fn no_clock_says_so_on_the_log() {
+        let lit = |now: u32| {
+            let m = Model::new();
+            let mut px = vec![0u16; (SIZE * SIZE) as usize];
+            let mut fb = Fb::new(&mut px);
+            frame(&mut fb, &m, now);
+            (NO_TIME_Y..NO_TIME_Y + font::HEIGHT).any(|y| (0..SIZE).any(|x| fb.at(x, y) != 0))
+        };
+        assert!(lit(0), "No time yet is shown");
+        assert!(!lit(NOON), "nothing there with a clock");
     }
 }

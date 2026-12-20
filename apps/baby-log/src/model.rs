@@ -64,7 +64,8 @@ impl Entry {
 /// What can be taken back: the last change made on the log screen or a removal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Change {
-    Added,
+    /// A new entry, and the oldest it pushed out of a full log.
+    Added(Option<Entry>),
     Woke(usize),
     Removed(usize, Entry),
 }
@@ -188,13 +189,17 @@ impl Model {
         self.page = self.page_at(i as usize);
     }
 
-    fn push(&mut self, e: Entry) {
+    /// Adds `e` last; returns the oldest entry when a full log had to drop it.
+    fn push(&mut self, e: Entry) -> Option<Entry> {
+        let mut dropped = None;
         if self.len == CAP {
+            dropped = Some(self.entries[0]);
             self.entries.copy_within(1.., 0);
             self.len -= 1;
         }
         self.entries[self.len] = e;
         self.len += 1;
+        dropped
     }
 
     fn remove(&mut self, i: usize) -> Entry {
@@ -215,7 +220,12 @@ impl Model {
 
     fn take_back(&mut self) -> bool {
         match self.undo.take() {
-            Some(Change::Added) if self.len > 0 => self.len -= 1,
+            Some(Change::Added(dropped)) if self.len > 0 => {
+                self.len -= 1;
+                if let Some(e) = dropped {
+                    self.insert(0, e);
+                }
+            }
             Some(Change::Woke(i)) if i < self.len => self.entries[i].end = 0,
             Some(Change::Removed(i, e)) => self.insert(i, e),
             _ => return false,
@@ -233,8 +243,8 @@ impl Model {
                         self.undo = Some(Change::Woke(i));
                     }
                     _ => {
-                        self.push(Entry { kind, start: now, end: 0 });
-                        self.undo = Some(Change::Added);
+                        let dropped = self.push(Entry { kind, start: now, end: 0 });
+                        self.undo = Some(Change::Added(dropped));
                     }
                 }
                 Tap::Logged
@@ -451,8 +461,11 @@ mod tests {
         }
         assert_eq!(m.entries().len(), CAP);
         assert_eq!(m.entries()[0].start, NOON + 5);
+        let newest = m.entries()[CAP - 2];
         m.tap(Some(Target::Undo), NOON + 700);
-        assert_eq!(m.entries().len(), CAP - 1);
+        assert_eq!(m.entries().len(), CAP, "undo brings back the entry the last one pushed out");
+        assert_eq!(m.entries()[0].start, NOON + 4);
+        assert_eq!(m.entries()[CAP - 1], newest);
     }
 
     #[test]
