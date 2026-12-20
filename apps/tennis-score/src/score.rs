@@ -6,6 +6,9 @@ const MAGIC: &[u8; 2] = b"T1";
 pub const BLOB_LEN: usize = 8;
 /// How many scores back the crown can go.
 const UNDO: usize = 6;
+/// A tiebreak shows each side's real count; only a tie past this steps both back by one, so no count needs three
+/// digits. No tiebreak comes near it.
+const TIEBREAK_MAX: u8 = 98;
 
 pub const YOU: usize = 0;
 pub const THEM: usize = 1;
@@ -62,19 +65,31 @@ impl Score {
         }
     }
 
+    /// Points it takes to win the current game, and the most either side's count may stand at.
+    fn limits(&self) -> (u8, u8) {
+        if self.tiebreak() { (7, TIEBREAK_MAX) } else { (4, 4) }
+    }
+
     /// A point to `side`.
     fn point(&mut self, side: usize) -> Buzz {
-        let need = if self.tiebreak() { 7 } else { 4 };
+        let (need, max) = self.limits();
         self.points[side] += 1;
         let [a, b] = self.points;
         if a.max(b) >= need && a.abs_diff(b) >= 2 {
             return self.game(side);
         }
-        // after deuce only the lead counts, so the numbers stay small
-        if a == b && a > need {
+        // in a game, after deuce only the lead counts, so the numbers stay small; a tiebreak shows its real count
+        if a == b && a > max {
             self.points = [a - 1, b - 1];
         }
         Buzz::Tick
+    }
+
+    /// Points a game in progress can stand at: no count past the limit, and nobody has won it yet.
+    fn sane_points(&self) -> bool {
+        let (need, max) = self.limits();
+        let [a, b] = self.points;
+        a.max(b) <= max + 1 && !(a == b && a > max) && !(a.max(b) >= need && a.abs_diff(b) >= 2)
     }
 
     fn game(&mut self, side: usize) -> Buzz {
@@ -146,7 +161,7 @@ impl Model {
             return;
         }
         let s = Score { points: [b[2], b[3]], games: [b[4], b[5]], sets: [b[6], b[7]] };
-        if s.points.iter().all(|&p| p <= 9) && s.games.iter().all(|&g| g <= 6) && s.sets.iter().all(|&n| n <= 2) {
+        if s.games.iter().all(|&g| g <= 6) && s.sets.iter().all(|&n| n <= 2) && s.sane_points() {
             self.score = s;
         }
     }
@@ -229,6 +244,19 @@ mod tests {
         assert_eq!(names(&m), ("6".into(), "6".into()));
         m.point(THEM);
         assert_eq!(names(&m), ("6".into(), "7".into()));
+        // past seven all the tiebreak shows the real count
+        m.point(YOU);
+        m.point(YOU);
+        assert_eq!(names(&m), ("8".into(), "7".into()));
+        m.point(THEM);
+        assert_eq!(names(&m), ("8".into(), "8".into()));
+        for _ in 0..3 {
+            m.point(YOU);
+            m.point(THEM);
+        }
+        assert_eq!(names(&m), ("11".into(), "11".into()));
+        m.point(THEM);
+        assert_eq!(names(&m), ("11".into(), "12".into()));
         assert_eq!(m.point(THEM), Buzz::Done);
         assert_eq!(m.score.sets, [1, 1]);
         for _ in 0..6 {
@@ -282,5 +310,16 @@ mod tests {
         assert_eq!(none.score, Score::default());
         none.load(&out[..4]);
         assert_eq!(none.score, Score::default());
+        // a tiebreak at 12-12 loads; a won game or a deuce count past the limit does not
+        let blob = |p: [u8; 2], g: [u8; 2]| [b'T', b'1', p[0], p[1], g[0], g[1], 0, 1];
+        none.load(&blob([12, 12], [6, 6]));
+        assert_eq!(none.score.points, [12, 12]);
+        let mut none = Model::new();
+        for bad in [blob([12, 12], [5, 6]), blob([9, 7], [6, 6]), blob([4, 2], [1, 1]), blob([5, 5], [1, 1])] {
+            none.load(&bad);
+            assert_eq!(none.score, Score::default(), "{bad:?}");
+        }
+        none.load(&blob([5, 4], [1, 1]));
+        assert_eq!(none.score.points, [5, 4]);
     }
 }

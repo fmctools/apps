@@ -67,6 +67,7 @@ mod device {
             };
             let changed = match e.kind {
                 BUTTON => {
+                    press.cancel();
                     motor.off();
                     api.keep_screen_on(false);
                     return 0;
@@ -93,7 +94,11 @@ mod device {
                 TOUCH_UP if !paused => {
                     let Some((x, y)) = press.up() else { continue };
                     match hit(x, y) {
-                        Hit::NewMatch => m.new_match(),
+                        Hit::NewMatch => {
+                            m.new_match();
+                            motor.play(DOUBLE);
+                        }
+                        Hit::Nothing => continue,
                         Hit::Point(side) => match m.point(side) {
                             Buzz::None => {}
                             Buzz::Tick => motor.play(TICK),

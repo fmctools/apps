@@ -26,20 +26,27 @@ const BUTTON_Y: i32 = 360;
 const BUTTON_W: i32 = 200;
 const BUTTON_H: i32 = 56;
 
+/// How far past the drawn button a tap still counts as on it.
+const BUTTON_PAD: i32 = 8;
+
 /// Where a tap lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
     Point(usize),
     NewMatch,
+    /// The band around the button: neither a point nor a new match.
+    Nothing,
 }
 
 pub fn hit(x: i32, y: i32) -> Hit {
-    if y >= BUTTON_Y - 10 {
+    let on_button = (x - C).abs() <= BUTTON_W / 2 + BUTTON_PAD
+        && (BUTTON_Y - BUTTON_PAD..BUTTON_Y + BUTTON_H + BUTTON_PAD).contains(&y);
+    if y < BUTTON_Y - 2 * BUTTON_PAD {
+        if x < C { Hit::Point(YOU) } else { Hit::Point(THEM) }
+    } else if on_button {
         Hit::NewMatch
-    } else if x < C {
-        Hit::Point(YOU)
     } else {
-        Hit::Point(THEM)
+        Hit::Nothing
     }
 }
 
@@ -107,7 +114,8 @@ mod tests {
     fn every_score_stays_on_the_round_screen() {
         let wide = Score { points: [3, 4], games: [6, 6], sets: [2, 1] };
         let tie = Score { points: [9, 8], games: [6, 6], sets: [1, 1] };
-        for s in [Score::default(), wide, tie] {
+        let long_tie = Score { points: [99, 98], games: [6, 6], sets: [1, 1] };
+        for s in [Score::default(), wide, tie, long_tie] {
             stays_on_screen(&s);
             sides_apart(&s);
         }
@@ -124,5 +132,10 @@ mod tests {
         assert_eq!(hit(SIDE_X[THEM], GAMES_Y), Hit::Point(THEM));
         assert_eq!(hit(C, BUTTON_Y + BUTTON_H / 2), Hit::NewMatch);
         assert_eq!(hit(C - 60, BUTTON_Y), Hit::NewMatch);
+        // only the button starts a new match: not the row beside it, not the band just above it
+        assert_eq!(hit(60, BUTTON_Y + 10), Hit::Nothing);
+        assert_eq!(hit(C + BUTTON_W / 2 + 20, BUTTON_Y + 20), Hit::Nothing);
+        assert_eq!(hit(C, BUTTON_Y - 12), Hit::Nothing);
+        assert_eq!(hit(SIDE_X[THEM], WIN_Y + 10), Hit::Point(THEM));
     }
 }
