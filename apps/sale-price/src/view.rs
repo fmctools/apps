@@ -69,7 +69,7 @@ pub fn frame(s: &mut impl Surface, m: &Sale) {
     }
     font::centre(s, TAX_X, LABEL_Y, "Tax", DIM.rgb565());
     let mut tax = Line::<8>::new();
-    tax.hundredths(m.tax as i32).push("%");
+    tax.thousandths(m.tax).push("%");
     dots(s, TAX_X, VALUE_Y, tax.as_str(), VALUE_PITCH, WHITE);
     if m.field == Field::Tax {
         bar(s, TAX_X, VALUE_Y, VALUE_PITCH);
@@ -116,7 +116,7 @@ mod tests {
     fn every_extreme_stays_on_the_round_screen() {
         let mut m = Sale::new();
         stays_on_screen(&m);
-        for (price, off, tax) in [(99_999, 0, 2_000), (99_999, 95, 1_975), (88_888, 25, 1_025), (1, 0, 0)] {
+        for (price, off, tax) in [(99_999, 0, 20_000), (99_999, 95, 19_875), (88_888, 25, 10_250), (77_777, 5, 18_875), (1, 0, 0)] {
             m.price = price;
             m.off = off;
             m.tax = tax;

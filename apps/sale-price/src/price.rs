@@ -15,19 +15,21 @@ pub const PLACES: [u32; 5] = [10_000, 1_000, 100, 10, 1];
 
 pub const OFF_STEP: u32 = 5;
 pub const OFF_MAX: u32 = 95;
-/// The tax goes up in quarters of a percent, to 20%.
-pub const TAX_STEP: u32 = 25;
-pub const TAX_MAX: u32 = 2_000;
+/// The tax goes up in eighths of a percent, to 20%, so rates like 8.875% can be set.
+pub const TAX_STEP: u32 = 125;
+pub const TAX_MAX: u32 = 20_000;
 
-/// The saved blob: magic, the tax (u16, little-endian).
-const MAGIC: &[u8; 2] = b"S1";
+/// The saved blob: magic, the tax (u16, little-endian), in thousandths of a percent.
+const MAGIC: &[u8; 2] = b"S2";
+/// The first blob kept the tax in hundredths of a percent.
+const MAGIC_HUNDREDTHS: &[u8; 2] = b"S1";
 pub const BLOB_LEN: usize = 4;
 
 pub struct Sale {
     pub price: u32,
     /// Percent off, 0 to 95 in fives.
     pub off: u32,
-    /// Hundredths of a percent, so 10.25% is 1025; kept across restarts.
+    /// Thousandths of a percent, so 8.875% is 8875; kept across restarts.
     pub tax: u32,
     pub field: Field,
 }
@@ -48,7 +50,7 @@ impl Sale {
 
     /// The tax on the discounted price, to the nearest cent, half a cent up.
     pub fn taxed(&self) -> u32 {
-        ((self.price - self.saved()) * self.tax + 5_000) / 10_000
+        ((self.price - self.saved()) * self.tax + 50_000) / 100_000
     }
 
     pub fn pay(&self) -> u32 {
@@ -103,11 +105,17 @@ impl Sale {
 
     /// A blob that is not ours, or a tax out of range, keeps no tax.
     pub fn load(&mut self, b: &[u8]) {
-        if b.len() == BLOB_LEN && &b[..2] == MAGIC {
-            let tax = u32::from(u16::from_le_bytes([b[2], b[3]]));
-            if tax <= TAX_MAX {
-                self.tax = tax;
-            }
+        if b.len() != BLOB_LEN {
+            return;
+        }
+        let saved = u32::from(u16::from_le_bytes([b[2], b[3]]));
+        let tax = match &b[..2] {
+            m if m == MAGIC => saved,
+            m if m == MAGIC_HUNDREDTHS => saved * 10,
+            _ => return,
+        };
+        if tax <= TAX_MAX {
+            self.tax = tax;
         }
     }
 }
@@ -121,23 +129,23 @@ mod tests {
         if x - f >= 0.5 { f + 1.0 } else { f }
     }
 
-    /// The original's arithmetic in doubles, as a script runtime does it.
+    /// The original's arithmetic in doubles, as a script runtime does it, with the tax in thousandths of a percent.
     fn reference(price: u32, off: u32, tax: u32) -> (u32, u32, u32) {
         let saved = js_round(price as f64 * off as f64 / 100.0);
-        let taxed = js_round((price as f64 - saved) * tax as f64 / 10_000.0);
+        let taxed = js_round((price as f64 - saved) * tax as f64 / 100_000.0);
         (saved as u32, taxed as u32, (price as f64 - saved + taxed) as u32)
     }
 
     #[test]
     fn matches_the_original_for_every_price() {
         for price in 0..100_000 {
-            for (off, tax) in [(0, 0), (20, 825), (25, 1025), (95, 2000), (price % 20 * 5, price % 81 * 25)] {
+            for (off, tax) in [(0, 0), (20, 8_250), (25, 10_250), (0, 8_875), (95, 20_000), (price % 20 * 5, price % 161 * 125)] {
                 let s = Sale { price, off, tax, field: Field::Off };
                 assert_eq!((s.saved(), s.taxed(), s.pay()), reference(price, off, tax), "{price} {off} {tax}");
             }
         }
         for off in (0..=OFF_MAX).step_by(5) {
-            for tax in (0..=TAX_MAX).step_by(25) {
+            for tax in (0..=TAX_MAX).step_by(TAX_STEP as usize) {
                 for price in [1, 3, 10, 50, 99, 199, 1_999, 4_321, 99_999] {
                     let s = Sale { price, off, tax, field: Field::Off };
                     assert_eq!((s.saved(), s.taxed(), s.pay()), reference(price, off, tax));
@@ -149,8 +157,24 @@ mod tests {
     #[test]
     fn known_values() {
         // $59.99, 30% off, 8.25% tax: $18.00 off, $3.46 tax, $45.45 to pay
-        let s = Sale { price: 5_999, off: 30, tax: 825, field: Field::Off };
+        let s = Sale { price: 5_999, off: 30, tax: 8_250, field: Field::Off };
         assert_eq!((s.saved(), s.taxed(), s.pay()), (1_800, 346, 4_545));
+        // $100.00, no discount, New York City's 8.875%: $8.88 tax (8.875 rounds half up), $108.88 to pay
+        let s = Sale { price: 10_000, off: 0, tax: 8_875, field: Field::Off };
+        assert_eq!((s.saved(), s.taxed(), s.pay()), (0, 888, 10_888));
+        // $19.99 at 8.875%: 177.41 cents of tax, $1.77
+        let s = Sale { price: 1_999, off: 0, tax: 8_875, field: Field::Off };
+        assert_eq!(s.taxed(), 177);
+    }
+
+    #[test]
+    fn eight_point_eight_seven_five_can_be_set() {
+        let mut s = Sale::new();
+        s.field = Field::Tax;
+        s.crown(71);
+        assert_eq!(s.tax, 8_875);
+        s.crown(-1);
+        assert_eq!(s.tax, 8_750);
     }
 
     #[test]
@@ -164,11 +188,11 @@ mod tests {
         s.crown(30);
         assert_eq!(s.off, 95);
         s.field = Field::Tax;
-        assert!(s.crown(41));
-        assert_eq!(s.tax, 1_025);
-        s.crown(100);
-        assert_eq!(s.tax, 2_000);
-        s.crown(-100);
+        assert!(s.crown(82));
+        assert_eq!(s.tax, 10_250);
+        s.crown(200);
+        assert_eq!(s.tax, 20_000);
+        s.crown(-200);
         assert_eq!(s.tax, 0);
         s.price = 90_005;
         s.field = Field::Digit(10_000);
@@ -197,13 +221,22 @@ mod tests {
     #[test]
     fn the_tax_survives_a_restart() {
         let mut s = Sale::new();
-        s.tax = 1_025;
+        s.tax = 8_875;
         let mut t = Sale::new();
         t.load(&s.save());
-        assert_eq!(t.tax, 1_025);
+        assert_eq!(t.tax, 8_875);
         let mut u = Sale::new();
-        u.load(b"S1\xff\xff");
+        u.load(b"S2\xff\xff");
+        u.load(b"S1\xd1\x07");
         u.load(b"XX\x19\x00");
         assert_eq!(u.tax, 0);
+    }
+
+    #[test]
+    fn a_tax_saved_in_hundredths_still_loads() {
+        // 10.25% as the first blob kept it: 1025 hundredths
+        let mut s = Sale::new();
+        s.load(b"S1\x01\x04");
+        assert_eq!(s.tax, 10_250);
     }
 }

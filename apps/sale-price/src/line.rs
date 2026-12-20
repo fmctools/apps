@@ -51,18 +51,17 @@ impl<const N: usize> Line<N> {
         self.num(cents % 100)
     }
 
-    /// A number given in hundredths, as a script prints it: "10.25", "10.5", "10", "-0.25".
-    pub fn hundredths(&mut self, h: i32) -> &mut Self {
-        if h < 0 {
-            self.push("-");
-        }
-        let h = h.unsigned_abs();
-        self.num(h / 100);
-        let rest = h % 100;
+    /// A number given in thousandths, with no trailing zeros: "8.875", "10.25", "10.5", "10", "0.125".
+    pub fn thousandths(&mut self, t: u32) -> &mut Self {
+        self.num(t / 1000);
+        let mut rest = t % 1000;
         if rest != 0 {
-            self.push(".").num(rest / 10);
-            if rest % 10 != 0 {
-                self.num(rest % 10);
+            self.push(".");
+            let mut place = 100;
+            while rest != 0 {
+                self.num(rest / place);
+                rest %= place;
+                place /= 10;
             }
         }
         self
@@ -87,14 +86,16 @@ mod tests {
     }
 
     #[test]
-    fn hundredths() {
-        let h = |n| Line::<16>::new().hundredths(n).as_str().to_string();
-        assert_eq!(h(1025), "10.25");
-        assert_eq!(h(1050), "10.5");
-        assert_eq!(h(1000), "10");
-        assert_eq!(h(5), "0.05");
-        assert_eq!(h(0), "0");
-        assert_eq!(h(-1800), "-18");
-        assert_eq!(h(-25), "-0.25");
+    fn thousandths() {
+        let t = |n| Line::<16>::new().thousandths(n).as_str().to_string();
+        assert_eq!(t(8875), "8.875");
+        assert_eq!(t(10250), "10.25");
+        assert_eq!(t(10500), "10.5");
+        assert_eq!(t(10000), "10");
+        assert_eq!(t(125), "0.125");
+        assert_eq!(t(5), "0.005");
+        assert_eq!(t(50), "0.05");
+        assert_eq!(t(0), "0");
+        assert_eq!(t(19875), "19.875");
     }
 }
