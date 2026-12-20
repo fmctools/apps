@@ -18,6 +18,8 @@ use cmf_wp2_ui::color::Rgb;
 pub const PETS: u8 = 12;
 /// From this many pets the eyes stay shut.
 const DROWSY: u8 = 8;
+/// How long a nap lasts while the app is open: then they wake and can be petted to sleep again.
+pub const NAP_MS: u32 = 60_000;
 pub const LAMP_FULL: u8 = 3;
 
 const NAME: usize = 72;
@@ -125,7 +127,8 @@ impl Cafe {
         self.known[0] = (id, n);
     }
 
-    fn wake(&mut self) {
+    /// Awake again after a nap; how often they were tucked in stays.
+    pub fn wake(&mut self) {
         self.pets = 0;
         self.shut = false;
         self.asleep = false;
@@ -374,5 +377,23 @@ pub mod tests {
         d = Cafe::new();
         d.load(&blob[1..]);
         assert_eq!(d.guest, None);
+    }
+
+    #[test]
+    fn after_a_nap_they_can_be_tucked_in_again() {
+        let mut c = Cafe::new();
+        visit(&mut c, 30, 0, "Biscuit");
+        for _ in 0..PETS {
+            c.pet();
+        }
+        assert!(c.asleep && !c.pet(), "asleep: a pet does nothing");
+        c.wake();
+        assert!(!c.asleep && c.pets == 0);
+        assert_eq!(c.tucked(), 1, "the count stays");
+        for _ in 0..PETS - 1 {
+            assert!(!c.pet());
+        }
+        assert!(c.pet());
+        assert_eq!(c.tucked(), 2);
     }
 }

@@ -1,5 +1,6 @@
 Take a resident of your Slumber Cafe along on the watch, as they look right now. Tap to pet them. Twelve pets and they purr
-themselves to sleep, and the watch keeps count of how often you tucked each of them in.
+themselves to sleep, and the watch keeps count of how often you tucked each of them in. A minute later they wake up,
+ready for another round.
 
 Turn the crown to dim the lamp.
 

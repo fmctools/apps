@@ -72,7 +72,9 @@ pub fn draw(s: &mut impl Surface, cafe: &Cafe) {
     s.rect(0, 0, SIZE, SIZE, BLACK.rgb565());
     let Some(guest) = &cafe.guest else {
         text(s, 190, 2, 400, WHITE, "Nobody here yet");
-        text(s, 250, 1, 400, DIM, "Residents come from Slumber Cafe");
+        text(s, 250, 1, 400, DIM, "Open Slumber Cafe on your iPhone,");
+        text(s, 280, 1, 400, DIM, "pick someone and tap");
+        text(s, 310, 1, 400, WHITE, "Take them with you");
         return;
     };
     let lamp = cafe.lamp.min(LAMP_FULL);
