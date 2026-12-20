@@ -72,9 +72,13 @@ mod device {
             let wait = if paused {
                 u32::MAX
             } else {
-                left(now, lit_until).min(left(now, save_at)).min(motor.wait().unwrap_or(u32::MAX))
+                let timers = left(now, lit_until).min(left(now, save_at)).min(left(now, c.ask_ends()));
+                timers.min(motor.wait().unwrap_or(u32::MAX))
             };
             let Some(e) = api.event(wait) else {
+                if c.expire(api.now()) {
+                    draw(api, &c);
+                }
                 if due(api, save_at) {
                     save(api, &c);
                     save_at = None;
@@ -87,6 +91,7 @@ mod device {
             };
             match e.kind {
                 BUTTON => {
+                    press.cancel();
                     motor.off();
                     if save_at.is_some() {
                         save(api, &c);
@@ -100,7 +105,7 @@ mod device {
                     if save_at.take().is_some() {
                         save(api, &c);
                     }
-                    c.asked = false;
+                    c.asked = None;
                     paused = true;
                     continue;
                 }
@@ -119,7 +124,14 @@ mod device {
                 }
                 TOUCH_UP if !paused => {
                     let Some((x, y)) = press.up() else { continue };
-                    match c.tap(hit(&c, x, y)) {
+                    let Some(t) = hit(&c, x, y) else {
+                        // a tap on no target still takes back "Sure?"
+                        if c.asked.take().is_some() {
+                            draw(api, &c);
+                        }
+                        continue;
+                    };
+                    match c.tap(t, api.now()) {
                         Did::Nothing => continue,
                         Did::Shown => {}
                         Did::Row(end) => {

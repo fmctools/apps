@@ -27,16 +27,28 @@ const BUTTON_W: i32 = 150;
 const BUTTON_H: i32 = 56;
 const BUTTON_X: [i32; 2] = [149, 317];
 const DONE_W: i32 = 180;
+/// How far past a drawn button a tap still counts as on it.
+const BUTTON_PAD: i32 = 6;
+/// The row target ends this far above the buttons: a tap in between does nothing.
+const ROW_GAP: i32 = 20;
 
-pub fn hit(c: &Count, x: i32, y: i32) -> Tap {
-    if y < BUTTON_Y - 10 {
-        Tap::Row
+/// Whether `x, y` is on the button centred on `cx` and `w` wide.
+fn on(cx: i32, w: i32, x: i32, y: i32) -> bool {
+    (x - cx).abs() <= w / 2 + BUTTON_PAD && (BUTTON_Y - BUTTON_PAD..BUTTON_Y + BUTTON_H + BUTTON_PAD).contains(&y)
+}
+
+/// Everything above the buttons is the row target; the buttons count only where they are drawn.
+pub fn hit(c: &Count, x: i32, y: i32) -> Option<Tap> {
+    if y < BUTTON_Y - ROW_GAP {
+        Some(Tap::Row)
     } else if c.setting {
-        Tap::Done
-    } else if x < C {
-        Tap::Repeat
+        on(C, DONE_W, x, y).then_some(Tap::Done)
+    } else if on(BUTTON_X[0], BUTTON_W, x, y) {
+        Some(Tap::Repeat)
+    } else if on(BUTTON_X[1], BUTTON_W, x, y) {
+        Some(Tap::Reset)
     } else {
-        Tap::Reset
+        None
     }
 }
 
@@ -66,7 +78,7 @@ pub fn frame(s: &mut impl Surface, c: &Count) {
         font::centre(s, C, PLACE_Y, place.as_str(), white);
     }
     pill(s, BUTTON_X[0], BUTTON_W, "Repeat", ROW_BG);
-    if c.asked {
+    if c.asked.is_some() {
         pill(s, BUTTON_X[1], BUTTON_W, "Sure?", ACCENT);
     } else {
         pill(s, BUTTON_X[1], BUTTON_W, "Reset", ROW_BG);
@@ -98,7 +110,7 @@ mod tests {
         c.rows = MAX_ROWS as u16;
         c.length = 99;
         stays_on_screen(&c);
-        c.asked = true;
+        c.asked = Some(0);
         stays_on_screen(&c);
         c.setting = true;
         stays_on_screen(&c);
@@ -109,11 +121,20 @@ mod tests {
     #[test]
     fn taps_land_where_drawn() {
         let mut c = Count::new();
-        assert_eq!(hit(&c, C, ROWS_Y + 40), Tap::Row);
-        assert_eq!(hit(&c, BUTTON_X[0], BUTTON_Y + 20), Tap::Repeat);
-        assert_eq!(hit(&c, BUTTON_X[1], BUTTON_Y + 20), Tap::Reset);
+        assert_eq!(hit(&c, C, ROWS_Y + 40), Some(Tap::Row));
+        assert_eq!(hit(&c, C, PLACE_Y + 40), Some(Tap::Row));
+        assert_eq!(hit(&c, BUTTON_X[0], BUTTON_Y + 20), Some(Tap::Repeat));
+        assert_eq!(hit(&c, BUTTON_X[1], BUTTON_Y + 20), Some(Tap::Reset));
+        // the band over the buttons, the gap between them and the rim beside them are no target at all
+        assert_eq!(hit(&c, BUTTON_X[1], BUTTON_Y - 10), None);
+        assert_eq!(hit(&c, C, BUTTON_Y + 20), None);
+        assert_eq!(hit(&c, 50, BUTTON_Y + 20), None);
+        // no point is on two targets: Repeat and Reset are apart, and both clear of the row target
+        assert!(BUTTON_X[0] + BUTTON_W / 2 + BUTTON_PAD < BUTTON_X[1] - BUTTON_W / 2 - BUTTON_PAD);
+        assert!(BUTTON_Y - ROW_GAP < BUTTON_Y - BUTTON_PAD);
         c.setting = true;
-        assert_eq!(hit(&c, C, BUTTON_Y + 20), Tap::Done);
-        assert_eq!(hit(&c, C, LENGTH_Y), Tap::Row);
+        assert_eq!(hit(&c, C, BUTTON_Y + 20), Some(Tap::Done));
+        assert_eq!(hit(&c, C + DONE_W / 2 + 30, BUTTON_Y + 20), None);
+        assert_eq!(hit(&c, C, LENGTH_Y), Some(Tap::Row));
     }
 }

@@ -6,6 +6,8 @@ pub const BLOB_LEN: usize = 5;
 pub const MAX_ROWS: i32 = 9999;
 const LENGTH_MIN: i32 = 2;
 const LENGTH_MAX: i32 = 99;
+/// How long "Sure?" waits for the second tap on Reset, in milliseconds.
+pub const ASK_MS: u32 = 4000;
 
 /// Where a tap landed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,13 +41,27 @@ pub struct Count {
     pub length: u8,
     /// The crown sets the repeat's length instead of the rows. Not saved.
     pub setting: bool,
-    /// Reset asked "Sure?". Not saved.
-    pub asked: bool,
+    /// When Reset asked "Sure?", in the clock's milliseconds. Not saved.
+    pub asked: Option<u32>,
 }
 
 impl Count {
     pub fn new() -> Count {
-        Count { rows: 0, length: 8, setting: false, asked: false }
+        Count { rows: 0, length: 8, setting: false, asked: None }
+    }
+
+    /// When "Sure?" stops waiting, if it is up.
+    pub fn ask_ends(&self) -> Option<u32> {
+        self.asked.map(|t| t.wrapping_add(ASK_MS))
+    }
+
+    /// Takes "Sure?" back once it has waited long enough. `true` if it went.
+    pub fn expire(&mut self, now: u32) -> bool {
+        let due = self.ask_ends().is_some_and(|t| (now.wrapping_sub(t) as i32) >= 0);
+        if due {
+            self.asked = None;
+        }
+        due
     }
 
     /// The repeat the last row is in and its row in it, from 1; `None` before the first row.
@@ -58,7 +74,9 @@ impl Count {
         self.rows = n.clamp(0, MAX_ROWS) as u16;
     }
 
-    pub fn tap(&mut self, t: Tap) -> Did {
+    /// A tap at `now` milliseconds.
+    pub fn tap(&mut self, t: Tap, now: u32) -> Did {
+        self.expire(now);
         match (self.setting, t) {
             (true, Tap::Done) => {
                 self.setting = false;
@@ -66,22 +84,22 @@ impl Count {
             }
             (true, _) | (false, Tap::Done) => Did::Nothing,
             (false, Tap::Row) => {
-                self.asked = false;
+                self.asked = None;
                 self.set_rows(i32::from(self.rows) + 1);
                 Did::Row(self.place().is_some_and(|(_, row)| row == u32::from(self.length)))
             }
             (false, Tap::Repeat) => {
                 self.setting = true;
-                self.asked = false;
+                self.asked = None;
                 Did::Shown
             }
-            (false, Tap::Reset) if self.asked => {
+            (false, Tap::Reset) if self.asked.is_some() => {
                 self.rows = 0;
-                self.asked = false;
+                self.asked = None;
                 Did::Changed
             }
             (false, Tap::Reset) => {
-                self.asked = true;
+                self.asked = Some(now);
                 Did::Shown
             }
         }
@@ -89,7 +107,7 @@ impl Count {
 
     /// The crown: the rows, or the repeat's length while setting it.
     pub fn turn(&mut self, steps: i32) {
-        self.asked = false;
+        self.asked = None;
         if self.setting {
             self.length = (i32::from(self.length) + steps).clamp(LENGTH_MIN, LENGTH_MAX) as u8;
         } else {
@@ -126,39 +144,39 @@ mod tests {
         let mut c = Count::new();
         assert_eq!(c.place(), None);
         for _ in 0..7 {
-            assert_eq!(c.tap(Tap::Row), Did::Row(false));
+            assert_eq!(c.tap(Tap::Row, 0), Did::Row(false));
         }
         assert_eq!(c.place(), Some((1, 7)));
-        assert_eq!(c.tap(Tap::Row), Did::Row(true));
+        assert_eq!(c.tap(Tap::Row, 0), Did::Row(true));
         assert_eq!(c.place(), Some((1, 8)));
-        c.tap(Tap::Row);
+        c.tap(Tap::Row, 0);
         assert_eq!(c.place(), Some((2, 1)));
         c.turn(-20);
         assert_eq!(c.rows, 0);
         c.turn(12_000);
         assert_eq!(c.rows, 9999);
-        c.tap(Tap::Row);
+        c.tap(Tap::Row, 0);
         assert_eq!(c.rows, 9999);
     }
 
     #[test]
     fn repeat_length_on_its_own_screen() {
         let mut c = Count::new();
-        c.tap(Tap::Row);
-        assert_eq!(c.tap(Tap::Repeat), Did::Shown);
+        c.tap(Tap::Row, 0);
+        assert_eq!(c.tap(Tap::Repeat, 0), Did::Shown);
         assert!(c.setting);
         // taps away from Done do nothing there
-        assert_eq!(c.tap(Tap::Row), Did::Nothing);
+        assert_eq!(c.tap(Tap::Row, 0), Did::Nothing);
         c.turn(-10);
         assert_eq!(c.length, 2);
         c.turn(200);
         assert_eq!(c.length, 99);
         c.turn(-95);
         assert_eq!((c.length, c.rows), (4, 1));
-        assert_eq!(c.tap(Tap::Done), Did::Shown);
+        assert_eq!(c.tap(Tap::Done, 0), Did::Shown);
         assert!(!c.setting);
         for _ in 0..3 {
-            c.tap(Tap::Row);
+            c.tap(Tap::Row, 0);
         }
         assert_eq!(c.place(), Some((1, 4)));
     }
@@ -167,20 +185,40 @@ mod tests {
     fn reset_asks_first() {
         let mut c = Count::new();
         c.turn(30);
-        assert_eq!(c.tap(Tap::Reset), Did::Shown);
-        assert!(c.asked);
+        assert_eq!(c.tap(Tap::Reset, 0), Did::Shown);
+        assert!(c.asked.is_some());
         // the crown or a row takes the question back
         c.turn(1);
-        assert!(!c.asked);
-        c.tap(Tap::Reset);
-        c.tap(Tap::Row);
-        assert_eq!((c.asked, c.rows), (false, 32));
-        c.tap(Tap::Reset);
-        assert_eq!(c.tap(Tap::Reset), Did::Changed);
-        assert_eq!((c.rows, c.asked), (0, false));
-        c.tap(Tap::Reset);
-        c.tap(Tap::Repeat);
-        assert!(!c.asked);
+        assert!(c.asked.is_none());
+        c.tap(Tap::Reset, 0);
+        c.tap(Tap::Row, 0);
+        assert_eq!((c.asked, c.rows), (None, 32));
+        c.tap(Tap::Reset, 0);
+        assert_eq!(c.tap(Tap::Reset, 0), Did::Changed);
+        assert_eq!((c.rows, c.asked), (0, None));
+        c.tap(Tap::Reset, 0);
+        c.tap(Tap::Repeat, 0);
+        assert!(c.asked.is_none());
+    }
+
+    #[test]
+    fn sure_gives_up_after_a_few_seconds() {
+        let mut c = Count::new();
+        c.turn(30);
+        c.tap(Tap::Reset, 1000);
+        assert!(!c.expire(1000 + ASK_MS - 1));
+        assert_eq!(c.ask_ends(), Some(1000 + ASK_MS));
+        assert!(c.expire(1000 + ASK_MS));
+        assert!(c.asked.is_none());
+        // a second tap on Reset after the wait asks again instead of resetting
+        c.tap(Tap::Reset, 2000);
+        assert_eq!(c.tap(Tap::Reset, 2000 + ASK_MS + 10), Did::Shown);
+        assert_eq!(c.rows, 30);
+        assert_eq!(c.tap(Tap::Reset, 2000 + ASK_MS + 500), Did::Changed);
+        assert_eq!(c.rows, 0);
+        // the clock wrapping round does not keep it up
+        c.tap(Tap::Reset, u32::MAX - 100);
+        assert!(c.expire(ASK_MS));
     }
 
     #[test]

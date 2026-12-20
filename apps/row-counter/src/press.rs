@@ -1,8 +1,9 @@
 //! A tap counts when the finger lifts, at the point it went down, and only if it stayed put: the stock back swipe
 //! starts with a touch too, and must not act on the screen under it.
 
-/// How far the finger may move, in pixels either way, and still be a tap.
-const SLOP: i32 = 24;
+/// How far the finger may move, in pixels either way, and still be a tap. The loader takes the finger for its back
+/// swipe at about 16 px, so this stays under that.
+const SLOP: i32 = 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Press {
@@ -35,19 +36,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn taps_and_swipes() {
+    fn a_tap_counts_at_the_point_it_went_down() {
         let mut p = Press::default();
         assert_eq!(p.up(), None);
         p.down(100, 200);
-        p.moved(110, 190);
+        p.moved(108, 192);
         assert_eq!(p.up(), Some((100, 200)));
         assert_eq!(p.up(), None);
-        // a right swipe is no tap
-        p.down(30, 233);
-        p.moved(130, 233);
-        p.moved(100, 233);
+    }
+
+    #[test]
+    fn a_twelve_pixel_move_is_no_tap() {
+        let mut p = Press::default();
+        p.down(100, 200);
+        p.moved(112, 200);
+        p.moved(100, 200);
         assert_eq!(p.up(), None);
-        p.down(30, 233);
+        p.down(100, 200);
+        p.moved(100, 188);
+        assert_eq!(p.up(), None);
+    }
+
+    #[test]
+    fn a_swipe_from_the_rim_is_no_tap() {
+        // the loader takes the finger at about 16 px and sends the lift
+        let mut p = Press::default();
+        p.down(20, 150);
+        p.moved(30, 150);
+        p.moved(40, 150);
+        assert_eq!(p.up(), None);
+    }
+
+    #[test]
+    fn the_button_cancels_a_press() {
+        let mut p = Press::default();
+        p.down(233, 233);
         p.cancel();
         assert_eq!(p.up(), None);
     }
