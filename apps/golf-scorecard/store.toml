@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Golf Scorecard"
+summary = "An 18-hole golf scorecard: strokes with the crown, par per hole, and your total against par"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/hole.png", "shots/par.png", "shots/summary.png"]
