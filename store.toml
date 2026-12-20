@@ -1,0 +1,5 @@
+name = "oxygenmove"
+summary = "Control your PC with the swoop of a hand." 
+version = "0.1.0"                   
+author = "✶◟azu"                  
+screenshots = ["shots/oxygenmove.png"]      
