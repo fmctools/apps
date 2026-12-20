@@ -27,7 +27,7 @@ mod device {
     /// The strokes are saved once the crown has been still this long.
     const SETTLE_MS: u32 = 1000;
     /// A tapped New waits this long for Clear, then goes back to the summary.
-    const ASK_MS: u32 = 4000;
+    const ASK_MS: u32 = 6000;
 
     fn draw(api: &'static Api, c: &Card) {
         let mut screen = api;
