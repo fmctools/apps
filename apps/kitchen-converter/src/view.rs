@@ -71,7 +71,7 @@ pub fn frame(s: &mut impl Surface, m: &Conv) {
     s.rect(0, 0, SIZE, SIZE, BLACK.rgb565());
     let (from, to) = m.units();
     let mut amount = Line::<12>::new();
-    amount.hundredths(m.amount);
+    m.amount_text(&mut amount);
     quantity(s, AMOUNT_Y, amount.as_str(), from, WHITE);
     font::centre(s, C, IS_Y, "is", DIM.rgb565());
     let mut answer = Line::<12>::new();
