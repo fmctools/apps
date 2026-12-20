@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <defs>
+    <linearGradient id="bg" x1="0.15" y1="0.05" x2="0.85" y2="0.95"><stop offset="0" stop-color="#C88AE8"/><stop offset="0.55" stop-color="#8A4BB8"/><stop offset="1" stop-color="#4A2266"/></linearGradient>
+    <radialGradient id="sheen" cx="0.32" cy="0.18" r="0.75">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.3"/>
+      <stop offset="0.6" stop-color="#fff" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="1.6" stdDeviation="1.4" flood-color="#000" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+  <circle cx="48" cy="48" r="48" fill="url(#bg)"/>
+  <circle cx="48" cy="48" r="48" fill="url(#sheen)"/>
+  <circle cx="48" cy="48" r="47" fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="2"/>
+  <g filter="url(#shadow)">
+    <path d="M60 64C66 70 72 72 78 70" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>
+    <circle cx="46" cy="48" r="22" fill="#fff"/>
+    <g fill="none" stroke="#8A4BB8" stroke-width="2.8" stroke-linecap="round">
+      <path d="M30 36C38 42 40 56 34 64"/>
+      <path d="M40 27C50 36 52 56 44 69"/>
+      <path d="M53 27C62 38 63 56 56 68"/>
+      <path d="M26 46C36 44 52 46 66 54"/>
+    </g>
+  </g>
+</svg>
