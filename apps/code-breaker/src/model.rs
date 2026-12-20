@@ -6,6 +6,9 @@ pub const TRIES: usize = 8;
 
 pub type Code = [u8; DIGITS];
 
+/// After the game ends, New waits this long, so a quick extra tap on Try does not hide the result.
+pub const HOLD_MS: u32 = 1_000;
+
 /// A small xorshift generator: the codes only have to differ.
 pub struct Rng(u32);
 
@@ -54,6 +57,8 @@ pub enum Tap {
     /// The eighth try was wrong: the code is shown.
     Lost,
     NewGame,
+    /// Try on a guess already in the list, or New right after the end: nothing happens.
+    Nothing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,11 +70,13 @@ pub struct Model {
     pub won: bool,
     /// The digit the crown turns.
     pub place: usize,
+    /// When the game ended, while New still waits.
+    ended_at: Option<u32>,
 }
 
 impl Model {
     pub fn new(rng: &mut Rng) -> Model {
-        let mut m = Model { code: [1; DIGITS], guess: [1; DIGITS], past: [[0; DIGITS]; TRIES], tries: 0, won: false, place: 0 };
+        let mut m = Model { code: [1; DIGITS], guess: [1; DIGITS], past: [[0; DIGITS]; TRIES], tries: 0, won: false, place: 0, ended_at: None };
         m.deal(rng);
         m
     }
@@ -83,22 +90,31 @@ impl Model {
         self.tries = 0;
         self.won = false;
         self.place = 0;
+        self.ended_at = None;
     }
 
     pub fn over(&self) -> bool {
         self.won || self.tries == TRIES
     }
 
-    pub fn tap(&mut self, hit: Hit, rng: &mut Rng) -> Tap {
+    /// A tap at `now` (milliseconds).
+    pub fn tap(&mut self, hit: Hit, rng: &mut Rng, now: u32) -> Tap {
         match hit {
             Hit::Button if self.over() => {
+                if self.ended_at.is_some_and(|t| now.wrapping_sub(t) < HOLD_MS) {
+                    return Tap::Nothing;
+                }
                 self.deal(rng);
                 Tap::NewGame
             }
+            Hit::Button if self.past[..self.tries].contains(&self.guess) => Tap::Nothing,
             Hit::Button => {
                 self.past[self.tries] = self.guess;
                 self.tries += 1;
                 self.won = self.guess == self.code;
+                if self.over() {
+                    self.ended_at = Some(now);
+                }
                 if self.won {
                     Tap::Solved
                 } else if self.tries == TRIES {
@@ -161,7 +177,7 @@ mod tests {
         assert_eq!(m.guess, [1, 1, 1, 1]);
         assert!(m.turn(-1));
         assert_eq!(m.guess, [6, 1, 1, 1]);
-        assert_eq!(m.tap(Hit::Place(2), &mut rng), Tap::Picked);
+        assert_eq!(m.tap(Hit::Place(2), &mut rng, 0), Tap::Picked);
         m.turn(3);
         assert_eq!(m.guess, [6, 1, 4, 1]);
         m.turn(3);
@@ -174,13 +190,13 @@ mod tests {
         let mut rng = Rng::new(5);
         let mut m = Model::new(&mut rng);
         m.code = [2, 3, 4, 5];
-        assert_eq!(m.tap(Hit::Button, &mut rng), Tap::Tried);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Tried);
         assert_eq!((m.tries, m.past[0]), (1, [1, 1, 1, 1]));
         m.guess = [2, 3, 4, 5];
-        assert_eq!(m.tap(Hit::Button, &mut rng), Tap::Solved);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Solved);
         assert!(m.over() && m.won);
         assert!(!m.turn(1));
-        assert_eq!(m.tap(Hit::Button, &mut rng), Tap::NewGame);
+        assert_eq!(m.tap(Hit::Button, &mut rng, HOLD_MS), Tap::NewGame);
         assert!(!m.over());
         assert_eq!((m.tries, m.guess, m.place), (0, [1, 1, 1, 1], 0));
     }
@@ -191,14 +207,55 @@ mod tests {
         let mut m = Model::new(&mut rng);
         m.code = [6, 6, 6, 6];
         for i in 0..TRIES - 1 {
-            m.guess = [1, 2, 3, (i % 5) as u8 + 1];
-            assert_eq!(m.tap(Hit::Button, &mut rng), Tap::Tried);
+            m.guess = [1, 2, (i / 5) as u8 + 1, (i % 5) as u8 + 1];
+            assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Tried);
         }
-        assert_eq!(m.tap(Hit::Button, &mut rng), Tap::Lost);
+        m.guess = [5, 5, 5, 5];
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Lost);
         assert!(m.over() && !m.won);
         assert_eq!(m.past[TRIES - 1], m.guess);
         // a tap on a digit still picks it but changes nothing that matters
-        assert_eq!(m.tap(Hit::Place(3), &mut rng), Tap::Picked);
+        assert_eq!(m.tap(Hit::Place(3), &mut rng, 0), Tap::Picked);
         assert!(m.over());
+    }
+
+    #[test]
+    fn a_quick_tap_after_the_end_keeps_the_result() {
+        let mut rng = Rng::new(9);
+        let mut m = Model::new(&mut rng);
+        m.code = [2, 2, 2, 2];
+        m.guess = [2, 2, 2, 2];
+        let t = u32::MAX - 300;
+        assert_eq!(m.tap(Hit::Button, &mut rng, t), Tap::Solved);
+        assert_eq!(m.tap(Hit::Button, &mut rng, t.wrapping_add(HOLD_MS - 1)), Tap::Nothing);
+        assert!(m.over() && m.won);
+        assert_eq!(m.code, [2, 2, 2, 2]);
+        assert_eq!(m.tap(Hit::Button, &mut rng, t.wrapping_add(HOLD_MS)), Tap::NewGame);
+        assert!(!m.over());
+        // the same after the last try
+        m.code = [6, 6, 6, 6];
+        for i in 0..TRIES {
+            m.guess = [1, 1, (i / 5) as u8 + 1, (i % 5) as u8 + 1];
+            m.tap(Hit::Button, &mut rng, 50);
+        }
+        assert!(m.over() && !m.won);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 50 + 200), Tap::Nothing);
+        assert_eq!(m.code, [6, 6, 6, 6]);
+    }
+
+    #[test]
+    fn trying_a_guess_again_wastes_no_try() {
+        let mut rng = Rng::new(9);
+        let mut m = Model::new(&mut rng);
+        m.code = [6, 6, 6, 6];
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Tried);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Nothing);
+        assert_eq!(m.tries, 1);
+        m.turn(1);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Tried);
+        // an older guess too
+        m.turn(-1);
+        assert_eq!(m.tap(Hit::Button, &mut rng, 0), Tap::Nothing);
+        assert_eq!(m.tries, 2);
     }
 }

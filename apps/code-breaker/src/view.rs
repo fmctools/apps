@@ -136,9 +136,9 @@ mod tests {
             m.place = p;
             stays_on_screen(&m);
         }
-        m.guess = [6, 5, 6, 5];
-        for _ in 0..TRIES {
-            m.tap(Hit::Button, &mut rng);
+        for i in 0..TRIES {
+            m.guess = [6, 5, (i / 5) as u8 + 1, (i % 5) as u8 + 1];
+            m.tap(Hit::Button, &mut rng, 0);
             stays_on_screen(&m);
         }
         assert!(m.over() && !m.won);

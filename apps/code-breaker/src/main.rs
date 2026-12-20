@@ -5,6 +5,8 @@ mod line;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod model;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
 
 #[cfg(not(any(target_os = "none", wp2_sim)))]
@@ -13,8 +15,9 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::model::{Model, Rng, Tap};
+    use crate::press::Press;
     use crate::view::{frame, hit};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::haptic::{ALERT, DONE, Motor, TICK};
 
     cmf_wp2_app::entry!(main);
@@ -40,6 +43,9 @@ mod device {
         let mut m = Model::new(&mut rng);
         let mut motor = Motor::new(api);
         let mut paused = false;
+        let mut press = Press::default();
+        // a finger that moves is no tap: older loaders send no moves and lose only that check
+        api.touch_moves(true);
         let mut awake: Option<u32> = Some(api.now());
         api.keep_screen_on(true);
         draw(api, &m);
@@ -62,6 +68,7 @@ mod device {
                     return 0;
                 }
                 PAUSE => {
+                    press.cancel();
                     motor.off();
                     paused = true;
                 }
@@ -69,13 +76,17 @@ mod device {
                     paused = false;
                     draw(api, &m);
                 }
-                TOUCH_DOWN if !paused => {
+                TOUCH_DOWN if !paused => press.down(i32::from(e.x), i32::from(e.y)),
+                TOUCH_MOVE => press.moved(i32::from(e.x), i32::from(e.y)),
+                TOUCH_UP if !paused => {
+                    let Some((x, y)) = press.up() else { continue };
                     awake = Some(api.now());
                     api.keep_screen_on(true);
-                    match m.tap(hit(i32::from(e.x), i32::from(e.y)), &mut rng) {
+                    match m.tap(hit(x, y), &mut rng, api.now()) {
                         Tap::Tried => motor.play(TICK),
                         Tap::Solved => motor.play(DONE),
                         Tap::Lost => motor.play(ALERT),
+                        Tap::Nothing => continue,
                         Tap::Picked | Tap::NewGame => {}
                     }
                     draw(api, &m);
