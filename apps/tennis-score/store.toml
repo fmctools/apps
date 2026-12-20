@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Tennis Score"
+summary = "Keeps the score of a tennis match: points, games and sets, best of three, with a tiebreak"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/game.png", "shots/deuce.png", "shots/won.png"]
