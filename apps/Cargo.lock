@@ -597,6 +597,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "show-this"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "site-calc"
 version = "0.1.0"
 dependencies = [

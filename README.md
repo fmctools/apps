@@ -37,6 +37,7 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 | [`fall-alert`](apps/fall-alert) | While open, asks "Are you OK?" after a hard fall and, with no answer, has the phone send a web request to a service you set up (needs FMC Companion; a helper, not an emergency device) |
 | [`wallet`](apps/wallet) | Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes on a white screen; cards come from the phone (needs FMC Companion on an iPhone) |
 | [`backtrack`](apps/backtrack) | Drops GPS points as you walk and points the way back to the start, straight or along the trail |
+| [`show-this`](apps/show-this) | Twelve big messages to hold up when you can't talk or can't hear: Yes, No, Thank you, I can't hear you and more |
 
 | [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
 ## Make your own app
