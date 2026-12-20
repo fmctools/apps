@@ -3,6 +3,10 @@
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod line;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod settle;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod split;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
@@ -12,9 +16,11 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
+    use crate::press::Press;
+    use crate::settle::Settle;
     use crate::split::{BLOB_LEN, Split};
     use crate::view::frame;
-    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -36,6 +42,11 @@ mod device {
             m.load(&blob[..n as usize]);
         }
         let mut paused = false;
+        let mut press = Press::default();
+        // the tip and the people are saved once the crown is still, not on every detent
+        let mut settle = Settle::default();
+        // a finger that moves is no tap: older loaders send no moves and lose only that check
+        api.touch_moves(true);
         // the screen stays on until this time, then the watch may dim it as usual
         let mut awake_until: Option<u32> = None;
         let mut redraw = true;
@@ -50,7 +61,11 @@ mod device {
                 Some(t) if !paused => t.wrapping_sub(api.now()).min(AWAKE_MS),
                 _ => u32::MAX,
             };
+            let wait = if paused { wait } else { wait.min(settle.wait(api.now())) };
             let Some(e) = api.event(wait) else {
+                if settle.due(api.now()) {
+                    api.save(&m.save());
+                }
                 if let Some(t) = awake_until {
                     if (api.now().wrapping_sub(t) as i32) >= 0 {
                         api.keep_screen_on(false);
@@ -61,21 +76,35 @@ mod device {
             };
             match e.kind {
                 BUTTON => {
+                    press.cancel();
+                    if settle.flush() {
+                        api.save(&m.save());
+                    }
                     api.keep_screen_on(false);
                     return 0;
                 }
-                PAUSE => paused = true,
+                PAUSE => {
+                    press.cancel();
+                    if settle.flush() {
+                        api.save(&m.save());
+                    }
+                    paused = true;
+                }
                 RESUME => {
                     paused = false;
                     redraw = true;
                 }
-                TOUCH_DOWN if !paused => {
-                    m.tap(i32::from(e.x), i32::from(e.y));
-                    redraw = true;
+                TOUCH_DOWN if !paused => press.down(i32::from(e.x), i32::from(e.y)),
+                TOUCH_MOVE => press.moved(i32::from(e.x), i32::from(e.y)),
+                TOUCH_UP if !paused => {
+                    if let Some((x, y)) = press.up() {
+                        m.tap(x, y);
+                        redraw = true;
+                    }
                 }
                 CROWN if !paused => {
                     if m.crown(i32::from(e.delta)) {
-                        api.save(&m.save());
+                        settle.turned(api.now());
                     }
                     redraw = true;
                 }

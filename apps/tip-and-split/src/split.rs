@@ -47,7 +47,8 @@ impl Split {
         self.bill + self.tip_cents()
     }
 
-    /// Each share, rounded up to the cent, so the shares always cover the total.
+    /// Each share, rounded up to the cent: together the shares never come to less than the total, and come to less
+    /// than a cent per person more.
     pub fn each(&self) -> u32 {
         self.total().div_ceil(self.people)
     }
@@ -150,6 +151,22 @@ mod tests {
         assert_eq!((s.tip_cents(), s.total(), s.each()), (38, 288, 96));
         let s = Split { bill: 1_000, tip: 0, people: 3, field: Field::Tip };
         assert_eq!(s.each(), 334);
+    }
+
+    #[test]
+    fn the_shares_cover_the_total_and_go_over_by_under_a_cent_each() {
+        for bill in (0..100_000).step_by(7) {
+            for tip in [0, 15, 18, 20, 50] {
+                for people in 1..=PEOPLE_MAX {
+                    let s = Split { bill, tip, people, field: Field::Tip };
+                    let over = s.each() * people - s.total();
+                    assert!(over < people, "{bill} {tip} {people}");
+                }
+            }
+        }
+        // $10.00 between three: $3.34 each, two cents over
+        let s = Split { bill: 1_000, tip: 0, people: 3, field: Field::Tip };
+        assert_eq!(s.each() * 3 - s.total(), 2);
     }
 
     #[test]
