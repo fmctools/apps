@@ -7,6 +7,8 @@ mod line;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod model;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
 
 #[cfg(not(any(target_os = "none", wp2_sim)))]
@@ -15,8 +17,9 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::model::{BLOB_MAX, Model};
+    use crate::press::Press;
     use crate::view::{frame, hit};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -37,6 +40,9 @@ mod device {
         if n > 0 {
             m.load(&blob[..n as usize]);
         }
+        let mut press = Press::default();
+        // a finger that moves is no tap: older loaders send no moves and lose only that check
+        api.touch_moves(true);
         api.keep_screen_on(true);
         let mut awake_from = api.now();
         let mut awake = true;
@@ -52,10 +58,12 @@ mod device {
             };
             let steps = match e.kind {
                 BUTTON => {
+                    press.cancel();
                     api.keep_screen_on(false);
                     return 0;
                 }
                 PAUSE => {
+                    press.cancel();
                     awake = false;
                     continue;
                 }
@@ -63,7 +71,18 @@ mod device {
                     draw(api, &m);
                     0
                 }
-                TOUCH_DOWN => hit(i32::from(e.x)),
+                TOUCH_DOWN => {
+                    press.down(i32::from(e.x), i32::from(e.y));
+                    continue;
+                }
+                TOUCH_MOVE => {
+                    press.moved(i32::from(e.x), i32::from(e.y));
+                    continue;
+                }
+                TOUCH_UP => match press.up() {
+                    Some((x, _)) => hit(x),
+                    None => continue,
+                },
                 CROWN => i32::from(e.delta),
                 _ => continue,
             };
