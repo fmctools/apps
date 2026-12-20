@@ -7,7 +7,7 @@ pub const MAX_ROWS: i32 = 9999;
 const LENGTH_MIN: i32 = 2;
 const LENGTH_MAX: i32 = 99;
 /// How long "Sure?" waits for the second tap on Reset, in milliseconds.
-pub const ASK_MS: u32 = 4000;
+pub const ASK_MS: u32 = 6000;
 
 /// Where a tap landed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
