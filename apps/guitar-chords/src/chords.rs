@@ -58,6 +58,11 @@ pub fn turned(pick: usize, steps: i32) -> usize {
     (pick as i32 + steps).rem_euclid(CHORDS.len() as i32) as usize
 }
 
+/// A tap on the left half goes back a chord, on the right half forward.
+pub fn tap_steps(x: i32) -> i32 {
+    if x < 233 { -1 } else { 1 }
+}
+
 const SAVE_VERSION: u8 = 1;
 
 pub fn encode(pick: usize) -> [u8; 2] {
@@ -167,5 +172,20 @@ mod tests {
         for bad in [&[][..], &[1], &[2, 3], &[1, 20], &[1, 2, 3]] {
             assert_eq!(decode(bad), 0);
         }
+    }
+
+    #[test]
+    fn a_swipe_out_leaves_the_chord_alone() {
+        use crate::press::Press;
+        // a right swipe that starts on the left half: before, its first touch went back a chord and the exit saved it
+        let mut p = Press::default();
+        p.down(80, 233);
+        p.moved(120, 233);
+        assert_eq!(p.up(300, 233).map(|(x, _)| tap_steps(x)), None);
+        // a tap still turns
+        p.down(80, 233);
+        assert_eq!(p.up(82, 235).map(|(x, _)| turned(3, tap_steps(x))), Some(2));
+        p.down(400, 233);
+        assert_eq!(p.up(400, 233).map(|(x, _)| turned(CHORDS.len() - 1, tap_steps(x))), Some(0));
     }
 }

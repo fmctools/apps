@@ -98,7 +98,8 @@ impl Wash {
                 self.hold(now, false);
                 Cue::None
             }
-            Phase::Paused if scrubbing && !self.by_hand => self.run(now, false),
+            // scrubbing goes on after any pause, a tap's too: a stray tap never latches the timer off
+            Phase::Paused if scrubbing => self.run(now, false),
             Phase::Paused if since(now, self.at) >= GIVE_UP_MS => {
                 *self = Wash { at: now, ..Wash::default() };
                 Cue::None
@@ -147,9 +148,10 @@ impl Wash {
         }
     }
 
-    /// The word under the countdown.
-    pub fn label(&self) -> &'static str {
+    /// The word under the countdown. `sensor`: the watch feels scrubbing; without it only a tap starts the timer.
+    pub fn label(&self, sensor: bool) -> &'static str {
         match self.phase {
+            Phase::Ready if !sensor => "Tap to start",
             Phase::Ready => "Ready",
             Phase::Running => "Washing",
             Phase::Paused => "Paused",
@@ -255,7 +257,7 @@ mod tests {
         assert_eq!(w.step(49_999, true), Cue::None);
         assert_eq!(w.seconds(49_999), 1);
         assert_eq!(w.step(50_000, true), Cue::Finished);
-        assert_eq!((w.phase, w.ring(50_000), w.label()), (Phase::Done, 0, "Done"));
+        assert_eq!((w.phase, w.ring(50_000), w.label(true)), (Phase::Done, 0, "Done"));
         // still scrubbing: done stays, no second count
         assert_eq!(w.step(60_000, true), Cue::None);
         assert_eq!(w.step(62_000, false), Cue::None);
@@ -273,7 +275,7 @@ mod tests {
         assert_eq!((w.phase, w.seconds(5000)), (Phase::Running, 15));
         assert_eq!(w.tap(5000), Cue::None);
         assert_eq!(w.phase, Phase::Paused);
-        assert_eq!(w.step(6000, true), Cue::None, "paused by hand: the hands do not restart it");
+        assert_eq!(w.step(6000, false), Cue::None, "paused by hand: it holds while the hands are still");
         assert_eq!(w.phase, Phase::Paused);
         assert_eq!(w.tap(7000), Cue::Started);
         assert_eq!(w.step(22_000, false), Cue::Finished);
@@ -291,7 +293,7 @@ mod tests {
         let mut w = Wash::default();
         w.tap(0);
         w.interrupt(4000);
-        assert_eq!(w.step(9000, true), Cue::None, "started by hand: a tap goes on");
+        assert_eq!(w.step(9000, false), Cue::None, "started by hand: still hands keep it held");
         assert_eq!(w.tap(9000), Cue::Started);
     }
 
@@ -351,5 +353,28 @@ mod tests {
         assert_eq!(seconds_label(20, &mut [0; 2]), "20");
         assert_eq!(seconds_label(7, &mut [0; 2]), "7");
         assert_eq!(seconds_label(0, &mut [0; 2]), "0");
+    }
+
+    #[test]
+    fn a_stray_tap_does_not_latch_the_timer_off() {
+        let mut w = Wash::default();
+        w.step(0, true);
+        assert_eq!(w.tap(3000), Cue::None, "a stray tap mid-wash");
+        assert_eq!(w.phase, Phase::Paused);
+        assert_eq!(w.step(3200, true), Cue::Started, "the hands are still scrubbing: it goes on");
+        assert_eq!(w.step(8000, true), Cue::None);
+        assert_eq!(w.seconds(8000), 13, "3 s, the stray tap's 0.2 s held, then 4.8 s");
+        assert_eq!(w.step(8000, false), Cue::None, "and holds when they stop, as a scrubbing wash does");
+        assert_eq!(w.phase, Phase::Paused);
+    }
+
+    #[test]
+    fn without_a_sensor_ready_says_tap_to_start() {
+        let w = Wash::default();
+        assert_eq!(w.label(false), "Tap to start");
+        assert_eq!(w.label(true), "Ready");
+        let mut w = Wash::default();
+        w.tap(0);
+        assert_eq!(w.label(false), "Washing");
     }
 }
