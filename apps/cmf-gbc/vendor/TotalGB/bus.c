@@ -386,6 +386,11 @@ void GB_write8(struct GB_Core* gb, uint16_t addr, uint8_t value)
             case 0x05: case 0x06: case 0x07: case 0x08: case 0x09:
                 if (is_oam_writeable(gb))
                 {
+                    #ifdef CMF_VIDEO
+                    // Only Y changes affect the index. Read X, tile and flags live.
+                    if (!(addr & 3) && gb->ppu.oam[addr & 0xFF] != value)
+                        CMF_VIDEO(gb)->height = 0;
+                    #endif
                     gb->ppu.oam[addr & 0xFF] = value;
                 }
                 break;
@@ -405,6 +410,17 @@ void GB_write8(struct GB_Core* gb, uint16_t addr, uint8_t value)
 
 uint16_t GB_read16(struct GB_Core* gb, uint16_t addr)
 {
+    #if defined(CMF_SYNC) && !GB_DEBUG
+    // Fetch both operand bytes from one mapping. Unusual masks, page
+    // boundaries and memory-mapped I/O must retain the two separate reads.
+    if (addr < 0xfdff && (addr & 0xfff) != 0xfff) {
+        const struct GB_MemMapEntry *entry = &gb->mmap[addr >> 12];
+        if ((entry->mask & 0xfff) == 0xfff) {
+            const uint8_t *p = entry->ptr + (addr & entry->mask);
+            return p[0] | ((uint16_t)p[1] << 8);
+        }
+    }
+    #endif
     const uint8_t lo = GB_read8(gb, addr + 0);
     const uint8_t hi = GB_read8(gb, addr + 1);
 

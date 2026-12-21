@@ -1,8 +1,10 @@
 //! workout: live heart rate with its zone, elapsed time and, on an outdoor run, distance and pace from the watch's
 //! own GPS. Start, pause, resume and end with the crown; a summary at the end; a buzz when the zone changes.
 //!
-//! - Setup: Run outside, Indoor, the age (the crown sets it; zones come from 220 minus age) and the unit.
-//! - Running: crown press pauses. The back swipe does nothing while a workout runs or is paused.
+//! - Setup: Run outside, Indoor, the age (the crown sets it; zones come from 220 minus age) and the unit. It opens
+//!   with no row selected: the first crown turn selects one, a press before that leaves.
+//! - Running: crown press pauses, and so does a popup until it closes. The back swipe does nothing while a workout
+//!   runs or is paused.
 //! - Paused: the crown picks Resume or End, a press confirms (or tap one).
 //! - Summary: time, distance, average pace, average and maximum heart rate, time in each zone.
 //!
@@ -13,6 +15,8 @@
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod fmt;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod workout;
@@ -22,9 +26,10 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
-    use crate::view::{hit, Frame, Gps, Hit, Screen, View, SETUP_ROWS};
-    use crate::workout::{max_hr, Phase, Sample, Settings, Workout, STORE_LEN};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, FROM_SWIPE, GPS, HEART, PAUSE, RESUME, TOUCH_DOWN};
+    use crate::press::Press;
+    use crate::view::{hit, setup_press, setup_turn, Frame, Gps, Hit, Screen, SetupPress, View, NO_FOCUS};
+    use crate::workout::{max_hr, setup_idle, Phase, Sample, Settings, Workout, SETUP_SENSOR_MS, STORE_LEN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, FROM_SWIPE, GPS, HEART, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::haptic::{Motor, Pattern, DONE, TICK};
 
     cmf_wp2_app::entry!(main);
@@ -43,6 +48,10 @@ mod device {
         workout: Option<Workout>,
         gps: Gps,
         motor: Motor,
+        /// The heart-rate sensor is on.
+        heart: bool,
+        /// The last touch or crown input, for [`setup_idle`].
+        input_at: u32,
     }
 
     impl App {
@@ -50,7 +59,23 @@ mod device {
             self.api.save(&self.settings.encode());
         }
 
+        fn heart_on(&mut self, on: bool) {
+            if self.heart != on {
+                self.heart = on;
+                self.api.heart_rate(on);
+            }
+        }
+
+        /// A touch or crown input: on setup it turns the sensor back on after [`setup_idle`] turned it off.
+        fn input(&mut self, now: u32) {
+            self.input_at = now;
+            if matches!(self.screen, Screen::Setup { .. }) {
+                self.heart_on(true);
+            }
+        }
+
         fn start(&mut self, outdoor: bool, now: u32) {
+            self.heart_on(true);
             self.workout = Some(Workout::start(outdoor, max_hr(self.settings.age), now));
             self.gps = match (outdoor, outdoor && self.api.gps(true) == 0) {
                 (false, _) => Gps::Off,
@@ -88,7 +113,7 @@ mod device {
                 w.end(now);
             }
             self.api.gps(false);
-            self.api.heart_rate(false);
+            self.heart_on(false);
             self.motor.play(DONE);
             self.go(Screen::Summary);
         }
@@ -119,7 +144,10 @@ mod device {
                     self.go(Screen::Setup { focus: 2, editing: false });
                 }
                 Screen::Setup { .. } | Screen::NoHeart | Screen::Summary if swipe => return false,
-                Screen::Setup { focus, .. } => self.row(focus, now),
+                Screen::Setup { focus, .. } => match setup_press(focus) {
+                    SetupPress::Leave => return false,
+                    SetupPress::Row(r) => self.row(r, now),
+                },
                 Screen::NoHeart | Screen::Summary => return false,
                 Screen::Running => self.pause(now),
                 Screen::Paused { end: false } => self.resume(now),
@@ -135,8 +163,7 @@ mod device {
                     self.go(Screen::Setup { focus: 2, editing: true });
                 }
                 Screen::Setup { focus, editing: false } => {
-                    let f = (focus as i32 + delta).clamp(0, SETUP_ROWS as i32 - 1) as u8;
-                    self.go(Screen::Setup { focus: f, editing: false });
+                    self.go(Screen::Setup { focus: setup_turn(focus, delta), editing: false });
                 }
                 Screen::Paused { end } => {
                     let e = if delta > 0 { true } else if delta < 0 { false } else { end };
@@ -165,7 +192,7 @@ mod device {
         fn quit(&mut self) -> i32 {
             self.motor.off();
             self.api.gps(false);
-            self.api.heart_rate(false);
+            self.heart_on(false);
             0
         }
     }
@@ -185,6 +212,8 @@ mod device {
         api.own_back(true);
         // the sensor starts now: a reading needs a few seconds with the panel lit, so it is there by Start
         let heart = api.heart_rate(true) == 0;
+        // a tap acts when the finger lifts without moving, so the first touch of a back swipe is no tap
+        api.touch_moves(true);
         let mut app = App {
             api,
             settings: load(api),
@@ -192,10 +221,13 @@ mod device {
             workout: None,
             gps: Gps::Off,
             motor: Motor::new(api),
+            heart,
+            input_at: api.now(),
         };
-        app.go(if heart { Screen::Setup { focus: 0, editing: false } } else { Screen::NoHeart });
+        app.go(if heart { Screen::Setup { focus: NO_FOCUS, editing: false } } else { Screen::NoHeart });
         let mut view = View::default();
         let mut paused = false;
+        let mut press = Press::default();
 
         loop {
             let now = api.now();
@@ -215,6 +247,13 @@ mod device {
             }
             let running = app.workout.as_ref().is_some_and(|w| w.phase == Phase::Running);
             let mut wait = if running && !paused { TICK_MS } else { u32::MAX };
+            if app.heart && matches!(app.screen, Screen::Setup { .. }) {
+                if setup_idle(app.input_at, now) {
+                    app.heart_on(false);
+                } else {
+                    wait = wait.min(SETUP_SENSOR_MS - now.wrapping_sub(app.input_at));
+                }
+            }
             if let Some(m) = app.motor.wait() {
                 wait = wait.min(m);
             }
@@ -235,24 +274,45 @@ mod device {
                     }
                     true
                 }
-                BUTTON => app.press(e.x == FROM_SWIPE, now),
+                BUTTON => {
+                    press.cancel();
+                    app.input(now);
+                    app.press(e.x == FROM_SWIPE, now)
+                }
                 CROWN => {
+                    app.input(now);
                     app.crown(e.delta.into());
                     true
                 }
-                TOUCH_DOWN => app.tap(e.x.into(), e.y.into(), now),
+                TOUCH_DOWN => {
+                    app.input(now);
+                    press.down(e.x.into(), e.y.into());
+                    true
+                }
+                TOUCH_MOVE => {
+                    press.moved(e.x.into(), e.y.into());
+                    true
+                }
+                TOUCH_UP => match press.up(e.x.into(), e.y.into()) {
+                    Some((x, y)) => app.tap(x, y, now),
+                    None => true,
+                },
                 PAUSE => {
                     // a popup over the app: the loader stops the sensors until RESUME; the workout pauses with them
+                    // and goes on when the popup goes, unless the user paused it
+                    press.cancel();
                     app.motor.off();
-                    if running {
-                        app.pause(now);
-                        app.motor.off();
+                    if app.workout.as_mut().is_some_and(|w| w.popup(now)) {
+                        app.go(Screen::Paused { end: false });
                     }
                     paused = true;
                     true
                 }
                 RESUME => {
                     paused = false;
+                    if app.workout.as_mut().is_some_and(|w| w.popup_gone(now)) {
+                        app.go(Screen::Running);
+                    }
                     view.invalidate();
                     true
                 }

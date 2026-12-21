@@ -24,6 +24,8 @@ const ARROW_Y: i32 = 190;
 const ARROW_R: i32 = 48;
 const DIST_Y: i32 = 272;
 const LEVEL_Y: i32 = 328;
+/// "No position saved", between the big time and how long ago.
+const NO_POS_Y: i32 = 236;
 
 /// What the GPS gives right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,8 +43,11 @@ pub enum Centre {
     /// A compass point while the way you walk is not known, and the distance.
     Compass(&'static str, Line<16>),
     Here,
+    /// The car has a position; where you are is not known yet.
     Finding,
-    /// No position: the time, big.
+    /// The spot was just saved without a fix and waits for one: the app has to stay open for it.
+    Saving,
+    /// No position: the time, big, and that no position was saved.
     Time(Line<16>),
 }
 
@@ -103,7 +108,7 @@ pub fn screen(m: &Model, today: Date, minute: u16, gps: Gps, course: Option<u16>
                 }
             }
         }
-        (None, Gps::Searching) if m.waiting => Centre::Finding,
+        (None, _) if m.waiting => Centre::Saving,
         (Some(_), _) => Centre::Finding,
         (None, _) => Centre::Time(time),
     };
@@ -176,9 +181,16 @@ pub fn frame(s: &mut impl Surface, scr: &Screen) {
                 }
                 Centre::Here => text::dots_centre(s, C, ARROW_Y - 36, "Here", 9, 8, ORANGE.rgb565()),
                 Centre::Finding => font::centre(s, C, ARROW_Y - font::HEIGHT / 2, "Finding GPS", DIM.rgb565()),
-                Centre::Time(t) => text::dots_centre(s, C, ARROW_Y - 28, t.as_str(), 7, 6, WHITE.rgb565()),
+                Centre::Saving => {
+                    font::centre(s, C, ARROW_Y - font::HEIGHT - 4, "Finding GPS", WHITE.rgb565());
+                    font::centre(s, C, ARROW_Y + 4, "Keep the app open", DIM.rgb565());
+                }
+                Centre::Time(t) => {
+                    text::dots_centre(s, C, ARROW_Y - 28, t.as_str(), 7, 6, WHITE.rgb565());
+                    font::centre(s, C, NO_POS_Y, "No position saved", DIM.rgb565());
+                }
             }
-            let ago_y = if matches!(centre, Centre::Time(_)) { DIST_Y + 8 } else { AGO_Y };
+            let ago_y = if matches!(centre, Centre::Time(_)) { DIST_Y + 2 } else { AGO_Y };
             font::centre(s, C, ago_y, ago.as_str(), DIM.rgb565());
             font::centre(s, C, LEVEL_Y, level.as_str(), WHITE.rgb565());
             let (fill, label, ink) = if *asking { (ORANGE, "Replace?", BLACK) } else { (CHIP, "Park here", WHITE) };
@@ -293,5 +305,34 @@ mod tests {
         let saved = screen(&parked(None, DAY, None), DAY, 0, Gps::Off, None);
         assert!(on_button(&saved, C, BUTTON_Y + 20));
         assert!(!on_button(&saved, C, C));
+    }
+
+    #[test]
+    fn a_spot_without_a_fix_says_keep_open_then_no_position() {
+        // tapped before the GPS had a fix: the spot waits, and the screen says the app has to stay open
+        let mut m = Model::new();
+        m.tap(true, DAY, 14 * 60, None, true);
+        assert!(m.waiting);
+        for gps in [Gps::Searching, Gps::Off] {
+            let scr = screen(&m, DAY, 14 * 60, gps, None);
+            let Screen::Saved { centre, .. } = scr else { panic!() };
+            assert_eq!(centre, Centre::Saving);
+            stays_on_screen(&scr);
+        }
+        // left before the fix came: the spot loads without a position, and says so
+        let mut out = [0u8; crate::model::BLOB_LEN];
+        let n = m.save(&mut out);
+        let mut again = Model::new();
+        again.load(&out[..n]);
+        assert!(!again.waiting);
+        let scr = screen(&again, DAY, 15 * 60, Gps::Searching, None);
+        let Screen::Saved { centre, .. } = scr else { panic!() };
+        assert!(matches!(centre, Centre::Time(_)), "{centre:?}");
+        let mut px = vec![0u16; (SIZE * SIZE) as usize];
+        let mut fb = Fb::new(&mut px);
+        frame(&mut fb, &scr);
+        let lit = |y0: i32, y1: i32| (y0..y1).any(|y| (C - 100..C + 100).any(|x| fb.at(x, y) != 0));
+        assert!(lit(NO_POS_Y, NO_POS_Y + font::HEIGHT), "the line is drawn");
+        assert!(!lit(NO_POS_Y - 6, NO_POS_Y - 2) && !lit(NO_POS_Y + font::HEIGHT + 2, NO_POS_Y + font::HEIGHT + 6), "and stands clear of the time and the age");
     }
 }

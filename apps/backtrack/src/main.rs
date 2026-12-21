@@ -17,6 +17,8 @@ mod fmt;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod geo;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod trail;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
@@ -27,9 +29,10 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::geo::{bearing, distance_m, Pos};
-    use crate::trail::{Cue, Fix, Guide, SaveGate, Tracker, Trail};
+    use crate::press::Press;
+    use crate::trail::{Cue, Fix, Guide, Reopen, SaveGate, Tracker, Trail};
     use crate::view::{Action, Frame, Screen, Target, View};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, GPS, PAUSE, RESUME, STORE_MAX, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, GPS, PAUSE, RESUME, STORE_MAX, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::haptic::{Motor, Pattern, DOUBLE, TICK};
 
     cmf_wp2_app::entry!(main);
@@ -97,6 +100,22 @@ mod device {
         }
     }
 
+    /// Adds a recordable fix to the trail and moves the guide on.
+    fn record(app: &mut App, p: Pos, back: bool, motor: &mut Motor, now: u32) {
+        let spacing = app.trail.spacing_m;
+        if app.trail.offer(p) {
+            if app.trail.spacing_m != spacing {
+                app.guide.thinned();
+            }
+            app.gate.changed(now);
+        }
+        match app.guide.update(app.trail, p, back) {
+            Cue::Home => motor.play(HOME),
+            Cue::Step => motor.play(DOUBLE),
+            Cue::None => {}
+        }
+    }
+
     /// Blocks until `RESUME` (`true`) or `BUTTON` (`false`).
     fn paused(api: &Api) -> bool {
         loop {
@@ -119,6 +138,10 @@ mod device {
         let mut view = View::new();
         let mut motor = Motor::new(api);
         let mut screen = api;
+        let mut reopen = Reopen::default();
+        // a tap acts when the finger lifts without moving, so the first touch of a back swipe presses nothing
+        api.touch_moves(true);
+        let mut press = Press::default();
 
         loop {
             let now = api.now();
@@ -138,22 +161,19 @@ mod device {
                     let back = view.screen == Screen::Back;
                     let fix = api.gps_fix().map(|f| Fix { pos: Pos::new(f.lat_e7, f.lon_e7), ms: f.ms, fix: f.fix, sats: f.sats });
                     if let Some(p) = fix.and_then(|f| app.tracker.feed(f)) {
-                        let spacing = app.trail.spacing_m;
-                        if app.trail.offer(p) {
-                            if app.trail.spacing_m != spacing {
-                                app.guide.thinned();
+                        match reopen.fix(app.trail, p) {
+                            Some(p) => record(&mut app, p, back, &mut motor, now),
+                            None if view.screen != Screen::NewWalk => {
+                                motor.play(TICK);
+                                view.go(Screen::NewWalk);
                             }
-                            app.gate.changed(now);
-                        }
-                        match app.guide.update(app.trail, p, back) {
-                            Cue::Home => motor.play(HOME),
-                            Cue::Step => motor.play(DOUBLE),
-                            Cue::None => {}
+                            None => {}
                         }
                     }
                     Action::None
                 }
                 PAUSE => {
+                    press.cancel();
                     motor.off();
                     if app.gate.pending() {
                         app.save();
@@ -169,7 +189,18 @@ mod device {
                     view.invalidate();
                     Action::None
                 }
-                TOUCH_DOWN => view.tap(e.x.into(), e.y.into(), &app.frame(available, now)),
+                TOUCH_DOWN => {
+                    press.down(e.x.into(), e.y.into());
+                    Action::None
+                }
+                TOUCH_MOVE => {
+                    press.moved(e.x.into(), e.y.into());
+                    Action::None
+                }
+                TOUCH_UP => match press.up(e.x.into(), e.y.into()) {
+                    Some((x, y)) => view.tap(x, y, &app.frame(available, now)),
+                    None => Action::None,
+                },
                 CROWN if available => view.crown(),
                 _ => Action::None,
             };
@@ -191,6 +222,18 @@ mod device {
                     motor.play(TICK);
                     app.guide.set_mode(m, app.trail);
                     app.save();
+                }
+                Action::NewWalk(new) => {
+                    motor.play(TICK);
+                    if new {
+                        app.trail.clear();
+                        app.guide.clear();
+                    }
+                    if let Some(p) = reopen.answer() {
+                        record(&mut app, p, false, &mut motor, now);
+                    }
+                    app.save();
+                    view.go(Screen::Trail);
                 }
                 Action::Clear => {
                     motor.play(TICK);

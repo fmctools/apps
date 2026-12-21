@@ -8,39 +8,11 @@ An app runs on a watch with the patched firmware and the App Loader, both on the
 [firmware shelf](https://fmc.freethinkel.dev/firmware). [figOS apps](#figos-apps), in `figos/`, run on a watch with
 the figOS firmware instead.
 
-| App | What it is |
-|---|---|
-| [`reader`](apps/reader) | Offline text and Markdown, bookmarks, search and tasks. Transfer documents with FMC Reader for Android or the web |
-| [`storage`](apps/storage) | Writable capacity, installed apps, watch faces and system reservations |
-| [`cmf-doom`](apps/cmf-doom) | Play DOOM offline after a one-time Bluetooth data install through CMF Arcade |
-| [`vibration-lab`](apps/vibration-lab) | A test bench for the vibration motor. The template for new apps |
-| [`ui-gallery`](apps/ui-gallery) | The stock firmware's widgets as an app can use them |
-| [`orbit`](apps/orbit) | Round-screen Pong: turn the crown to keep the ball inside the ring |
-| [`vela-nav`](apps/vela-nav) | Turn-by-turn directions from the Vela maps app on an Android phone |
-| [`calendar`](apps/calendar) | A month with the phone's events as dots, a page next to the face and a widget card (needs FMC Companion) |
-| [`reminders`](apps/reminders) | The iPhone's open reminders: overdue, today, later; tick one off with a tap, and a widget card (needs FMC Companion on an iPhone) |
-| [`weather`](apps/weather) | Now, the next hours and the week ahead, in stock LVGL parts; a page next to the face and a widget card by the hour (needs FMC Companion) |
-| [`markets`](apps/markets) | Stock indices and Bitcoin, Ethereum and Solana prices with the day's change; a page next to the face and a widget card for the pinned one (needs FMC Companion) |
-| [`ha-remote`](apps/ha-remote) | Up to five Home Assistant light and group toggles with an Android companion |
-| [`metrolist`](apps/metrolist) | Browse and play your Metrolist (YouTube Music) library, and control the phone's playback; the [Android companion](https://github.com/krtkygpta/metrolist/releases/latest) carries the link |
-| [`trip-computer`](apps/trip-computer) | A GPS speedometer and trip computer on the watch's own GPS: speed, distance, moving time, average, top speed and ascent; a page next to the face and a widget card |
-| [`connect-four`](apps/connect-four) | Connect Four against a negamax bot on three levels: tap a column to drop a disc |
-| [`prayer-times`](apps/prayer-times) | The five daily prayers computed on the watch from a location the phone gives: a countdown to the next, the Hijri date, a page next to the face and a widget card (needs FMC Companion) |
-| [`tech-news`](apps/tech-news) | The Hacker News front page: top headlines with points, comments and age, a page next to the face and a widget card (needs FMC Companion) |
-| [`word-guess`](apps/word-guess) | Guess the hidden five-letter word in six tries: a daily word, unlimited practice and statistics |
-| [`guitar-chords`](apps/guitar-chords) | Finger charts for 20 open and barre chords |
-| [`level`](apps/level) | A bubble level: flat on a surface or standing on an edge, with a buzz when level and a zero you can set |
-| [`reps`](apps/reps) | Counts squats, curls, push-ups and jumping jacks from the motion sensor, buzzes on each rep and keeps count of sets |
-| [`handwash`](apps/handwash) | A 20-second hand-washing timer: it starts when the watch feels you scrub, holds when you stop, buzzes at the end and counts the day's washes |
-| [`before-i-go`](apps/before-i-go) | A checklist for the door, keys, wallet, phone, that starts over once it is done; a built-in list until FMC Companion can edit it |
-| [`did-i-already`](apps/did-i-already) | Took meds, fed the cat, locked the door: one tap marks it done today with the time; a built-in list until FMC Companion can edit it |
-| [`workout`](apps/workout) | Heart rate with its zone color, elapsed time, and on outdoor runs distance and pace from the watch's GPS; a buzz on each zone change and a summary at the end |
-| [`fall-alert`](apps/fall-alert) | While open, asks "Are you OK?" after a hard fall and, with no answer, has the phone send a web request to a service you set up (needs FMC Companion; a helper, not an emergency device) |
-| [`wallet`](apps/wallet) | Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes on a white screen; cards come from the phone (needs FMC Companion on an iPhone) |
-| [`slumber-cafe`](apps/slumber-cafe) | A resident of your Slumber Cafe in a pixel room: pet them until they purr themselves to sleep |
-| [`backtrack`](apps/backtrack) | Drops GPS points as you walk and points the way back to the start, straight or along the trail |
+The apps are in the [store](https://fmc.freethinkel.dev/apps) and under [`apps/`](apps), each with its `store.md`.
+This README doesn't list them: a new app needs no change here. Good starting points:
+[`vibration-lab`](apps/vibration-lab) (the template for new apps), [`ui-gallery`](apps/ui-gallery) (the stock
+widgets) and [`sky-hop`](apps/sky-hop) (a game).
 
-| [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with

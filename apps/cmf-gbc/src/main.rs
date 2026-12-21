@@ -6,9 +6,14 @@ fn main() {
     eprintln!("CMF GBC requires the Watch Pro 2 display and memory services.");
 }
 
+mod pages;
 mod storage;
 mod transfer;
 mod ui;
+
+const AUDIO_KHZ: u8 = 8;
+// A short lead covers a missed display tick or a slow cartridge read.
+const AUDIO_PRIME_BYTES: usize = 64 * AUDIO_KHZ as usize * 2;
 use cmf_wp2_app::{
     Api, BUTTON, CROWN, Display, DisplayError, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP, memory::Memory,
 };
@@ -18,40 +23,127 @@ use storage::{MAX_ROM, Record, valid};
 cmf_wp2_app::entry!(run);
 #[cfg(target_os = "none")]
 cmf_wp2_app::app_icon!();
+#[cfg(target_os = "none")]
+cmf_wp2_app::app_features!(0, cmf_wp2_app::MODEL_WP2);
 
 unsafe extern "C" {
-    fn speaker(state: *mut u8, enabled: i32);
-    fn take_audio(state: *mut u8, out: *mut u8, capacity: usize, extra: usize) -> usize;
+    fn speaker(state: *mut u8, volume: i32);
+    fn take_audio(state: *mut u8, out: *mut u8, capacity: usize) -> usize;
     fn battery_size(state: *mut u8) -> usize;
     fn battery(state: *mut u8) -> *mut u8;
     fn snapshot_size() -> usize;
     fn snapshot(state: *mut u8, data: *mut u8, restore: i32) -> i32;
     fn machine_size() -> usize;
     fn bank_failed(state: *const u8) -> i32;
-    fn boot(state: *mut u8, rom: *mut u8, length: usize, capacity: usize, name: *const u8) -> i32;
-    fn advance(state: *mut u8, buttons: u8, render: i32);
+    fn page_index(state: *mut u8) -> *mut u8;
+    fn boot(
+        state: *mut u8,
+        rom: *mut u8,
+        length: usize,
+        capacity: usize,
+        name: *const u8,
+        pinned: usize,
+    ) -> i32;
+    fn advance(state: *mut u8, buttons: u8, render: i32) -> i32;
+    fn video_stats(state: *mut u8, out: *mut u32);
     fn renew_input_boost();
-    fn blit(state: *const u8, frame: *mut u16);
+    fn start_video(state: *mut u8, partial: i32);
+    fn blit(state: *mut u8, frame: *mut u16, buffer: u32, fresh: i32);
 }
 
 // Called synchronously on the app thread for a cache miss.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn read_bank(name: *const u8, bank: usize, dest: *mut u8) -> i32 {
+unsafe extern "C" fn read_bank(
+    name: *const u8,
+    bank: usize,
+    dest: *mut u8,
+    cached: i32,
+    expected: u32,
+) -> i32 {
     let Some(api) = cmf_wp2_app::api() else {
         return -1;
     };
     let Ok(key) = core::str::from_utf8(unsafe { core::slice::from_raw_parts(name, 11) }) else {
         return -1;
     };
-    api.file_read(key, bank * 16384, unsafe {
-        core::slice::from_raw_parts_mut(dest, 16384)
-    })
+    let dest = unsafe { core::slice::from_raw_parts_mut(dest, pages::BANK) };
+    pages::read(api, key, bank, dest, cached != 0, expected)
 }
 
 fn draw(display: &mut Display, paint: impl FnOnce(&mut [u16])) {
     if let Ok(mut frame) = display.acquire() {
         paint(frame.pixels());
         let _ = frame.present();
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Settings {
+    volume: u8, // 0..=10
+    scale: u8,  // 1 updates changed rows, 2 expands the full image.
+    metrics: bool,
+}
+
+impl Settings {
+    fn load(api: &Api) -> Self {
+        // v22 records contain just volume and scale. The new byte defaults to off.
+        let mut data = [0; 3];
+        if matches!(Record::new(b'p', 0).read(api, &mut data), Ok(2 | 3))
+            && data[0] <= 10
+            && matches!(data[1], 1 | 2)
+        {
+            return Self {
+                volume: data[0],
+                scale: data[1],
+                metrics: data[2] == 1,
+            };
+        }
+        Self {
+            volume: 10,
+            scale: 2,
+            metrics: false,
+        }
+    }
+
+    fn edit(&mut self, api: &Api, display: &mut Display) -> bool {
+        let original = *self;
+        let mut dirty = true;
+        loop {
+            if dirty {
+                draw(display, |px| {
+                    ui::settings(px, self.volume, self.scale, self.metrics)
+                });
+                dirty = false;
+            }
+            let Some(e) = api.event(100) else { continue };
+            match e.kind {
+                BUTTON => break,
+                CROWN => {
+                    if e.delta > 0 {
+                        self.volume = (self.volume + 1).min(10);
+                    } else {
+                        self.volume = self.volume.saturating_sub(1);
+                    }
+                }
+                TOUCH_DOWN => match (e.x, e.y) {
+                    (44..=121, 105..=185) => self.volume = self.volume.saturating_sub(1),
+                    (345..=422, 105..=185) => self.volume = (self.volume + 1).min(10),
+                    (122..=344, 105..=185) => {
+                        self.volume = ((e.x - 123).clamp(0, 220) + 11) as u8 / 22;
+                    }
+                    (67..=229, 213..=281) => self.scale = 1,
+                    (237..=399, 213..=281) => self.scale = 2,
+                    (83..=383, 285..=349) => self.metrics = !self.metrics,
+                    (123..=343, 353..=423) => break,
+                    _ => continue,
+                },
+                RESUME => {}
+                _ => continue,
+            }
+            dirty = true;
+        }
+        original == *self
+            || Record::new(b'p', 0).write(api, &[self.volume, self.scale, self.metrics as u8])
     }
 }
 
@@ -134,9 +226,10 @@ fn choose(
         }
         match event.kind {
             RESUME => dirty = true,
-            TOUCH_DOWN
-                if !pause && (50..113).contains(&event.y) && (114..352).contains(&event.x) =>
-            {
+            TOUCH_DOWN if (50..113).contains(&event.y) && (114..352).contains(&event.x) => {
+                if pause {
+                    return Some(4);
+                }
                 showing_qr = true;
                 dirty = true;
             }
@@ -172,24 +265,18 @@ fn run(api: &'static Api) -> i32 {
     let state_size = unsafe { machine_size() }.next_multiple_of(64);
     let snap_size = unsafe { snapshot_size() };
     let overhead = (state_size + snap_size).next_multiple_of(64);
-    // Only whole cartridge sizes are usable. Leave surplus memory with the loader.
-    let mut capacity = MAX_ROM;
-    let mut arena = loop {
-        let bytes = overhead + capacity;
-        if let Ok(block) = memory.take(bytes..=bytes) {
-            break block;
-        }
-        if capacity == 65536 {
-            return -12;
-        }
-        capacity /= 2;
+    // Use all complete 16 KiB banks the loader grants within its stock reserve.
+    let Ok(mut arena) = memory.take((overhead + 65536)..=(overhead + MAX_ROM)) else {
+        return -12;
     };
     let size = arena.len();
+    let capacity = (size - overhead) / pages::BANK * pages::BANK;
     let (machine, rest) = arena.as_mut_slice().split_at_mut(state_size);
     let (snap, buffer) = rest.split_at_mut(snap_size);
     let rom = &mut buffer[..capacity];
     let state = machine.as_mut_ptr();
     api.own_back(true);
+    let mut settings = Settings::load(api);
     let mut note = "BLE ready";
     loop {
         let mut titles = [[0u8; 15]; 4];
@@ -206,7 +293,7 @@ fn run(api: &'static Api) -> i32 {
             }
         }
         let choice = choose(api, &mut display, labels, false, note, rom);
-        let (length, id, key) = match choice {
+        let (length, id, key, pinned) = match choice {
             None => return 0,
             Some(4) => {
                 note = "ROM saved";
@@ -228,20 +315,42 @@ fn run(api: &'static Api) -> i32 {
                     continue;
                 }
                 let loaded = if length <= capacity {
-                    record.read(api, rom) == Ok(length)
+                    record
+                        .read(api, rom)
+                        .and_then(|n| if n == length { Ok(1) } else { Err(()) })
                 } else {
-                    api.file_read(core::str::from_utf8(&key).unwrap(), 0, &mut rom[..16384])
-                        == 16384
+                    api.keep_screen_on(true);
+                    let index = unsafe { core::slice::from_raw_parts_mut(page_index(state), 2048) };
+                    let mut last = api.now().wrapping_sub(250);
+                    let result =
+                        pages::prepare(api, &key, length, id, rom, index, |done, total| {
+                            let now = api.now();
+                            if now.wrapping_sub(last) >= 250 {
+                                draw(&mut display, |px| ui::preparing(px, done, total));
+                                last = now;
+                            }
+                        });
+                    api.keep_screen_on(false);
+                    result
                 };
-                if !loaded {
+                let Ok(pinned) = loaded else {
                     note = "Read failed";
                     continue;
-                }
-                (length, id, key)
+                };
+                (length, id, key, pinned)
             }
         };
         if !valid(rom, length)
-            || unsafe { boot(state, rom.as_mut_ptr(), length, capacity, key.as_ptr()) } == 0
+            || unsafe {
+                boot(
+                    state,
+                    rom.as_mut_ptr(),
+                    length,
+                    capacity,
+                    key.as_ptr(),
+                    pinned,
+                )
+            } == 0
         {
             note = "Bad cartridge";
             continue;
@@ -262,10 +371,12 @@ fn run(api: &'static Api) -> i32 {
         loop {
             if running {
                 api.keep_screen_on(true);
-                let audio = api.audio_open(8) == 0;
-                unsafe { speaker(state, audio as i32) };
-                play(api, &mut display, state, size, &memory, audio);
-                api.audio_close();
+                let audio = settings.volume > 0 && api.audio_open(AUDIO_KHZ) == 0;
+                unsafe { speaker(state, if audio { settings.volume as i32 } else { 0 }) };
+                play(api, &mut display, state, size, &memory, audio, settings);
+                if settings.volume > 0 {
+                    api.audio_close();
+                }
                 api.keep_screen_on(false);
                 running = false;
             }
@@ -303,6 +414,13 @@ fn run(api: &'static Api) -> i32 {
                         message = "No valid state"
                     }
                 }
+                Some(4) => {
+                    message = if settings.edit(api, &mut display) {
+                        "Tap to choose"
+                    } else {
+                        "Settings unsaved"
+                    };
+                }
                 Some(3) if saved => break,
                 Some(3) => message = "Save failed",
                 _ => {
@@ -321,8 +439,17 @@ fn play(
     size: usize,
     memory: &Memory,
     mut audio: bool,
+    settings: Settings,
 ) {
+    unsafe { start_video(state, (settings.scale == 1) as i32) };
     let mut pending = 0usize;
+    let mut head = 0usize;
+    let mut last_buffer = 0usize;
+    let mut last_submit = 0u32;
+    let mut last_rates = None;
+    let mut emu_ms = 0u32;
+    let mut busy = 0u32;
+    let mut duplicates = 0u32;
     let mut retry_at = api.now().wrapping_add(150);
     let mut priming = true;
     let mut slow_us = 0u32;
@@ -412,40 +539,49 @@ fn play(
         } else if slow_us < 600 {
             skip_limit = 1;
         }
-        let lease = if debt >= PERIOD && skipped < skip_limit {
+        let skip = debt >= PERIOD && skipped < skip_limit;
+        let lease = if skip {
             Ok(None)
         } else {
             display.try_acquire()
         };
         let render = matches!(&lease, Ok(Some(_)));
         skipped = if render { 0 } else { skipped.saturating_add(1) };
-        unsafe { advance(state, input, render as i32) };
+        if settings.metrics && !render && !skip {
+            busy += 1;
+        }
+        let changed = unsafe { advance(state, input, render as i32) != 0 };
+        if settings.metrics {
+            emu_ms += api.now().wrapping_sub(start);
+        }
         debt -= PERIOD;
         if unsafe { bank_failed(state) } != 0 {
             return;
         }
-        if !audio && start.wrapping_sub(retry_at) as i32 >= 0 {
+        if settings.volume > 0 && !audio && start.wrapping_sub(retry_at) as i32 >= 0 {
             api.audio_close();
-            audio = api.audio_open(8) == 0;
-            unsafe { speaker(state, audio as i32) };
+            audio = api.audio_open(AUDIO_KHZ) == 0;
+            unsafe { speaker(state, if audio { settings.volume as i32 } else { 0 }) };
             retry_at = start.wrapping_add(250);
             priming = true;
         }
         if audio {
             // Only app-image memory is accepted by the loader's speaker queue.
-            static mut PCM: [u8; 3072] = [0; 3072];
+            static mut PCM: [u8; 2048] = [0; 2048];
             let pcm = unsafe { &mut *core::ptr::addr_of_mut!(PCM) };
-            pending += unsafe {
-                take_audio(
-                    state,
-                    pcm[pending..].as_mut_ptr(),
-                    pcm.len() - pending,
-                    (slow_us / 125) as usize,
-                )
-            };
-            if pending >= 768 || (!priming && pending > 0) {
+            // Keep partially accepted PCM in place. Compact only when the tail
+            // cannot hold the next frame, and never write outside app memory.
+            if pending == 0 {
+                head = 0;
+            } else if head != 0 && pcm.len() - (head + pending) < 544 {
+                pcm.copy_within(head..head + pending, 0);
+                head = 0;
+            }
+            let tail = &mut pcm[head + pending..];
+            pending += unsafe { take_audio(state, tail.as_mut_ptr(), tail.len()) };
+            if pending >= AUDIO_PRIME_BYTES || (!priming && pending > 0) {
                 priming = false;
-                let written = api.audio_write(&pcm[..pending]);
+                let written = api.audio_write(&pcm[head..head + pending]);
                 if written < 0 {
                     audio = false;
                     pending = 0;
@@ -453,65 +589,110 @@ fn play(
                     unsafe { speaker(state, 0) };
                 } else {
                     let n = (written as usize).min(pending);
-                    pcm.copy_within(n..pending, 0);
+                    head += n;
                     pending -= n;
                 }
             }
         }
-        core_time += api.now().wrapping_sub(start);
+        if settings.metrics {
+            core_time += api.now().wrapping_sub(start);
+        }
+        let mut submitted = false;
         let result = lease.and_then(|frame| {
             let Some(mut frame) = frame else {
                 return Ok(());
             };
             let pixels = frame.pixels();
             let address = pixels.as_ptr() as usize;
-            if !buffers.contains(&address) {
-                ui::controls(pixels);
-                buffers.rotate_right(1);
-                buffers[0] = address;
+            // Keep a stable index for each of the loader's two back buffers.
+            // Any new or invalidated buffer needs the controls and a complete frame.
+            let known = buffers.iter().position(|&p| p == address);
+            let slot = known.unwrap_or_else(|| buffers.iter().position(|&p| p == 0).unwrap_or(0));
+            // A repeated lease of the last submitted address means the loader
+            // may have dropped that presentation. Always retry in that case.
+            // Dirty strips remain pending on the unpresented buffer.
+            if !changed
+                && known.is_some()
+                && last_buffer != address
+                && last_rates == rates
+                && start.wrapping_sub(last_submit) < 250
+            {
+                duplicates += 1;
+                return Ok(());
             }
-            unsafe { blit(state, pixels.as_mut_ptr()) };
+            if known.is_none() {
+                ui::controls(pixels);
+                buffers[slot] = address;
+            }
+            unsafe {
+                blit(
+                    state,
+                    pixels.as_mut_ptr(),
+                    slot as u32,
+                    known.is_none() as i32,
+                )
+            };
             if let Some((speed, fps, ms)) = rates {
                 ui::rates(pixels, speed, fps, ms);
             }
-            frame.present()
+            frame.present()?;
+            submitted = true;
+            last_buffer = address;
+            last_submit = start;
+            last_rates = rates;
+            Ok(())
         });
         wait = match result {
             Ok(()) => {
                 let now = api.now();
                 let cost = now.wrapping_sub(start);
-                work = work.wrapping_add(cost);
-                count += 1;
-                shown += render as u32;
-                let elapsed = now.wrapping_sub(began);
-                if elapsed >= 1000 {
-                    rates = Some((
-                        (count * PERIOD as u32 + elapsed * 5) / (elapsed * 10),
-                        (shown * 1000 + elapsed / 2) / elapsed,
-                        (core_time + count / 2) / count,
-                    ));
-                    // The loader reads message bytes from the app image.
-                    static mut REPORT: [u8; 32] = [0; 32];
-                    let report = unsafe { &mut *core::ptr::addr_of_mut!(REPORT) };
-                    report[..4].copy_from_slice(b"GBC4");
-                    let free = memory.stats().map_or(0, |stats| stats.free_bytes);
-                    for (chunk, value) in report[4..].chunks_exact_mut(4).zip([
-                        count,
-                        elapsed,
-                        work,
-                        size as u32,
-                        free as u32,
-                        shown,
-                        core_time,
-                    ]) {
-                        chunk.copy_from_slice(&value.to_le_bytes());
+                if settings.metrics {
+                    work = work.wrapping_add(cost);
+                    count += 1;
+                    shown += submitted as u32;
+                    let elapsed = now.wrapping_sub(began);
+                    if elapsed >= 1000 {
+                        rates = Some((
+                            (count * PERIOD as u32 + elapsed * 5) / (elapsed * 10),
+                            (shown * 1000 + elapsed / 2) / elapsed,
+                            (core_time + count / 2) / count,
+                        ));
+                        // The loader reads message bytes from the app image.
+                        static mut REPORT: [u8; 32] = [0; 32];
+                        let report = unsafe { &mut *core::ptr::addr_of_mut!(REPORT) };
+                        report[..4].copy_from_slice(b"GBC4");
+                        let free = memory.stats().map_or(0, |stats| stats.free_bytes);
+                        for (chunk, value) in report[4..].chunks_exact_mut(4).zip([
+                            count,
+                            elapsed,
+                            work,
+                            size as u32,
+                            free as u32,
+                            shown,
+                            core_time,
+                        ]) {
+                            chunk.copy_from_slice(&value.to_le_bytes());
+                        }
+                        api.send(report);
+                        // Separate fixed-size extension keeps the GBC4 packet compatible.
+                        let mut video = [0u32; 4];
+                        unsafe { video_stats(state, video.as_mut_ptr()) };
+                        report[..4].copy_from_slice(b"G25P");
+                        for (chunk, value) in report[4..].chunks_exact_mut(4).zip([
+                            emu_ms, busy, duplicates, video[0], video[1], video[2], video[3],
+                        ]) {
+                            chunk.copy_from_slice(&value.to_le_bytes());
+                        }
+                        api.send(report);
+                        emu_ms = 0;
+                        busy = 0;
+                        duplicates = 0;
+                        began = now;
+                        count = 0;
+                        shown = 0;
+                        core_time = 0;
+                        work = 0;
                     }
-                    api.send(report);
-                    began = now;
-                    count = 0;
-                    shown = 0;
-                    core_time = 0;
-                    work = 0;
                 }
                 ((-debt).max(0) as u32 / 1000).saturating_sub(cost)
             }
@@ -523,6 +704,9 @@ fn play(
                 skipped = 0;
                 slow_us = 0;
                 rates = None;
+                emu_ms = 0;
+                busy = 0;
+                duplicates = 0;
                 paused = true;
                 debt = 0;
                 count = 0;
