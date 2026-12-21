@@ -12,7 +12,7 @@ which fetches the pinned SDK first and puts llvm-objcopy on PATH.
                                   missed goes out with the next one
   scripts/store prune [--dry-run] delete from the store the apps apps/ no longer has (at most MAX_PRUNE at once;
                                   STORE_URL, STORE_PUBLISH_TOKEN; --dry-run: report, delete nothing)
-  scripts/store check [NAME...]   validate the listings (all without NAME)
+  scripts/store check [NAME...]   validate the listings (all without NAME, the emoji packs too)
   scripts/store build NAME...     check, then build target/<name>.wp2app with the pinned wp2-apps tooling;
                                   icon.svg -> target/<name>-icon.png, the store's icon; widget-icons/*.svg ->
                                   the package's widget icons (40x40, index = file name order). A figOS app:
@@ -21,10 +21,15 @@ which fetches the pinned SDK first and puts llvm-objcopy on PATH.
   scripts/store publish NAME...   send target/<name>.wp2app, -icon.png + the listing to the store
                                   (STORE_URL, STORE_PUBLISH_TOKEN; --dry-run: the store
                                   validates and answers what would change, saves nothing)
+  scripts/store emoji-bumps BASE  as bumps, for the emoji packs in emoji/
+  scripts/store emoji-released BASE
+                                  packs whose version is above the store's; one the store doesn't list (new, or
+                                  hidden there) only when emoji/<name>/ changed since BASE (STORE_URL: the store's
+                                  public list, which has only the published packs)
   scripts/store publish-emoji NAME... [--dry-run]
                                   send emoji/<name>/ (pack.font, store.toml, README.md) to the store's emoji route;
                                   every name is checked before the first is sent (STORE_URL, STORE_PUBLISH_TOKEN;
-                                  --dry-run as for publish). By hand: CI publishes apps/ only
+                                  --dry-run as for publish). CI runs it for what emoji-released names
 """
 import json
 import os
@@ -191,6 +196,63 @@ def removed():
         raise ValueError(f"{len(gone)} apps gone from apps/ at once ({' '.join(gone)}), over {MAX_PRUNE}: "
                          "delete them in the store's admin, or raise MAX_PRUNE")
     return gone
+
+
+def packs():
+    """Every folder in emoji/: one without a store.toml or pack.font fails `emoji`, so CI can't skip it."""
+    return sorted(folders(EMOJI))
+
+
+def pack_version_at(base, name):
+    """The pack's version at BASE, None when it had no listing there."""
+    show = subprocess.run(["git", "show", f"{base}:emoji/{name}/store.toml"], cwd=ROOT, capture_output=True, text=True)
+    return version(tomllib.loads(show.stdout)["version"]) if show.returncode == 0 else None
+
+
+def emoji_bumps(base):
+    """A pack's files change only together with a higher version; a version never goes down."""
+    files = touched(base)
+    if files is None:
+        raise ValueError(f"can't diff against {base}")
+    errors = []
+    for name in packs():
+        old, new = pack_version_at(base, name), version(emoji(name)["version"])
+        if old is not None and new < old:
+            errors.append(f"emoji/{name}: version went down, {'.'.join(map(str, old))} -> {'.'.join(map(str, new))}")
+        elif old is not None and new == old and any(f.startswith(f"emoji/{name}/") for f in files):
+            errors.append(f"emoji/{name}: changed, but its version in store.toml is still {'.'.join(map(str, old))}")
+    if errors:
+        raise ValueError("\n".join(errors))
+
+
+def store_packs():
+    """{slug: version} of the packs the store lists: its public list, so the published ones only (the publish token
+    has no versions route for packs). Sent without the token: the list is public."""
+    url = f"{os.environ['STORE_URL'].rstrip('/')}/api/collections/emoji_packs/records?perPage=500&fields=slug,version"
+    out = subprocess.run(["curl", "--silent", "--show-error", "--fail-with-body", "--retry", "2", url],
+                         capture_output=True, text=True)
+    if out.returncode:
+        raise ValueError(f"GET emoji_packs: {out.stdout or out.stderr}")
+    page = json.loads(out.stdout)
+    if page["totalPages"] > 1:
+        raise ValueError("over 500 emoji packs in the store: page through them")
+    return {r["slug"]: r["version"] for r in page["items"]}
+
+
+def emoji_released(base):
+    """The packs a push to main publishes: a version above the store's, so one a failed run missed goes out with the
+    next push. A pack the store doesn't list goes out only when this push changed it: it is new, or hidden in the
+    store's admin, and a hidden one isn't sent again on every push."""
+    store = store_packs()
+    files = touched(base)
+    out = []
+    for name in packs():
+        if name in store:
+            if version(emoji(name)["version"]) > version(store[name]):
+                out.append(name)
+        elif files is None or any(f.startswith(f"emoji/{name}/") for f in files):
+            out.append(name)
+    return out
 
 
 def figos_id(source):
@@ -454,7 +516,7 @@ def publish_emoji(name, dry_run):
 
 def main(argv):
     if not argv or argv[0] not in ("changed", "bumps", "owns", "released", "prune", "check", "build", "publish",
-                                   "publish-emoji"):
+                                   "emoji-bumps", "emoji-released", "publish-emoji"):
         raise SystemExit(__doc__)
     command, rest = argv[0], argv[1:]
     try:
@@ -474,6 +536,13 @@ def main(argv):
             for name in rest or apps():
                 listing(name)
                 print(f"{name}: ok")
+            for name in [] if rest else packs():
+                emoji(name)
+                print(f"emoji/{name}: ok")
+        elif command == "emoji-bumps":
+            emoji_bumps(rest[0])
+        elif command == "emoji-released":
+            print(" ".join(emoji_released(rest[0])))
         elif command == "build":
             for name in rest:
                 build(name)

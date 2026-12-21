@@ -107,6 +107,15 @@ Only through a pull request that raises the app's `version`:
 The `.wp2app` header's version number is derived from `version` (`major << 20 | minor << 10 | patch`). Everything in `store.toml`, `store.md`, the icon and screenshots is the listing: a
 field or file removed here is removed from the store with the next version.
 
+### Emoji packs
+
+`emoji/<name>/` holds an emoji pack for the stock notifications (the SDK's `docs/emoji.md`): `pack.font`, a
+`store.toml` (name, summary, version, author, licence, glyphs, stub) and a `README.md` for its page. Packs reach the
+store like apps: a pull request that changes a pack must raise its `version`, and a merge to `main` publishes every
+pack whose `version` is above the store's. A pack the store doesn't list goes out when the push changes it (new, or
+hidden in the store's admin). Run the Store workflow by hand with the pack's name under "Emoji packs" to publish it
+again. Deleting a pack's folder doesn't remove it from the store: hide or delete it in the store's admin.
+
 ## figOS apps
 
 [figOS](https://github.com/fmctools/figOS) is an alternative firmware for the Watch Pro 2. A watch with figOS takes

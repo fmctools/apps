@@ -3,6 +3,8 @@
 # when it changes the SDK pin or the build tooling). A push to main publishes every app whose version is above the
 # store's (or that the store hasn't got), so one a failed run missed goes out with the next push.
 # By hand (Actions, Store, Run workflow): build the named apps and publish them, a dry run by default.
+# Emoji packs (emoji/<name>) go the same way in the `emoji` job: a pull request must raise a changed pack's version,
+# a push to main publishes the packs above the store's version, a dispatch publishes the packs it names.
 name: Store
 
 on:
@@ -13,6 +15,9 @@ on:
     inputs:
       apps:
         description: Apps to build and publish, space-separated (empty = all)
+        default: ""
+      emoji:
+        description: Emoji packs to publish, space-separated (empty = none)
         default: ""
       dry_run:
         description: Dry run (the store answers what would change and saves nothing)
@@ -143,6 +148,33 @@ jobs:
           STORE_URL: ${{ vars.STORE_URL }}
           STORE_PUBLISH_TOKEN: ${{ secrets.STORE_PUBLISH_TOKEN }}
         run: scripts/store publish $APPS $DRY_RUN
+
+  # emoji packs need no build: check them, then send pack.font with its listing. A pack taken out of emoji/ stays in
+  # the store (hide or delete it in the store's admin).
+  emoji:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check and publish the emoji packs
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+          INPUT_EMOJI: ${{ inputs.emoji }}
+          DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
+          STORE_URL: ${{ github.event_name != 'pull_request' && vars.STORE_URL || '' }}
+          STORE_PUBLISH_TOKEN: ${{ github.event_name != 'pull_request' && secrets.STORE_PUBLISH_TOKEN || '' }}
+        run: |
+          case "$EVENT" in
+            pull_request) scripts/store emoji-bumps "$PR_BASE"; packs= ;;
+            push) packs=$(scripts/store emoji-released "$PUSH_BASE") ;;
+            *) packs=$INPUT_EMOJI ;;
+          esac
+          echo "Emoji packs: ${packs:-none}"
+          if [ -n "$packs" ]; then scripts/store publish-emoji $packs $DRY_RUN; fi
 
   # an app taken out of apps/ leaves the store too (the dispatch's dry run applies)
   prune:
