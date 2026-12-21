@@ -351,18 +351,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "face-clock"
-version = "0.1.0"
-dependencies = [
- "cmf-wp2-app 0.1.0",
-]
-
-[[package]]
 name = "face-kit"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
+]
+
+[[package]]
+name = "facet"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "face-kit",
 ]
 
 [[package]]
