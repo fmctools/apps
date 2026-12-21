@@ -1,0 +1,5 @@
+name = "CMFX WhatsApp"
+summary = "WhatsApp on the watch: chats, replies, reactions, voice notes both ways, stickers and photos. CMFX is a linked device."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
