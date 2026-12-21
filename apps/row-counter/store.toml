@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Row Counter"
+summary = "Counts rows and pattern repeats for knitting and crochet: tap for each row, a double buzz at the end of a repeat"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/count.png", "shots/repeat.png", "shots/reset.png"]

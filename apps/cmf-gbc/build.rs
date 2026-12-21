@@ -24,6 +24,7 @@ fn main() {
             "-mcpu=cortex_m4+no_movt",
             "-mfloat-abi=soft",
             "-O3",
+            "-fomit-frame-pointer",
             "-fno-pic",
             "-std=c11",
             "-fwrapv",

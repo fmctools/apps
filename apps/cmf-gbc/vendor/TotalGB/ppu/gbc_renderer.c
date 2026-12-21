@@ -37,6 +37,14 @@ static inline void gbc_update_colours(struct GB_Core* gb, bool dirty[8], uint32_
         if (dirty[palette] == true)
         {
             dirty[palette] = false;
+            #ifdef CMF_VIDEO
+            CMF_VIDEO(gb)->updates++;
+            if (map == GBC_PPU.bg_colours) {
+                struct VideoCache *v = CMF_VIDEO(gb);
+                if (++v->revision[palette] == 0)
+                    memset(v->rows, 0, sizeof(v->rows));
+            }
+            #endif
 
             for (uint8_t colours = 0, pos = 0; colours < 4; colours++, pos += 2)
             {
@@ -49,7 +57,18 @@ static inline void gbc_update_colours(struct GB_Core* gb, bool dirty[8], uint32_
                 const uint8_t g = (pair >> 0x5) & 0x1F;
                 const uint8_t b = (pair >> 0xA) & 0x1F;
 
+                #ifdef CMF_VIDEO
+                // The watch palette is always RGB565, including the replicated green bit.
+                map[palette][colours] = (r << 11) | (g << 6) | ((g >> 4) << 5) | b;
+                #else
                 map[palette][colours] = gb->callback.colour(gb->callback.user_colour, GB_ColourCallbackType_GBC, r, g, b);
+                #endif
+                #ifdef CMF_RGB565
+                // RGB565 uses only the low half. Cache the colour index once
+                // per palette change for background/sprite priority tests.
+                if (map == GBC_PPU.bg_colours)
+                    map[palette][colours] |= (uint32_t)colours << 16;
+                #endif
             }
         }
     }
@@ -150,15 +169,31 @@ static FORCE_INLINE void hdma_write(struct GB_Core* gb, const uint16_t addr, con
     PPU.vram[IO_VBK][addr & 0x1FFF] = value;
 }
 
+// CGB DMA is normally 16-byte aligned. Resolve the mapping once per
+// burst, keeping the byte path for mirrors, wraparound and VRAM aliases.
+static inline void transfer_burst(struct GB_Core *gb)
+{
+    #ifdef CMF_VIDEO
+    CMF_VIDEO(gb)->bursts++;
+    #endif
+    const uint16_t src = PPU.hdma_src_addr;
+    const uint16_t dst = PPU.hdma_dst_addr;
+    const struct GB_MemMapEntry *entry = &gb->mmap[src >> 12];
+    if (!((src | dst) & 15) && (entry->mask & 15) == 15 &&
+        (src < 0x8000 || (src >= 0xa000 && src < 0xe000))) {
+        __builtin_memcpy(&PPU.vram[IO_VBK][dst & 0x1fff], entry->ptr + (src & entry->mask), 16);
+        PPU.hdma_src_addr += 16;
+        PPU.hdma_dst_addr += 16;
+    } else {
+        for (unsigned i = 0; i < 16; ++i)
+            hdma_write(gb, PPU.hdma_dst_addr++, hdma_read(gb, PPU.hdma_src_addr++));
+    }
+}
+
 void perform_hdma(struct GB_Core* gb)
 {
     assert(GB_is_hdma_active(gb) == true);
-    // perform 16-block transfer
-    for (uint16_t i = 0; i < 0x10; ++i)
-    {
-        hdma_write(gb, PPU.hdma_dst_addr++, hdma_read(gb, PPU.hdma_src_addr++));
-    }
-
+    transfer_burst(gb);
     PPU.hdma_length -= 0x10;
 
     --IO_HDMA5;
@@ -203,10 +238,8 @@ void GB_hdma5_write(struct GB_Core* gb, uint8_t value)
         else
         {
             // GDMA are performed immediately
-            for (uint16_t i = 0; i < dma_len; ++i)
-            {
-                hdma_write(gb, PPU.hdma_dst_addr++, hdma_read(gb, PPU.hdma_src_addr++));
-            }
+            for (uint16_t i = 0; i < dma_len; i += 16)
+                transfer_burst(gb);
 
             // it's unclear if all HDMA regs are set to 0xFF post transfer,
             // HDMA5 is, but not sure about the rest.
@@ -284,6 +317,28 @@ static inline struct GBC_Sprites gbc_sprite_fetch(const struct GB_Core* gb)
     const uint8_t sprite_size = GB_get_sprite_size(gb);
     const uint8_t ly = IO_LY;
 
+    #ifdef CMF_VIDEO
+    struct VideoCache *v = CMF_VIDEO((struct GB_Core *)gb);
+    if (v->height != sprite_size) {
+        memset(v->count, 0, sizeof(v->count));
+        // Preserve OAM order and the ten-object limit, even for hidden X.
+        for (unsigned i = 0; i < sizeof(PPU.oam); i += 4) {
+            int top = (int)PPU.oam[i] - 16;
+            int end = top + sprite_size;
+            if (end > 144) end = 144;
+            for (int y = top < 0 ? 0 : top; y < end; ++y)
+                if (v->count[y] < 10) v->objects[y][v->count[y]++] = i;
+        }
+        v->height = sprite_size;
+    }
+    sprites.count = v->count[ly];
+    for (unsigned n = 0; n < sprites.count; ++n) {
+        const uint8_t *obj = &PPU.oam[v->objects[ly][n]];
+        sprites.sprite[n] = (struct GBC_Sprite){
+            .y = obj[0]-16, .x = obj[1]-8, .i = obj[2], .a = gbc_get_bg_attr(obj[3])
+        };
+    }
+    #else
     for (size_t i = 0; i < ARRAY_SIZE(PPU.oam); i += 4)
     {
         const int16_t sprite_y = PPU.oam[i + 0] - 16;
@@ -308,6 +363,7 @@ static inline struct GBC_Sprites gbc_sprite_fetch(const struct GB_Core* gb)
         }
     }
 
+    #endif
     return sprites;
 }
 
@@ -343,18 +399,43 @@ static void cmf_tiles(struct GB_Core* gb, uint32_t *line, unsigned map,
         unsigned dy = (y & 7) ^ ((attr & 64) ? 7 : 0);
         unsigned addr = GB_get_tile_offset(gb, tiles[i], dy) & 0x1fff;
         const uint8_t *src = &PPU.vram[(attr >> 3) & 1][addr];
+        const uint32_t *pal = GBC_PPU.bg_colours[attr & 7];
+        unsigned priority = (attr & 128) << 11;
+        // A solid row needs a single lookup, including nonzero colours.
+        if ((uint8_t)(src[0] + 1) <= 1 && (uint8_t)(src[1] + 1) <= 1) {
+            uint32_t colour = pal[(src[0] & 1) | (src[1] & 2)] | priority;
+            #pragma clang loop unroll(full)
+            for (int n = 0; n < 8; ++n)
+                line[x+n] = colour;
+            continue;
+        }
+        #ifdef CMF_VIDEO
+        // Validate the two live bytes, palette revision, flip and priority.
+        // This also covers DMA writes without hooks on each VRAM access.
+        struct VideoCache *v = CMF_VIDEO(gb);
+        unsigned key = src[0] | (src[1] << 8) | ((attr & 0xa7) << 16) | 0x1000000;
+        struct TileRow *cached = &v->rows[((addr >> 1) ^ (addr >> 8) ^ attr) & 127];
+        unsigned rev = v->revision[attr & 7];
+        if (cached->key == key && cached->revision == rev) {
+            __builtin_memcpy(line+x, cached->pixels, sizeof(cached->pixels));
+            continue;
+        }
+        #endif
         unsigned lo = plane[src[0]], hi = plane[src[1]];
         // RBIT reverses the bit order inside each pair too.
         unsigned ids = (attr & 32) ? lo | (hi << 1)
                                    : __builtin_bitreverse32(hi | (lo << 1)) >> 16;
-        const uint32_t *pal = GBC_PPU.bg_colours[attr & 7];
-        unsigned priority = (attr & 128) << 11;
         #pragma clang loop unroll(full)
         for (int n = 0; n < 8; ++n) {
             unsigned id = (ids >> (2*n)) & 3;
             // Upper bits are discarded by the RGB565 output stage.
-            line[x+n] = pal[id] | (id << 16) | priority;
+            line[x+n] = pal[id] | priority;
         }
+        #ifdef CMF_VIDEO
+        cached->key = key;
+        cached->revision = rev;
+        __builtin_memcpy(cached->pixels, line+x, sizeof(cached->pixels));
+        #endif
     }
 }
 #else
@@ -497,6 +578,7 @@ static void render_obj_gbc(struct GB_Core* gb, uint32_t pixels[160], const struc
     const bool bg_prio = (IO_LCDC & 0x1) > 0;
 
     const struct GBC_Sprites sprites = gbc_sprite_fetch(gb);
+    if (sprites.count == 0) return;
 
     /* gbc uses oam prio rather than x-pos */
     /* so we need to keep track if a obj has already */

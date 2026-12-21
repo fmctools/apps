@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Sale Price"
+summary = "What you pay after the discount and the sales tax"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/price.png", "shots/tax.png"]

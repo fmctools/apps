@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Kitchen Converter"
+summary = "Cups, spoons, ounces, pounds and oven heat to metric and back"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/cups.png", "shots/spoons.png", "shots/oven.png"]
