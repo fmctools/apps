@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Race Pace"
+summary = "The pace you need for the finish time you want: a mile, 5K, 10K, half marathon or marathon"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/goal.png", "shots/seconds.png", "shots/race.png"]

@@ -1,0 +1,5 @@
+name = "Show This"
+summary = "Big messages to hold up when you can't talk: Yes, No, Thank you, I can't hear you and more"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/hear.png", "shots/restroom.png"]

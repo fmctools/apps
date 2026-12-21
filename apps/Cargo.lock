@@ -54,6 +54,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "baby-log"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "backtrack"
 version = "0.1.0"
 dependencies = [
@@ -202,6 +210,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "coffee-ratio"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "companion-rpc"
 version = "0.1.0"
 
@@ -327,6 +343,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "double-up"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "fall-alert"
 version = "0.1.0"
 dependencies = [
@@ -383,7 +407,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "golf-scorecard"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "guitar-chords"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "gym-log"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
@@ -475,6 +515,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "lights-out"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "markets"
 version = "0.1.0"
 dependencies = [
@@ -553,6 +601,14 @@ dependencies = [
  "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
  "companion-rpc",
+]
+
+[[package]]
+name = "race-pace"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]
@@ -638,6 +694,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "show-this"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "site-calc"
 version = "0.1.0"
 dependencies = [
@@ -653,6 +717,14 @@ dependencies = [
 
 [[package]]
 name = "sky-hop"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "slumber-cafe"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
@@ -702,6 +774,14 @@ name = "telegram"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
+]
+
+[[package]]
+name = "tennis-score"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]
