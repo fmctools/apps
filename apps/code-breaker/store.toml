@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Code Breaker"
+summary = "Find the hidden code of four digits, 1 to 6, in eight tries"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/tries.png", "shots/over.png"]

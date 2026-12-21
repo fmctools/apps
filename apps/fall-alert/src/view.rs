@@ -25,6 +25,8 @@ pub fn note(n: Note) -> &'static str {
         Note::Checking => "Checking phone",
         Note::NoLink => "No phone link",
         Note::SetUp => "Set up on phone",
+        Note::TooLong => "Address too long",
+        Note::BadAddress => "Address needs https://",
         Note::Untested => "Not tested",
         Note::Ready => "Phone ready",
         Note::Allow => "Allow on phone",
@@ -122,7 +124,7 @@ mod tests {
 
     #[test]
     fn every_screen_stays_on_the_panel() {
-        let notes = [Note::Checking, Note::NoLink, Note::SetUp, Note::Untested, Note::Ready, Note::Allow, Note::Denied,
+        let notes = [Note::Checking, Note::NoLink, Note::SetUp, Note::TooLong, Note::BadAddress, Note::Untested, Note::Ready, Note::Allow, Note::Denied,
                      Note::Offline, Note::Sending, Note::Sent, Note::Failed(0), Note::Failed(503)];
         for n in notes {
             for stage in [Stage::Watch, Stage::Ask { since: 0, test: false }, Stage::Ask { since: 0, test: true },

@@ -32,6 +32,10 @@ pub const P_HOME: u8 = 1;
 pub const P_WORK: u8 = 2;
 pub const START_BUSY: u8 = 1;
 pub const START_FAILED: u8 = 2;
+/// The phone was in the background: it put up a notification, and the drive starts when it is tapped.
+pub const START_ON_PHONE: u8 = 3;
+/// A u16 field at its largest value: the real number is that or more.
+pub const CLAMPED: u16 = u16::MAX;
 
 /// "Start a drive to Home / Work" (`P_HOME`, `P_WORK`).
 pub fn action(kind: u8) -> [u8; 4] {
