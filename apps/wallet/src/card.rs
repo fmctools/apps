@@ -2,8 +2,8 @@
 //!
 //! On the phone each card is one value in the app's FMC Companion store, keys `card1` to `card8`, written by a
 //! link: `fmc://set?app=wallet&key=card1&value=qr|Gym|0123456789`. The value is the code's format (`qr`, `code128`
-//! or `pdf417`), the card's title and the code's contents, split at the first two `|`. A value without a known
-//! format, like `delete`, leaves that place empty.
+//! or `pdf417`), the card's title and the code's contents, split at the first two `|`. `delete` leaves that place
+//! empty; any other value that isn't a card is a [`Problem`] the watch shows, never dropped without a word.
 
 use crate::symbol::Kind;
 
@@ -17,6 +17,40 @@ const KEYS: [&str; CARDS] = ["card1", "card2", "card3", "card4", "card5", "card6
 
 pub fn key(i: usize) -> &'static str {
     KEYS[i]
+}
+
+/// Why a stored value is not a card.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Problem {
+    /// It doesn't start with `qr|`, `code128|` or `pdf417|`.
+    Type,
+    /// No code after the title.
+    Code,
+    /// More than [`DATA`] bytes of code.
+    Long,
+    /// The code can't be drawn on this screen (Code 128 text outside ASCII, or too long to read).
+    Draw,
+}
+
+impl Problem {
+    /// Its number in the watch's report to the phone (`w1r`): 0 is a place without a problem.
+    pub fn code(self) -> u8 {
+        match self {
+            Problem::Type => 1,
+            Problem::Code => 2,
+            Problem::Long => 3,
+            Problem::Draw => 4,
+        }
+    }
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Problem::Type => "no code type",
+            Problem::Code => "no code",
+            Problem::Long => "code too long",
+            Problem::Draw => "can't draw it",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,17 +75,23 @@ impl Card {
         Some(c)
     }
 
-    /// A link's value, or `None` for an empty place.
-    pub fn parse(value: &[u8]) -> Option<Card> {
+    /// A stored value: a card, `None` for `delete` (an empty place), or why it isn't one.
+    pub fn parse(value: &[u8]) -> Result<Option<Card>, Problem> {
+        if value == b"delete" {
+            return Ok(None);
+        }
         let mut parts = value.splitn(3, |&b| b == b'|');
-        let kind = match parts.next()? {
-            b"qr" | b"QR" => Kind::Qr,
-            b"code128" | b"128" => Kind::Code128,
-            b"pdf417" | b"pdf" => Kind::Pdf417,
-            _ => return None,
+        let kind = match parts.next() {
+            Some(b"qr" | b"QR") => Kind::Qr,
+            Some(b"code128" | b"128") => Kind::Code128,
+            Some(b"pdf417" | b"pdf") => Kind::Pdf417,
+            _ => return Err(Problem::Type),
         };
-        let title = parts.next()?;
-        Card::new(kind, trim(title), parts.next()?)
+        let (Some(title), Some(data)) = (parts.next(), parts.next()) else { return Err(Problem::Code) };
+        if data.is_empty() {
+            return Err(Problem::Code);
+        }
+        Card::new(kind, trim(title), data).map(Some).ok_or(Problem::Long)
     }
 
     pub fn title(&self) -> &str {
@@ -104,6 +144,11 @@ impl Wallet {
 
     pub fn len(&self) -> usize {
         self.cards.iter().flatten().count()
+    }
+
+    /// The card stored at `place` (0 = `card1`), if any.
+    pub fn at(&self, place: usize) -> Option<&Card> {
+        self.cards[place].as_ref()
     }
 
     pub fn get(&self, i: usize) -> Option<&Card> {
@@ -168,26 +213,38 @@ mod tests {
 
     #[test]
     fn link_values() {
-        let c = Card::parse(b"qr| Gym |0123456789").unwrap();
+        let card = |v: &[u8]| Card::parse(v).unwrap().unwrap();
+        let c = card(b"qr| Gym |0123456789");
         assert_eq!((c.kind, c.title(), c.data()), (Kind::Qr, "Gym", &b"0123456789"[..]));
-        let c = Card::parse(b"pdf417|Flight|M1DOE/JANE|E ABC123").unwrap();
+        let c = card(b"pdf417|Flight|M1DOE/JANE|E ABC123");
         assert_eq!(c.data(), b"M1DOE/JANE|E ABC123");
-        assert_eq!(Card::parse(b"code128||29999012345678").unwrap().title(), "");
-        assert!(Card::parse(b"delete").is_none());
-        assert!(Card::parse(b"qr|Empty|").is_none());
-        assert!(Card::parse(b"ean13|Shop|123").is_none());
+        assert_eq!(card(b"code128||29999012345678").title(), "");
+        assert_eq!(Card::parse(b"delete"), Ok(None));
+    }
+
+    #[test]
+    fn values_that_are_not_cards_say_why() {
+        // a code saved on its own, without its type and title
+        assert_eq!(Card::parse(b"@K7Q2M9X4T1B8ZP"), Err(Problem::Type));
+        assert_eq!(Card::parse(b"ean13|Shop|123"), Err(Problem::Type));
+        assert_eq!(Card::parse(b"Gym|qr|123"), Err(Problem::Type));
+        assert_eq!(Card::parse(b"qr|Empty|"), Err(Problem::Code));
+        assert_eq!(Card::parse(b"qr|Gym"), Err(Problem::Code));
+        assert_eq!(Card::parse(b"qr"), Err(Problem::Code));
+        assert_eq!(Card::parse(&[b"qr|Big|".as_slice(), &[b'x'; DATA + 1]].concat()), Err(Problem::Long));
+        assert!(Card::parse(&[b"qr|Big|".as_slice(), &[b'x'; DATA]].concat()).is_ok());
     }
 
     #[test]
     fn long_titles_cut_at_a_character() {
-        let c = Card::parse("qr|\u{410}\u{411}\u{412}\u{413}\u{414}\u{415}\u{416}\u{417}\u{418}\u{419}\u{41a}\u{41b}\u{41c}|1".as_bytes()).unwrap();
+        let c = Card::parse("qr|\u{410}\u{411}\u{412}\u{413}\u{414}\u{415}\u{416}\u{417}\u{418}\u{419}\u{41a}\u{41b}\u{41c}|1".as_bytes()).unwrap().unwrap();
         assert_eq!(c.title().chars().count(), 12);
     }
 
     #[test]
     fn saved_and_loaded() {
         let mut w = Wallet::new();
-        w.set(1, Card::parse(b"qr|Gym|0123456789"));
+        w.set(1, Card::parse(b"qr|Gym|0123456789").unwrap());
         w.set(4, Card::new(Kind::Pdf417, b"Flight", &[b'X'; DATA]));
         let mut buf = [0; BLOB];
         let saved = w.save(&mut buf).to_vec();

@@ -4,9 +4,15 @@
 
 # The SDK and its tooling. To move to a newer one: change the commit here, `make sdk`, build and test every app,
 # open a PR. Packages built against it change, but a store update still needs each app's version raised.
-WP2_APPS_REV := 489ce93dd62cd6071b5d97a6084adc096effe9bc
+WP2_APPS_REV := 9545666ffc720017b4baa66c7fb672df612a4de6
 WP2_APPS_GIT := https://github.com/cmf-tech-community/cmf-watch-sdk
 SDK := .sdk/wp2-apps
+
+# figOS apps (figos/<id>/): built with figOS's tools/wasm (figos_app.h, build.sh, get-wasi-sdk.sh) at this commit of
+# its wp2 branch. Moving it is a PR of its own, as for the SDK.
+FIGOS_REV := 8cb1a57ee5ccb6b91b6f6bcb8cab3e72bec07752
+FIGOS_GIT := https://github.com/fmctools/figOS
+FIGOS := .sdk/figos
 
 # Not vendored: cmf-watch-utils (AGPL; the emulator, its runtime/ and fixtures/, the stock firmware dump) and a
 # stock NOR image. Point these at your own copies.
@@ -32,12 +38,13 @@ WP2 := uv run --quiet --locked --project $(SDK) wp2apps
 WHERE = $(if $(ADDRESS),--address $(ADDRESS),--hci-port $(or $(HCI_PORT),$(error set HCI_PORT=<port> or ADDRESS=<watch>)))
 need = $(if $($(1)),,$(error set $(1)=<$(2)>))
 
-.PHONY: help doctor sdk new build check test sim fw nor emu run scan list remove clean
+.PHONY: help doctor sdk figos new build check test sim fw nor emu run scan list remove clean
 
 help:
 	@echo 'sdk                  fetch wp2-apps at the pinned commit into $(SDK) (every target below does it)'
+	@echo 'figos                fetch figOS'"'"'s tools/wasm at FIGOS_REV into $(FIGOS) (build does it)'
 	@echo 'new NAME=x           a new app in apps/x, copied from apps/$(TEMPLATE)'
-	@echo 'build [APP=x]        target/x.wp2app (all apps without APP)'
+	@echo 'build [APP=x]        target/x.wp2app (all apps without APP; a figOS app in figos/x too)'
 	@echo 'check                validate every store.toml/store.md'
 	@echo 'test [APP=x]         host unit tests, and the shared crates in crates/'
 	@echo 'sim APP=x            run the app on this computer in the wp2-apps simulator, args in SIM_ARGS'
@@ -62,6 +69,7 @@ doctor:
 	check 'thumbv7em-none-eabi target' 'rustup target list --installed | grep -qx thumbv7em-none-eabi' 'rustup target add thumbv7em-none-eabi'; \
 	check llvm-objcopy 'command -v llvm-objcopy' 'rustup component add llvm-tools'; \
 	check resvg 'command -v resvg' 'cargo install resvg, or your package manager'; \
+	check 'wasi-sdk (figOS apps)' 'test -x "$${WASI_SDK:-/nonexistent}/bin/clang" || ls -d $$HOME/.figos-cache/wasi/wasi-sdk-*/bin/clang' 'make figos && sh $(FIGOS)/tools/wasm/get-wasi-sdk.sh (make build does it)'; \
 	check 'SDK checkout' 'test "$$(git -C $(SDK) rev-parse HEAD)" = $(WP2_APPS_REV)' 'make sdk'; \
 	echo '-- emulator only (fw, nor, emu, run):'; \
 	check 'cmf-watch-utils runtime' 'test -x "$(CMF_WATCH_UTILS)/runtime/qemu-system-arm"' 'set CMF_WATCH_UTILS to a cmf-watch-utils checkout with runtime/ set up'; \
@@ -80,6 +88,15 @@ sdk:
 		echo "wp2-apps at $(WP2_APPS_REV)"; \
 	fi
 
+figos:
+	@if [ "$$(git -C $(FIGOS) rev-parse HEAD 2>/dev/null)" != $(FIGOS_REV) ]; then \
+		[ -d $(FIGOS)/.git ] || { git clone --quiet --filter=blob:none --no-checkout $(FIGOS_GIT) $(FIGOS) && \
+			git -C $(FIGOS) sparse-checkout set tools/wasm; }; \
+		git -C $(FIGOS) fetch --quiet origin $(FIGOS_REV) 2>/dev/null || git -C $(FIGOS) fetch --quiet origin; \
+		git -C $(FIGOS) -c advice.detachedHead=false checkout --quiet $(FIGOS_REV); \
+		echo "figOS tools/wasm at $(FIGOS_REV)"; \
+	fi
+
 new:
 	$(call need,NAME,name)
 	@echo '$(NAME)' | grep -Eqx '[a-z0-9_-]{1,23}' || { echo 'NAME: 1-23 lowercase letters, digits, - and _'; exit 1; }
@@ -91,14 +108,19 @@ new:
 	rm -f apps/$(NAME)/Cargo.toml.bak
 	@echo 'apps/$(NAME): now edit src/, icon.svg, store.toml and store.md'
 
-build: sdk
-	scripts/store build $(or $(APP),$(notdir $(patsubst %/store.toml,%,$(wildcard apps/*/store.toml))))
+build: sdk figos
+	scripts/store build $(or $(APP),$(notdir $(patsubst %/store.toml,%,$(wildcard apps/*/store.toml figos/*/store.toml))))
 
 check:
 	scripts/store check
 
 test: sdk
+ifneq ($(and $(APP),$(wildcard figos/$(APP)/store.toml)),)
+	@# a figOS app has no host tests: its test is the build's (-Wall -Werror, figOS-only imports, the package)
+	$(MAKE) --no-print-directory build APP=$(APP)
+else
 	cd apps && cargo test --target $(HOST) $(if $(APP),-p $(APP))
+endif
 	@# the crates the apps share (crates/), outside the apps workspace: always, they take a second
 	for c in crates/*/; do (cd $$c && cargo test --quiet --target $(HOST) --target-dir $(CURDIR)/target) || exit 1; done
 

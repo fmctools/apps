@@ -89,10 +89,25 @@ void write_scanline_to_frame(struct GB_Core* gb, const uint32_t scanline[160])
     {
         uint16_t* pixels = &((uint16_t*)gb->pixels)[gb->stride * IO_LY];
 
+        #ifdef CMF_RGB565
+        // Each source pixel has RGB565 in its low half. Pack neighbours
+        // into one little-endian store without aliasing the pixel array.
+        #ifdef CMF_FIRST_CHANGED
+        const unsigned first = CMF_FIRST_CHANGED(gb, IO_LY, scanline);
+        #else
+        const unsigned first = 0;
+        #endif
+        #pragma clang loop unroll_count(4)
+        for (unsigned i = first; i < 160; i += 2) {
+            uint32_t pair = (uint16_t)scanline[i] | (scanline[i+1] << 16);
+            __builtin_memcpy(pixels+i, &pair, sizeof(pair));
+        }
+        #else
         for (uint8_t i = 0; i < 160; ++i)
         {
             pixels[i] = (uint16_t)scanline[i];
         }
+        #endif
     }
     else if (gb->bpp == 4)
     {
@@ -369,6 +384,9 @@ void GB_ppu_run(struct GB_Core* gb, uint16_t cycles)
 void GB_DMA(struct GB_Core* gb)
 {
     assert(IO_DMA <= 0xDF);
+    #ifdef CMF_VIDEO
+    CMF_VIDEO(gb)->height = 0;
+    #endif
 
     // because it's possible for the index to be
     // cart ram, which may be invalid or RTC reg,

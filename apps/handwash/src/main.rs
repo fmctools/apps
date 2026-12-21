@@ -56,11 +56,13 @@ mod device {
         /// (seconds, phase, count) on the panel now, to skip batches that change nothing.
         drawn: Option<(u32, &'static str, u16)>,
         lit_until: Option<u32>,
+        /// The accelerometer is on: scrubbing starts the timer. Without it only a tap does, and the screen says so.
+        sensor: bool,
     }
 
     impl App {
         fn redraw(&mut self, now: u32) {
-            let shown = (self.wash.seconds(now), self.wash.label(), self.tally.today(today(self.api)));
+            let shown = (self.wash.seconds(now), self.wash.label(self.sensor), self.tally.today(today(self.api)));
             if self.drawn == Some(shown) {
                 return;
             }
@@ -97,8 +99,8 @@ mod device {
         }
 
         // non-zero on a loader without motion (-22 on older ones): the timer still works by tap
-        api.accelerometer(true);
-        let mut app = App { api, b, lv, s, wash: Wash::default(), tally: load(api), drawn: None, lit_until: None };
+        let sensor = api.accelerometer(true) == 0;
+        let mut app = App { api, b, lv, s, wash: Wash::default(), tally: load(api), drawn: None, lit_until: None, sensor };
         let mut scrub = Scrub::new();
         let mut motor = Motor::new(api);
         let mut last_batch = None;

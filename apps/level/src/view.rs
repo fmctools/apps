@@ -27,8 +27,8 @@ const MODE_Y: i32 = 40;
 const NUM_Y: i32 = 346;
 const PITCH: i32 = 6;
 const DOT: i32 = 5;
-/// The Reset button.
-const RESET: (i32, i32, i32, i32) = (C - 52, 404, 104, 38);
+/// The one button: Zero, or Reset once zeroed.
+const BUTTON_BOX: (i32, i32, i32, i32) = (C - 52, 404, 104, 38);
 
 /// Where the bubble's centre may go, from the vial's centre: its rim never touches the vial's.
 pub const FLAT_TRAVEL: i32 = VIAL_R - RIM_W - BUBBLE_R - 4;
@@ -44,6 +44,8 @@ pub struct Shown {
     pub off: i32,
     pub level: bool,
     pub zeroed: bool,
+    /// The Zero button was just pressed with the watch too far off for a zero.
+    pub refused: bool,
 }
 
 /// What is on the screen now, so the next frame only repaints the difference.
@@ -56,9 +58,20 @@ pub struct View {
     message: bool,
 }
 
-pub fn reset_hit(x: i32, y: i32) -> bool {
-    let (rx, ry, rw, rh) = RESET;
+pub fn button_hit(x: i32, y: i32) -> bool {
+    let (rx, ry, rw, rh) = BUTTON_BOX;
     x >= rx - 10 && x < rx + rw + 10 && y >= ry - 10 && y < ry + rh + 10
+}
+
+/// The line at the top: the mode, whether it is zeroed, or why the last Zero did nothing.
+pub fn mode_line(m: Mode, zeroed: bool, refused: bool) -> &'static str {
+    match (m, zeroed, refused) {
+        (_, _, true) => "Too far off to zero",
+        (Mode::Flat, false, _) => "Flat",
+        (Mode::Flat, true, _) => "Flat, zeroed",
+        (Mode::Edge(_), false, _) => "Edge",
+        (Mode::Edge(_), true, _) => "Edge, zeroed",
+    }
 }
 
 fn tint(level: bool) -> Rgb {
@@ -87,11 +100,15 @@ impl View {
         if full {
             self.message = false;
             s.rect(0, 0, cmf_wp2_ui::SIZE, cmf_wp2_ui::SIZE, BLACK.rgb565());
-            font::centre(s, C, MODE_Y, if now.mode == Mode::Flat { "Flat" } else { "Edge" }, DIM.rgb565());
             vial(s, now.mode);
             self.num = (C, C);
         }
         let last = if full { None } else { self.last };
+        let line = mode_line(now.mode, now.zeroed, now.refused);
+        if last.is_none_or(|l| mode_line(l.mode, l.zeroed, l.refused) != line) {
+            s.rect(C - 130, MODE_Y - 4, 260, font::HEIGHT + 8, BLACK.rgb565());
+            font::centre(s, C, MODE_Y, line, DIM.rgb565());
+        }
         let bubble = position(now);
         if last.is_none_or(|l| bubble != self.bubble || l.level != now.level) {
             if last.is_some() {
@@ -105,13 +122,10 @@ impl View {
             self.num = number(s, now.off, tint(now.level), self.num);
         }
         if last.is_none_or(|l| l.zeroed != now.zeroed) {
-            let (x, y, w, h) = RESET;
-            if now.zeroed {
-                draw::rrect(s, x, y, w, h, h / 2, BUTTON, BLACK);
-                font::centre(s, C, y + 9, "Reset", WHITE.rgb565());
-            } else {
-                s.rect(x - 1, y - 1, w + 2, h + 2, BLACK.rgb565());
-            }
+            let (x, y, w, h) = BUTTON_BOX;
+            s.rect(x - 1, y - 1, w + 2, h + 2, BLACK.rgb565());
+            draw::rrect(s, x, y, w, h, h / 2, BUTTON, BLACK);
+            font::centre(s, C, y + 9, if now.zeroed { "Reset" } else { "Zero" }, WHITE.rgb565());
         }
         self.last = Some(now);
     }
@@ -244,7 +258,7 @@ mod tests {
 
     fn shown(mode: Mode, angle: [i32; 2], level: bool, zeroed: bool) -> Shown {
         let off = crate::level::off(mode, angle);
-        Shown { mode, angle, off, level, zeroed }
+        Shown { mode, angle, off, level, zeroed, refused: false }
     }
 
     fn px() -> Vec<u16> {
@@ -255,7 +269,7 @@ mod tests {
     fn everything_inside_the_circle() {
         // the vial, tubes, number and button all sit inside the round panel with margin
         assert!(VIAL_R + (CY - C).abs() + 6 <= C);
-        let (x, y, w, h) = RESET;
+        let (x, y, w, h) = BUTTON_BOX;
         let (l, r) = geom::chord(y, y + h, 6);
         assert!(x >= l && x + w <= r);
         let (l, r) = geom::chord(NUM_Y, NUM_Y + 8 * PITCH, 6);
@@ -304,10 +318,10 @@ mod tests {
         assert_eq!(fb.at(cx, CY + 10), GREEN.rgb565());
         // the old place is fluid again (off the cross lines and the ring)
         assert_eq!(fb.at(bx + 15, CY + 15), FLUID.rgb565());
-        // Reset shows once zeroed
-        assert_eq!(fb.at(RESET.0 + 6, RESET.1 + RESET.3 / 2), BUTTON.rgb565());
+        // the button is there zeroed or not (Zero, then Reset)
+        assert_eq!(fb.at(BUTTON_BOX.0 + 6, BUTTON_BOX.1 + BUTTON_BOX.3 / 2), BUTTON.rgb565());
         v.draw(&mut fb, shown(Mode::Flat, [100, 0], true, false));
-        assert_eq!(fb.at(RESET.0 + 6, RESET.1 + RESET.3 / 2), BLACK.rgb565());
+        assert_eq!(fb.at(BUTTON_BOX.0 + 6, BUTTON_BOX.1 + BUTTON_BOX.3 / 2), BUTTON.rgb565());
     }
 
     #[test]
@@ -369,6 +383,34 @@ mod tests {
             }
             for x in x1..(C + 200) {
                 assert_eq!(fb.at(x, y), 0, "{x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_button_zeros_and_the_top_line_says_so() {
+        assert!(button_hit(C, BUTTON_BOX.1 + 10));
+        assert!(!button_hit(C, CY), "the vial is no button");
+        assert!(!button_hit(C, NUM_Y), "nor the angle");
+        assert_eq!(mode_line(Mode::Flat, false, false), "Flat");
+        assert_eq!(mode_line(Mode::Flat, true, false), "Flat, zeroed");
+        assert_eq!(mode_line(Mode::Edge(Edge::Left), true, false), "Edge, zeroed");
+        assert_eq!(mode_line(Mode::Flat, true, true), "Too far off to zero");
+        // the line follows the zero without a full redraw, and nothing of the longer text is left
+        let mut p = px();
+        let mut fb = Fb::new(&mut p);
+        let mut v = View::default();
+        v.draw(&mut fb, shown(Mode::Flat, [100, 0], true, false));
+        let mut z = shown(Mode::Flat, [100, 0], true, true);
+        z.refused = true;
+        v.draw(&mut fb, z);
+        v.draw(&mut fb, shown(Mode::Flat, [100, 0], true, true));
+        let mut fresh = px();
+        let mut fb2 = Fb::new(&mut fresh);
+        View::default().draw(&mut fb2, shown(Mode::Flat, [100, 0], true, true));
+        for y in MODE_Y - 4..MODE_Y + font::HEIGHT + 4 {
+            for x in C - 130..C + 130 {
+                assert_eq!(fb.at(x, y), fb2.at(x, y), "({x}, {y})");
             }
         }
     }

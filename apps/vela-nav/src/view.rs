@@ -339,14 +339,28 @@ fn launcher(s: &mut impl Surface, m: &Model, pending: Option<u8>) {
         let text = if on { "Starting…" } else { label };
         L.draw(s, x + 96, cy + L.cap / 2, text, fg.rgb565(), fill.rgb565());
     }
-    let note = if m.start == crate::proto::START_FAILED {
-        "Couldn't plan that drive"
-    } else if m.places == 0 {
-        "Set Home and Work in Vela"
-    } else {
-        "or start one in Vela"
-    };
-    small(s, 396, note, if m.start == crate::proto::START_FAILED { ACCENT } else { GREY });
+    let (note, lit) = launcher_note(m);
+    let c = if lit { ACCENT } else { GREY };
+    match note {
+        (one, None) => small(s, 396, one, c),
+        (first, Some(second)) => {
+            small(s, NOTE_Y.0, first, c);
+            small(s, NOTE_Y.1, second, c);
+        }
+    }
+}
+
+/// The baselines of the launcher's two-line note (the round screen narrows below).
+const NOTE_Y: (i32, i32) = (382, 410);
+
+/// What the launcher says under the buttons, and whether it is a problem (lit).
+fn launcher_note(m: &Model) -> ((&'static str, Option<&'static str>), bool) {
+    match m.start {
+        crate::proto::START_FAILED => (("Couldn't plan that drive", None), true),
+        crate::proto::START_ON_PHONE => (("Tap the alert", Some("on your phone")), true),
+        _ if m.places == 0 => (("Set Home and Work", Some("on your phone")), false),
+        _ => (("or start a drive", Some("on your phone")), false),
+    }
 }
 
 /// The car's position (metres, the route's frame) and heading (1/65536 turns clockwise from north).
@@ -445,6 +459,18 @@ pub fn duration(s: u32) -> Buf {
     let min = (s + 30) / 60;
     let _ = if min < 60 { write!(b, "{} min", min) } else { write!(b, "{} h {:02}", min / 60, min % 60) };
     b
+}
+
+/// "66+ km", "18+ h 12": a "+" after the first number when the phone sent a field's largest value.
+pub fn at_least(b: Buf, clamped: bool) -> Buf {
+    if !clamped {
+        return b;
+    }
+    let t = b.as_str();
+    let end = t.find(' ').unwrap_or(t.len());
+    let mut out = Buf::new();
+    let _ = write!(out, "{}+{}", &t[..end], &t[end..]);
+    out
 }
 
 /// The time of day `s` seconds after `clock`, "17:05" or "5:05 pm".
@@ -658,10 +684,13 @@ fn header(s: &mut impl Surface, m: &Model, clock: Option<(u8, u8)>) {
         ink(&S, s, C - S.width(now.as_str()) / 2, 38, now.as_str(), GREY);
     }
     // "5 min" / "1 h 05" big, its numbers white and its units grey
-    let left = duration(rem);
+    let far = st.remaining_s == crate::proto::CLAMPED;
+    let left = at_least(duration(rem), far);
     let mut rest = Buf::new();
-    let _ = write!(rest, " · {}", distance(st.remaining_10m as u32 * 10, st.imperial()).as_str());
-    let eta = clock.map(|c| arrival(c, rem, st.clock24()));
+    let dist = distance(st.remaining_10m as u32 * 10, st.imperial());
+    let _ = write!(rest, " · {}", at_least(dist, st.remaining_10m == crate::proto::CLAMPED).as_str());
+    // past the field's range the arrival time would be a guess
+    let eta = clock.filter(|_| !far).map(|c| arrival(c, rem, st.clock24()));
     let y = 88;
     let max = room(&L, y, 4);
     let mut w = L.width(left.as_str()) + S.width(rest.as_str());
@@ -728,7 +757,7 @@ fn turn(s: &mut impl Surface, m: &Model) {
         ink(&S, s, C - 50, y + 8, "Rerouting…", GREY);
         return;
     }
-    let d = distance(st.dist_m as u32, st.imperial());
+    let d = at_least(distance(st.dist_m as u32, st.imperial()), st.dist_m == crate::proto::CLAMPED);
     let (num, unit) = d.as_str().split_once(' ').unwrap_or((d.as_str(), ""));
     let (iw, gap, ugap) = (72, 22, 8);
     let w = iw + gap + XL.width(num) + ugap + L.width(unit);
@@ -745,7 +774,7 @@ fn turn(s: &mut impl Surface, m: &Model) {
 pub fn draw(s: &mut impl Surface, m: &Model, ctx: &Ctx, fade: &mut Fade) {
     let st = &m.state;
     if !m.has_state || !ctx.live {
-        return message(s, "Vela Nav", if m.has_state { "Phone out of reach" } else { "Waiting for Vela…" });
+        return message(s, "Vela Nav", if m.has_state { "Phone out of reach" } else { "Waiting for your phone…" });
     }
     if !st.active() {
         return launcher(s, m, ctx.pending);
@@ -961,7 +990,7 @@ mod tests {
         assert_eq!(button_at(BUTTONS[0].2 + 30), Some(crate::proto::P_HOME));
         assert_eq!(button_at(BUTTONS[1].2 + 30), Some(crate::proto::P_WORK));
         assert_eq!(button_at(60), None);
-        assert!(L.covers("Home Work Starting…") && S.covers("Couldn't plan that drive Set Home and Work in Vela"));
+        assert!(L.covers("Home Work Starting…"));
     }
 
     #[test]
@@ -976,6 +1005,41 @@ mod tests {
         // half full: white left of 6 o'clock, track right of it
         assert_eq!(fb.at(C - 40, C + 214), WHITE.rgb565());
         assert_eq!(fb.at(C + 40, C + 214), TRACK.rgb565());
+    }
+
+    #[test]
+    fn launcher_notes_fit_their_line() {
+        let mut m = Box::new(Model::new());
+        for (start, places) in [(crate::proto::START_FAILED, 3), (crate::proto::START_ON_PHONE, 3), (0, 0), (0, 3)] {
+            (m.start, m.places) = (start, places);
+            let ((first, second), _) = launcher_note(&m);
+            let y = if second.is_some() { NOTE_Y.0 } else { 396 };
+            assert!(S.covers(first) && S.width(first) <= room(&S, y, 14), "{first}");
+            if let Some(t) = second {
+                assert!(S.covers(t) && S.width(t) <= room(&S, NOTE_Y.1, 14), "{t}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_field_at_its_largest_reads_as_at_least() {
+        assert_eq!(at_least(distance(65_535, false), true).as_str(), "66+ km");
+        assert_eq!(at_least(distance(655_350, true), true).as_str(), "407+ mi");
+        assert_eq!(at_least(duration(65_535), true).as_str(), "18+ h 12");
+        assert_eq!(at_least(distance(420, false), false).as_str(), "420 m");
+    }
+
+    #[test]
+    fn the_phone_asking_for_a_tap_says_so() {
+        let mut m = Box::new(Model::new());
+        m.apply(&state(0, &State { flags: F_CLOCK24, ..State::default() }));
+        m.apply(&crate::proto::enc::msg(b'P', 1, &[crate::proto::P_HOME, crate::proto::START_ON_PHONE]));
+        assert_eq!(m.start, crate::proto::START_ON_PHONE);
+        let mut px = vec![0u16; (SIZE * SIZE) as usize];
+        let mut fb = Fb::new(&mut px);
+        let ctx = Ctx { live: true, clock: None, zoom: ZOOM_DEFAULT, pose: None, pending: None };
+        draw(&mut fb, &m, &ctx, &mut Box::new(Fade::new()));
+        assert!((NOTE_Y.0 - 18..NOTE_Y.1).any(|y| (0..SIZE).any(|x| fb.at(x, y) == ACCENT.rgb565())), "the note is lit");
     }
 
     #[test]

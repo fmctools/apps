@@ -7,12 +7,24 @@ pub fn crc(data: &[u8]) -> u32 {
 }
 
 pub fn extend_crc(previous: u32, data: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut v = i as u32;
+            let mut j = 0;
+            while j < 8 {
+                v = (v >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(v & 1));
+                j += 1;
+            }
+            table[i] = v;
+            i += 1;
+        }
+        table
+    };
     let mut sum = !previous;
     for &byte in data {
-        sum ^= byte as u32;
-        for _ in 0..8 {
-            sum = (sum >> 1) ^ (0xedb88320 & (0u32.wrapping_sub(sum & 1)));
-        }
+        sum = (sum >> 8) ^ TABLE[((sum as u8) ^ byte) as usize];
     }
     !sum
 }
@@ -165,6 +177,9 @@ impl Record {
         info[12..].copy_from_slice(&check.to_le_bytes());
         if api.file_write(self.name(bank, b'i'), &info, false) != 16 {
             return false;
+        }
+        if self.key[0] == b'r' {
+            crate::pages::clear(api, self.key[1]);
         }
         self.discard(api, old);
         true
