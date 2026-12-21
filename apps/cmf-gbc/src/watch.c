@@ -8,46 +8,83 @@ static unsigned poll_ly(struct GB_Core *gb);
 #define CMF_POLL_LY poll_ly
 static void sync_clocks(struct GB_Core *gb);
 #define CMF_SYNC sync_clocks
+#include <stdint.h>
+static unsigned first_changed(struct GB_Core *gb, unsigned y, const uint32_t *line);
+#define CMF_FIRST_CHANGED first_changed
+// All transient acceleration state lives outside the serialized GB_State.
+struct TileRow {
+    uint32_t key, revision;
+    uint32_t pixels[8];
+};
+struct VideoCache {
+    struct TileRow rows[128];
+    uint32_t revision[8], bursts, updates;
+    uint8_t count[144], objects[144][10], height;
+};
+static struct VideoCache *video_cache(struct GB_Core *gb);
+#define CMF_VIDEO video_cache
 #include "single.c"
 
 struct Machine {
     struct GB_Core core;
     uint8_t *cache;
-    unsigned slots;
+    unsigned slots, pinned;
+    uint32_t bank_crc[512];
     uint16_t tags[512];
     uint16_t lookup[512];
     unsigned next_slot;
+    uint8_t referenced[512];
+    struct VideoCache video;
     uint8_t filename[11];
     int fault;
     unsigned pending_cycles;
     int32_t dc;
+    int32_t gain_q8;
+    unsigned sample_phase;
     size_t samples;
-    int16_t audio[544]; // Three frames at 8 kHz, including catch-up frames.
+    int16_t audio[272]; // Drained after each frame, including catch-up frames.
     uint8_t ram[GB_SAVE_SIZE_MAX];
-    uint16_t screen[144][160];
+    _Alignas(4) uint16_t screen[144][160];
+    uint8_t partial;
+    uint8_t changed;
+    uint16_t dirty[2][144]; // Ten 16-pixel strips per line, per back buffer.
+    uint32_t reads, blocks;
+    uint8_t dense[144];
 };
 
-extern int read_bank(const uint8_t *name, unsigned bank, uint8_t *dest);
+static struct VideoCache *video_cache(struct GB_Core *gb) {
+    return &((struct Machine *)gb)->video;
+}
+
+extern int read_bank(const uint8_t *name, unsigned bank, uint8_t *dest, int cached, uint32_t expected);
 
 // GB_Core is the first field of Machine. Bank zero stays pinned for the header.
 // Reserve a separate slot for the switchable lower window on MBC1.
 static const unsigned char *map_bank(void *core, unsigned bank, unsigned window) {
     struct Machine *m = core;
     bank %= m->core.cart.rom_bank_max;
-    if (!bank || m->slots >= m->core.cart.rom_bank_max)
+    if (bank < m->pinned || m->slots >= m->core.cart.rom_bank_max)
         return m->cache + bank * 16384;
     // Do not repeatedly evict two hot banks that share a modulo index.
     // Keep the MBC1 lower window separate from the rotating upper cache.
-    unsigned slot = window ? m->lookup[bank] : 1;
+    unsigned slot = window ? m->lookup[bank] : m->pinned;
     if (!slot) {
-        slot = m->next_slot++;
-        if (m->next_slot == m->slots) m->next_slot = 2;
+        // Second-chance replacement. Preserve frequently reused banks when
+        // streaming through large areas, without speculative storage reads.
+        for (;;) {
+            slot = m->next_slot++;
+            if (m->next_slot == m->slots) m->next_slot = m->pinned + 1;
+            if (!m->referenced[slot]) break;
+            m->referenced[slot] = 0;
+        }
         m->lookup[m->tags[slot]] = 0;
         m->lookup[bank] = slot;
     }
+    else if (window) m->referenced[slot] = 1;
     uint8_t *dest = m->cache + slot * 16384;
     if (m->tags[slot] != bank) {
-        if (read_bank(m->filename, bank, dest) != 16384) {
+        m->reads++;
+        if (read_bank(m->filename, bank, dest, m->pinned > 1, m->bank_crc[bank]) != 16384) {
             m->fault = 1;
             return m->cache;
         }
@@ -67,40 +104,40 @@ static void mix(void *user, struct GB_ApuCallbackData *channels) {
         sample += channels->ch1[side] + channels->ch2[side]
                 + channels->ch3[side] + channels->ch4[side];
     }
-    // Reject the DC component of TotalGB's unsigned channel amplitudes.
-    int level = sample * 32;
-    machine->dc += (level - machine->dc) / 64;
+    // Remove DC bias with one inexpensive high-pass stage at 8 kHz.
+    int level = (sample * machine->gain_q8) >> 8;
+    machine->dc += (level - machine->dc) / 16;
     if (machine->samples < sizeof(machine->audio) / sizeof(machine->audio[0]))
         machine->audio[machine->samples++] = (int16_t)(level - machine->dc);
+
+    // 4,194,304 / 8,000 = 524 + 36/125 cycles per sample.
+    // Carry the remainder across frames, independent of display timing.
+    machine->sample_phase += 36;
+    unsigned carry = machine->sample_phase >= 125;
+    machine->sample_phase -= carry * 125;
+    machine->core.callback.apu_data.freq_reload = 524 + carry;
 }
 
-void speaker(struct Machine *machine, int enabled) {
+void speaker(struct Machine *machine, int volume) {
+    // The hardware gain has coarse steps. Apply a squared app-local level
+    // so the lower settings stay useful on the small speaker.
+    const int enabled = volume > 0;
+    machine->gain_q8 = (volume * volume * 28 * 256 + 50) / 100;
     machine->dc = 0;
     machine->samples = 0;
+    machine->sample_phase = 36; // First interval is already scheduled below.
     GB_set_apu_callback(&machine->core, enabled ? mix : NULL, machine, enabled ? 8000 : 0);
+    if (enabled) {
+        machine->core.callback.apu_data.freq_reload = 524;
+        machine->core.apu.next_sample_cycles %= 524;
+    }
 }
 
-size_t take_audio(struct Machine *machine, uint8_t *out, size_t capacity, size_t extra) {
-    size_t n = machine->samples;
+size_t take_audio(struct Machine *machine, uint8_t *out, size_t capacity) {
+    size_t count = machine->samples;
     machine->samples = 0;
-    if (n == 0) return 0;
-    size_t count = n + extra;
     if (count > capacity / 2) count = capacity / 2;
-    if (count <= n) {
-        memcpy(out, machine->audio, count * 2);
-        return count * 2;
-    }
-    // Interpolate only when the watch cannot keep pace with three frames per refresh.
-    uint32_t step = ((n - 1) << 16) / (count - 1);
-    uint32_t pos = 0;
-    for (size_t i = 0; i < count; ++i, pos += step) {
-        size_t j = pos >> 16;
-        int a = machine->audio[j];
-        int b = machine->audio[j + (j + 1 < n)];
-        int value = a + ((b - a) * (int)((pos >> 8) & 255) >> 8);
-        out[2*i] = (uint8_t)value;
-        out[2*i+1] = (uint8_t)(value >> 8);
-    }
+    memcpy(out, machine->audio, count * 2);
     return count * 2;
 }
 
@@ -120,18 +157,25 @@ static void align_video(void *user) {
     if (gb->cycles_left_to_run > 4500) gb->cycles_left_to_run = 2048;
 }
 
-int boot(struct Machine *machine, uint8_t *rom, size_t length, size_t capacity, const uint8_t *name) {
+uint8_t *page_index(struct Machine *m) { return (uint8_t *)m->bank_crc; }
+
+int boot(struct Machine *machine, uint8_t *rom, size_t length, size_t capacity, const uint8_t *name, unsigned pinned) {
     machine->cache = rom;
     machine->slots = capacity / 16384;
     machine->fault = 0;
     machine->pending_cycles = 0;
     memset(machine->tags, 0, sizeof(machine->tags));
     memset(machine->lookup, 0, sizeof(machine->lookup));
-    machine->next_slot = 2;
+    machine->pinned = pinned;
+    machine->next_slot = pinned + 1;
+    memset(machine->referenced, 0, sizeof(machine->referenced));
+    machine->reads = 0;
+    memset(&machine->video, 0, sizeof(machine->video));
     memcpy(machine->filename, name, 11);
     struct GB_Core *gb = &machine->core;
     if (!GB_init(gb)) return 0;
     memset(machine->ram, 0xff, sizeof(machine->ram));
+    machine->partial = 0;
     memset(machine->screen, 0, sizeof(machine->screen));
     GB_set_sram(gb, machine->ram, sizeof(machine->ram));
     GB_set_vblank_callback(gb, align_video, gb);
@@ -243,14 +287,19 @@ static void run_frame(struct Machine *machine) {
         GB_timer_run(gb, total);
         GB_ppu_run(gb, dots);
         machine->pending_cycles += cycles >> speed;
-        if (machine->pending_cycles + gb->apu.next_sample_cycles >= gb->callback.apu_data.freq_reload)
+        // A zero sample rate (mute) still runs the oscillators, but does
+        // not need to flush them at every CPU deadline.
+        unsigned reload = gb->callback.apu_data.freq_reload;
+        if (reload ? machine->pending_cycles + gb->apu.next_sample_cycles >= reload
+                   : machine->pending_cycles >= 512)
             flush_audio(gb);
         gb->cycles_left_to_run -= cycles >> speed;
     }
     flush_audio(gb);
 }
 
-void advance(struct Machine *machine, uint8_t buttons, int render) {
+int advance(struct Machine *machine, uint8_t buttons, int render) {
+    machine->changed = !machine->partial;
     struct GB_Core *gb = &machine->core;
     uint8_t pressed = (uint8_t)~GB_get_buttons(gb);
     if (pressed != buttons) {
@@ -259,22 +308,110 @@ void advance(struct Machine *machine, uint8_t buttons, int render) {
     }
     GB_set_pixels(gb, render ? machine->screen : NULL, 160, 2);
     run_frame(machine);
+    return machine->changed;
 }
 
-void blit(const struct Machine *machine, uint16_t *restrict frame) {
-    for (int y = 0; y < 144; ++y) {
-        // One pixel right of centre keeps both scaled rows word aligned.
-        // Each source pixel becomes one word reused for both lines.
+void start_video(struct Machine *machine, int partial) {
+    machine->partial = partial;
+    memset(machine->dirty, 0xff, sizeof(machine->dirty));
+    memset(&machine->video, 0, sizeof(machine->video));
+    machine->reads = 0;
+    machine->blocks = 0;
+    memset(machine->dense, 0, sizeof(machine->dense));
+}
+
+// Compare against the native 160x144 image before overwriting it. Ignore the
+// priority metadata in the high half of each PPU pixel. Never rely on a hash.
+static unsigned first_changed(struct GB_Core *gb, unsigned y, const uint32_t *line) {
+    struct Machine *m = (struct Machine *)gb;
+    if (!m->partial) return 0;
+    const uint16_t *old = m->screen[y];
+    unsigned mask = 0;
+    // In scrolling areas a change in the first 16 pixels predicts a long
+    // run. Prefer a contiguous write until motion subsides.
+    if (m->dense[y]) {
+        for (unsigned j = 0; j < 16; j += 2) {
+            uint32_t pair;
+            __builtin_memcpy(&pair, old+j, sizeof(pair));
+            if (pair != ((uint16_t)line[j] | (line[j+1] << 16))) {
+                m->changed = 1;
+                m->dirty[0][y] = m->dirty[1][y] = 0x3ff;
+                --m->dense[y];
+                return 0;
+            }
+        }
+        m->dense[y] = 0;
+    }
+    for (unsigned i = 0; i < 160; i += 16) {
+        uint32_t diff = 0;
+        #pragma clang loop unroll(full)
+        for (unsigned j = 0; j < 16; j += 2) {
+            uint32_t pair;
+            __builtin_memcpy(&pair, old+i+j, sizeof(pair));
+            diff |= pair ^ ((uint16_t)line[i+j] | (line[i+j+1] << 16));
+        }
+        if (diff) {
+            mask |= 1u << (i / 16);
+            // Stop comparing a scrolling row after two consecutive changes.
+            if (i && (mask & (1u << (i / 16 - 1)))) {
+                if (i == 16) m->dense[y] = 6;
+                mask |= (0x3ffu << (i / 16)) & 0x3ffu;
+                break;
+            }
+        }
+    }
+    if (!mask) return 160;
+    m->changed = 1;
+    m->dirty[0][y] |= mask;
+    m->dirty[1][y] |= mask;
+    return __builtin_ctz(mask) * 16;
+}
+
+void blit(struct Machine *machine, uint16_t *restrict frame, unsigned buffer, int fresh) {
+    unsigned blocks = 0;
+    for (unsigned y = 0; y < 144; ++y) {
+        unsigned bits = 0x3ff;
+        if (machine->partial) {
+            if (!fresh) bits = machine->dirty[buffer][y] & 0x3ff;
+            machine->dirty[buffer][y] = 0;
+        }
+        if (!bits) continue;
         uint32_t *top = (uint32_t *)(frame + (89 + y * 2) * 466 + 74);
         uint32_t *bottom = top + 233;
         const uint16_t *src = machine->screen[y];
-        #pragma clang loop unroll_count(8)
-        for (int x = 0; x < 160; ++x) {
-            uint32_t pair = src[x] * 0x10001u;
-            top[x] = bottom[x] = pair;
+        if (bits == 0x3ff) {
+            // The full-row path avoids dirty-strip bounds and bookkeeping.
+            #pragma clang loop unroll_count(8)
+            for (unsigned x = 0; x < 160; ++x)
+                top[x] = src[x] * 0x10001u;
+            memcpy(bottom, top, 160 * sizeof(*top));
+            blocks += 10;
+            continue;
         }
+        // Coalesce adjacent dirty strips into one run of aligned stores.
+        do {
+            unsigned left = __builtin_ctz(bits);
+            unsigned right = left + __builtin_ctz(~(bits >> left));
+            bits &= ~((1u << right) - 1);
+            blocks += right - left;
+            #pragma clang loop unroll_count(8)
+            for (unsigned x = left * 16; x < right * 16; ++x) {
+                uint32_t pair = src[x] * 0x10001u;
+                top[x] = bottom[x] = pair;
+            }
+        } while (bits);
     }
+    machine->blocks += blocks;
 }
+
+void video_stats(struct Machine *m, uint32_t out[4]) {
+    out[0] = m->reads;
+    out[1] = m->video.bursts;
+    out[2] = m->video.updates;
+    out[3] = m->blocks;
+    m->reads = m->video.bursts = m->video.updates = m->blocks = 0;
+}
+
 size_t battery_size(struct Machine *machine) {
     return GB_has_save(&machine->core) ? GB_calculate_savedata_size(&machine->core) : 0;
 }

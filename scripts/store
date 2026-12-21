@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Store apps: apps/<name>/ with a store.toml. See README.md. The Makefile wraps this; run it through `make`,
+"""Store apps: apps/<name>/ (a Rust crate) or figos/<id>/ (a figOS app: <id>.c, built to WebAssembly), each with a
+store.toml. See README.md. The Makefile wraps this; run it through `make`,
 which fetches the pinned SDK first and puts llvm-objcopy on PATH.
 
   scripts/store changed BASE      apps to build-check for a change since BASE: the ones it touches, all of them
@@ -14,7 +15,9 @@ which fetches the pinned SDK first and puts llvm-objcopy on PATH.
   scripts/store check [NAME...]   validate the listings (all without NAME)
   scripts/store build NAME...     check, then build target/<name>.wp2app with the pinned wp2-apps tooling;
                                   icon.svg -> target/<name>-icon.png, the store's icon; widget-icons/*.svg ->
-                                  the package's widget icons (40x40, index = file name order)
+                                  the package's widget icons (40x40, index = file name order). A figOS app:
+                                  <id>.c -> target/figos/<id>.wasm with figOS's tools/wasm at FIGOS_REV
+                                  (.sdk/figos) and wasi-sdk, packed as kind wasm
   scripts/store publish NAME...   send target/<name>.wp2app, -icon.png + the listing to the store
                                   (STORE_URL, STORE_PUBLISH_TOKEN; --dry-run: the store
                                   validates and answers what would change, saves nothing)
@@ -30,7 +33,9 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 APPS = ROOT / "apps"
+FIGOS = ROOT / "figos"  # figOS apps (README.md, "figOS apps"); the store keys both kinds by name
 SDK = ROOT / ".sdk/wp2-apps"
+FIGOS_SDK = ROOT / ".sdk/figos"  # figOS's tools/wasm at the Makefile's FIGOS_REV
 TARGET = ROOT / "target"
 # a change here can change every package (crates/: the code the apps share)
 SHARED = ("crates/", "apps/Cargo.toml", "apps/Cargo.lock", "apps/.cargo/", "Makefile", "scripts/store", ".github/workflows/store.yml")
@@ -41,10 +46,23 @@ VERSION = re.compile(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".svg"}
 
 
+def folders(root):
+    return {p.name for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")} if root.is_dir() else set()
+
+
 def apps():
-    """Every folder in apps/: one without a store.toml fails `listing`, so CI can't skip it (it is still a member
-    of the cargo workspace, and a broken one breaks every app's build)."""
-    return sorted(p.name for p in APPS.iterdir() if p.is_dir() and not p.name.startswith("."))
+    """Every folder in apps/ and figos/: one without a store.toml fails `listing`, so CI can't skip it (it is still a
+    member of the cargo workspace, and a broken one breaks every app's build). A name in both fails `listing` too."""
+    return sorted(folders(APPS) | folders(FIGOS))
+
+
+def is_figos(name):
+    return (FIGOS / name).is_dir() and not (APPS / name).is_dir()
+
+
+def where(name):
+    """The app's folder, relative to the repository: "apps/<name>" or "figos/<name>"."""
+    return f"figos/{name}" if is_figos(name) else f"apps/{name}"
 
 
 def version(text):
@@ -69,17 +87,27 @@ def touched(base):
     return None if diff.returncode else diff.stdout.split()
 
 
+def store_toml_at(base, name):
+    """The app's store.toml at BASE (from apps/ or figos/: the store's key is the name), None when it had none."""
+    for root in ("apps", "figos"):
+        show = subprocess.run(["git", "show", f"{base}:{root}/{name}/store.toml"], cwd=ROOT, capture_output=True,
+                              text=True)
+        if show.returncode == 0:
+            return tomllib.loads(show.stdout)
+    return None
+
+
 def version_at(base, name):
     """The app's version at BASE, None when it had no listing there."""
-    show = subprocess.run(["git", "show", f"{base}:apps/{name}/store.toml"], cwd=ROOT, capture_output=True, text=True)
-    return version(tomllib.loads(show.stdout)["version"]) if show.returncode == 0 else None
+    old = store_toml_at(base, name)
+    return version(old["version"]) if old else None
 
 
 def changed(base):
     files = touched(base)
     if files is None or any(f.startswith(SHARED) for f in files):
         return apps()
-    return [a for a in apps() if any(f.startswith(f"apps/{a}/") for f in files)]
+    return [a for a in apps() if any(f.startswith(f"{where(a)}/") for f in files)]
 
 
 def bumps(base):
@@ -92,7 +120,7 @@ def bumps(base):
         old, new = version_at(base, name), version(listing(name)[0]["version"])
         if old is not None and new < old:
             errors.append(f"{name}: version went down, {'.'.join(map(str, old))} -> {'.'.join(map(str, new))}")
-        elif old is not None and new == old and any(f.startswith(f"apps/{name}/") for f in files) \
+        elif old is not None and new == old and any(f.startswith(f"{where(name)}/") for f in files) \
                 and not only_dropped_published(base, name, files):
             errors.append(f"{name}: changed, but its version in store.toml is still {'.'.join(map(str, old))}")
     if errors:
@@ -102,12 +130,11 @@ def bumps(base):
 def only_dropped_published(base, name, files):
     """The one change that needs no new version: `published` taken out of store.toml (the store owns it now).
     ponytail: drop once every app's store.toml has lost it"""
-    if [f for f in files if f.startswith(f"apps/{name}/")] != [f"apps/{name}/store.toml"]:
+    if [f for f in files if f.startswith(f"{where(name)}/")] != [f"{where(name)}/store.toml"]:
         return False
-    show = subprocess.run(["git", "show", f"{base}:apps/{name}/store.toml"], cwd=ROOT, capture_output=True, text=True)
-    old = tomllib.loads(show.stdout)
+    old = store_toml_at(base, name)
     old.pop("published", None)
-    return old == tomllib.loads((APPS / name / "store.toml").read_text())
+    return old == tomllib.loads((ROOT / where(name) / "store.toml").read_text())
 
 
 def api(method, path, ok=True):
@@ -123,11 +150,12 @@ def api(method, path, ok=True):
 def owns(base, login):
     """Fail unless LOGIN added every app removed since BASE: the GitHub author of the commit in BASE's history that
     added its store.toml (GH_TOKEN, GITHUB_REPOSITORY). Maintainers skip this check in the workflow."""
-    tree = subprocess.run(["git", "ls-tree", "-d", "--name-only", base, "apps/"], cwd=ROOT, capture_output=True,
-                          text=True, check=True).stdout.split()
+    tree = subprocess.run(["git", "ls-tree", "-d", "--name-only", base, "apps/", "figos/"], cwd=ROOT,
+                          capture_output=True, text=True, check=True).stdout.split()
     errors = []
     for name in sorted({Path(t).name for t in tree if not Path(t).name.startswith(".")} - set(apps())):
-        sha = subprocess.run(["git", "log", "-1", "--diff-filter=A", "--format=%H", base, "--", f"apps/{name}/store.toml"],
+        sha = subprocess.run(["git", "log", "-1", "--diff-filter=A", "--format=%H", base, "--",
+                              f"apps/{name}/store.toml", f"figos/{name}/store.toml"],
                              cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
         owner = sha and subprocess.run(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/commits/{sha}",
                                         "--jq", ".author.login // empty"],
@@ -158,16 +186,39 @@ def removed():
     return gone
 
 
+def figos_id(source):
+    """The id in a figOS app's FIG_APP("id", "Name", "seed", "icon"), comments skipped; raises ValueError."""
+    code = re.sub(r"//[^\n]*|/\*.*?\*/", "", source, flags=re.S)
+    ids = re.findall(r'\bFIG_APP\s*\(\s*"([^"]*)"', code)
+    if len(ids) != 1:
+        raise ValueError(f"FIG_APP(\"id\", …) must appear once, found {len(ids)}")
+    return ids[0]
+
+
 def listing(name):
     """The store.toml of `name`, checked; raises ValueError."""
-    folder = APPS / name
+    if (APPS / name).is_dir() and (FIGOS / name).is_dir():
+        raise ValueError(f"{name}: apps/{name} and figos/{name} both exist; the store's key is the name, "
+                         "so a figOS app can't share a native app's name")
+    folder = ROOT / where(name)
     if not re.fullmatch(r"[a-z0-9_-]{1,23}", name):
         raise ValueError(f"{name}: an app name is 1-23 lowercase letters, digits, - and _")
     if not (folder / "store.toml").is_file():
-        raise ValueError(f"{name}: apps/{name}/store.toml is missing")
-    cargo = tomllib.loads((folder / "Cargo.toml").read_text())
-    if cargo["package"]["name"] != name:
-        raise ValueError(f"{name}: the crate in apps/{name}/Cargo.toml must be named {name!r}")
+        raise ValueError(f"{name}: {where(name)}/store.toml is missing")
+    if is_figos(name):
+        if not re.fullmatch(r"[a-z0-9_-]{1,15}", name):
+            raise ValueError(f"{name}: a figOS app's id is 1-15 lowercase letters, digits, - and _")
+        source = folder / f"{name}.c"
+        if not source.is_file():
+            raise ValueError(f"{name}: figos/{name}/{name}.c is missing")
+        manifest = figos_id(source.read_text())
+        if manifest != name:
+            raise ValueError(f"{name}: FIG_APP in figos/{name}/{name}.c says id {manifest!r}; "
+                             f"it must be the folder's name, {name!r}")
+    else:
+        cargo = tomllib.loads((folder / "Cargo.toml").read_text())
+        if cargo["package"]["name"] != name:
+            raise ValueError(f"{name}: the crate in apps/{name}/Cargo.toml must be named {name!r}")
     meta = tomllib.loads((folder / "store.toml").read_text())
     for key, value in meta.items():
         if key not in KEYS:
@@ -184,6 +235,8 @@ def listing(name):
     description = (folder / "store.md").read_text() if (folder / "store.md").exists() else ""
     if len(description) > 8000:
         raise ValueError(f"{name}/store.md is longer than 8000 characters")
+    if is_figos(name) and not re.search(r"^## Requirements\s*\n(?:(?!^## ).)*figOS firmware", description, re.M | re.S):
+        raise ValueError(f"{name}/store.md: a figOS app says under `## Requirements` that it needs the figOS firmware")
     shots = [folder / s for s in meta.get("screenshots", [])]
     for shot in shots:
         if shot.suffix.lower() not in IMAGES or not shot.is_file() or shot.stat().st_size > 2 << 20:
@@ -198,11 +251,86 @@ def wp2apps(*args, module=None):
                    cwd=ROOT, check=True)
 
 
+def wasm_imports(wasm):
+    """(module, name) of every import of a WebAssembly module; raises ValueError."""
+    def leb(at):
+        v = shift = 0
+        while True:
+            if at >= len(wasm) or shift > 28:
+                raise ValueError("bad WebAssembly module")
+            v, at, shift = v | (wasm[at] & 0x7F) << shift, at + 1, shift + 7
+            if not wasm[at - 1] & 0x80:
+                return v, at
+
+    def text(at):
+        n, at = leb(at)
+        return wasm[at:at + n].decode("utf-8"), at + n
+
+    def limits(at):
+        flags, at = wasm[at], at + 1
+        at = leb(at)[1]
+        return leb(at)[1] if flags & 1 else at
+
+    if wasm[:8] != b"\0asm\1\0\0\0":
+        raise ValueError("not a WebAssembly module")
+    at, found = 8, []
+    while at < len(wasm):
+        sid = wasm[at]
+        size, body = leb(at + 1)
+        if sid == 2:
+            count, i = leb(body)
+            for _ in range(count):
+                module, i = text(i)
+                field, i = text(i)
+                kind, i = wasm[i], i + 1
+                i = {0: lambda j: leb(j)[1], 1: lambda j: limits(j + 1), 2: limits, 3: lambda j: j + 2,
+                     4: lambda j: leb(j + 1)[1]}[kind](i)
+                found.append((module, field, kind))
+        at = body + size
+    return found
+
+
+def build_figos(name, meta):
+    """figos/<id>/<id>.c -> target/figos/<id>.wasm (figOS's tools/wasm/build.sh, wasi-sdk) -> target/<id>.wp2app."""
+    tools = FIGOS_SDK / "tools/wasm"
+    if not (tools / "build.sh").is_file():
+        raise ValueError("figOS's tools/wasm are missing: run `make figos`")
+    env = dict(os.environ)
+    if not env.get("WASI_SDK"):  # figOS's own installer: wasi-sdk at a pinned SHA-256, in ~/.figos-cache/wasi
+        env["WASI_SDK"] = subprocess.run(["sh", tools / "get-wasi-sdk.sh"], check=True, capture_output=True,
+                                         text=True).stdout.strip().splitlines()[-1]
+    out = TARGET / "figos" / f"{name}.wasm"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["sh", tools / "build.sh", FIGOS / name / f"{name}.c", out, "-Wall", "-Werror"], env=env,
+                   check=True)
+    wasm = out.read_bytes()
+    # figOS refuses a module that imports anything but its own functions (sys/wasm_apps.c): say so here, not on
+    # the watch (printf, for one, pulls in WASI)
+    foreign = [f"{m}.{f}" for m, f, kind in wasm_imports(wasm) if m != "figos" or kind != 0]
+    if foreign:
+        raise ValueError(f"{name}: imports figOS doesn't have: {', '.join(foreign)}")
+    (TARGET / f"{name}.wp2app").unlink(missing_ok=True)
+    wp2apps("pack", out, "--kind", "wasm", "--version", build_number(meta["version"]),
+            "--output", TARGET / f"{name}.wp2app")
+    wp2apps("info", TARGET / f"{name}.wp2app")
+    # the header (`<4sHBB24s…`): kind 3 at 6, the name (the module manifest's id) at 8
+    header = (TARGET / f"{name}.wp2app").read_bytes()[:32]
+    packed = header[8:32].rstrip(b"\0").decode()
+    if header[6] != 3 or packed != name:
+        raise ValueError(f"{name}: the package is kind {header[6]}, named {packed!r}; a figOS app is kind 3, "
+                         f"named by its manifest's id, {name!r}")
+    svg = FIGOS / name / "icon.svg"
+    if svg.exists():  # the store's icon; on the watch figOS draws the manifest's icon in the app's colours
+        subprocess.run(["resvg", "-w", "288", "-h", "288", svg, TARGET / f"{name}-icon.png"], check=True)
+
+
 def build(name):
-    """What wp2-apps scripts/build-app does, for apps/<name>."""
+    """What wp2-apps scripts/build-app does, for apps/<name>; figos/<id> in build_figos."""
     meta = listing(name)[0]
     if not (SDK / "pyproject.toml").is_file():
         raise ValueError("the SDK checkout is missing: run `make sdk`")
+    if is_figos(name):
+        return build_figos(name, meta)
     env = dict(os.environ)
     svg = APPS / name / "icon.svg"
     if svg.exists():
@@ -248,7 +376,7 @@ def publish(name, dry_run):
     fields = {
         "slug": name, "name": meta["name"], "summary": meta.get("summary", ""), "description": description,
         "version": meta.get("version", ""), "author": meta.get("author", ""),
-        "source": f"https://github.com/{repo}/tree/main/apps/{name}",
+        "source": f"https://github.com/{repo}/tree/main/{where(name)}",
         "dry": "1" if dry_run else "",
     }
     args = ["curl", "--silent", "--show-error", "--fail-with-body", "--retry", "2",

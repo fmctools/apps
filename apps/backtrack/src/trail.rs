@@ -373,6 +373,42 @@ impl Guide {
 }
 
 /// When to write the blob: every [`SAVE_POINTS`] new points, or [`SAVE_MS`] after the first unsaved one, or now.
+/// A first fix this far from the end of a kept trail is a new walk somewhere else, not the same one going on.
+pub const FAR_M: u32 = 200;
+
+/// The first fix after the app opens, against the trail kept from before: far from it, the app asks whether this is
+/// a new walk before adding anything, so a walk elsewhere is not joined to the old one by a straight line.
+#[derive(Default)]
+pub struct Reopen {
+    checked: bool,
+    held: Option<Pos>,
+}
+
+impl Reopen {
+    /// A recordable fix: `Some(p)` to add to the trail now, `None` while the question is open (the latest fix is
+    /// held for the answer).
+    pub fn fix(&mut self, trail: &Trail, p: Pos) -> Option<Pos> {
+        if self.held.is_some() {
+            self.held = Some(p);
+            return None;
+        }
+        if !core::mem::replace(&mut self.checked, true) && trail.last().is_some_and(|l| distance_m(l, p) > FAR_M) {
+            self.held = Some(p);
+            return None;
+        }
+        Some(p)
+    }
+
+    pub fn asking(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// The question is answered: the fix it held, to add (to a cleared trail for a new walk).
+    pub fn answer(&mut self) -> Option<Pos> {
+        self.held.take()
+    }
+}
+
 pub const SAVE_POINTS: u16 = 4;
 pub const SAVE_MS: u32 = 30_000;
 /// After a failed write the next try waits this long, twice as long after each further failure...
@@ -735,5 +771,30 @@ mod tests {
             gate.changed(200_000);
         }
         assert!(gate.due(200_000));
+    }
+
+    #[test]
+    fn a_first_fix_far_from_the_kept_trail_asks_first() {
+        let mut t = Trail::default();
+        let a = Pos::new(100_000_000, 200_000_000);
+        t.offer(a);
+        // 1 km north: a walk somewhere else
+        let far = Pos::new(100_090_000, 200_000_000);
+        let mut r = Reopen::default();
+        assert_eq!(r.fix(&t, far), None);
+        assert!(r.asking());
+        let farther = Pos::new(100_091_000, 200_000_000);
+        assert_eq!(r.fix(&t, farther), None, "held while the question is open");
+        assert_eq!(t.len(), 1, "nothing added meanwhile");
+        assert_eq!(r.answer(), Some(farther));
+        assert!(!r.asking());
+        assert_eq!(r.fix(&t, far), Some(far), "asked once per opening");
+        // near the end of the trail: the same walk goes on, no question
+        let mut r = Reopen::default();
+        let near = Pos::new(100_001_000, 200_000_000);
+        assert_eq!(r.fix(&t, near), Some(near));
+        // no trail kept: nothing to ask
+        let mut r = Reopen::default();
+        assert_eq!(r.fix(&Trail::default(), far), Some(far));
     }
 }

@@ -65,6 +65,8 @@ pub enum Screen {
     Trail,
     Back,
     Clear,
+    /// The first fix is far from the kept trail: a new walk, or add to the old one?
+    NewWalk,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,8 @@ pub enum Action {
     Units,
     Mode(Mode),
     Clear,
+    /// The answer to [`Screen::NewWalk`]: `true` clears the old trail first.
+    NewWalk(bool),
 }
 
 /// The point the arrow points at, seen from here.
@@ -230,7 +234,7 @@ impl View {
         match self.screen {
             Screen::Trail => Action::Show(Screen::Back),
             Screen::Back => Action::Show(Screen::Trail),
-            Screen::Clear => Action::None,
+            Screen::Clear | Screen::NewWalk => Action::None,
         }
     }
 
@@ -249,6 +253,8 @@ impl View {
             }
             Screen::Clear if hit(CANCEL_PILL) => Action::Show(Screen::Trail),
             Screen::Clear if hit(CONFIRM_PILL) => Action::Clear,
+            Screen::NewWalk if hit(CANCEL_PILL) => Action::NewWalk(false),
+            Screen::NewWalk if hit(CONFIRM_PILL) => Action::NewWalk(true),
             _ => Action::None,
         }
     }
@@ -281,6 +287,15 @@ impl View {
                     font::centre(s, C, CONFIRM_TEXT_Y, "Every point is deleted", GREY);
                     pill(s, CANCEL_PILL, "Cancel", ROW_BG, WHITE);
                     pill(s, CONFIRM_PILL, "Clear", ACCENT, WHITE);
+                }
+                full
+            }
+            Screen::NewWalk => {
+                if full {
+                    font::centre(s, C, CONFIRM_TITLE_Y, "New walk?", WHITE);
+                    font::centre(s, C, CONFIRM_TEXT_Y, "You are far from the trail", GREY);
+                    pill(s, CANCEL_PILL, "Add to it", ROW_BG, WHITE);
+                    pill(s, CONFIRM_PILL, "New walk", ACCENT, WHITE);
                 }
                 full
             }
@@ -625,7 +640,7 @@ mod tests {
             Frame { imperial: true, walked_m: 16_000, ..frame() },
             Frame { course: None, ..frame() },
         ];
-        for screen in [Screen::Trail, Screen::Back, Screen::Clear] {
+        for screen in [Screen::Trail, Screen::Back, Screen::Clear, Screen::NewWalk] {
             let mut px = fb();
             let mut v = View::new();
             v.go(screen);
@@ -660,13 +675,18 @@ mod tests {
         v.go(Screen::Clear);
         assert_eq!(v.tap(140, 270, &f), Action::Show(Screen::Trail));
         assert_eq!(v.tap(320, 270, &f), Action::Clear);
+        v.go(Screen::NewWalk);
+        assert_eq!(v.tap(140, 270, &f), Action::NewWalk(false));
+        assert_eq!(v.tap(320, 270, &f), Action::NewWalk(true));
+        assert_eq!(v.tap(233, 150, &f), Action::None);
+        assert_eq!(v.crown(), Action::None, "the crown does not skip the question");
         assert_eq!(View::new().tap(233, 320, &Frame { available: false, ..f }), Action::None);
     }
 
     #[test]
     fn everything_inside_the_circle() {
         // every lit pixel of every screen lies inside the round panel with a margin
-        for screen in [Screen::Trail, Screen::Back, Screen::Clear] {
+        for screen in [Screen::Trail, Screen::Back, Screen::Clear, Screen::NewWalk] {
             for f in [frame(), Frame { imperial: true, walked_m: 99_999, to_start_m: Some(99_999), ..frame() }, Frame { available: false, ..frame() }] {
                 let mut px = vec![0u16; 466 * 466];
                 let mut v = View::new();

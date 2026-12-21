@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Lights Out"
+summary = "Every tap flips a light and its four neighbors: turn all 25 lights off"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/board.png", "shots/all-out.png"]
