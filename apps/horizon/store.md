@@ -1,3 +1,5 @@
+Category: Watch faces
+
 A watch face drawn in two colors. The hour stands on the horizon, and the sun crosses the sky above it once an hour: where
 it is shows how much of the hour is gone, the small number next to it is the minute.
 

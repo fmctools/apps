@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --no-project --with pillow python
-"""bake-type FONT.ttf OUT.rs CREDIT AXES DIGIT_PX LABEL_AXES LABEL_CAP: a face's type (face_kit Digits and Labels) as
-Rust statics, from an open font (SIL OFL). AXES: comma-separated variation axes in the font's order.
+"""bake-type FONT.ttf OUT.rs CREDIT AXES DIGIT_PX LABEL_AXES LABEL_CAP [LABEL_FONT.ttf]: a face's type (face_kit Digits and Labels) as
+Rust statics, from an open font (SIL OFL). AXES: comma-separated variation axes in the font's order, - for a static font.
   bake-type Archivo.ttf apps/horizon/src/typeface.rs "Archivo: ..." 800,125 140 700,125 26"""
 import sys
 from PIL import Image, ImageDraw, ImageFont
@@ -18,9 +18,15 @@ def glyph(font, ch):
     return [[(v * 15 + 127) // 255 for v in px[y * w:(y + 1) * w]] for y in range(h)], x0, y0
 
 
-def main(ttf, out, credit, axes, size, label_axes, cap):
-    font = ImageFont.truetype(ttf, int(size))
-    font.set_variation_by_axes([int(a) for a in axes.split(",")])
+def load(ttf, size, axes):
+    font = ImageFont.truetype(ttf, size)
+    if axes != "-":
+        font.set_variation_by_axes([int(a) for a in axes.split(",")])
+    return font
+
+
+def main(ttf, out, credit, axes, size, label_axes, cap, label_ttf=None):
+    font = load(ttf, int(size), axes)
     # digits: runs of value << 4 | length - 1, a table of row starts
     data, rows, info = bytearray(), [], []
     for ch in "0123456789":
@@ -36,10 +42,9 @@ def main(ttf, out, credit, axes, size, label_axes, cap):
                 data.append(r[at] << 4 | n - 1)
                 at += n
         rows.append(len(data))
-    label = ImageFont.truetype(ttf, 100)
-    label.set_variation_by_axes([int(a) for a in label_axes.split(",")])
-    label = ImageFont.truetype(ttf, round(100 * int(cap) / -label.getbbox("H", anchor="ls")[1]))
-    label.set_variation_by_axes([int(a) for a in label_axes.split(",")])
+    label_ttf = label_ttf or ttf
+    label = load(label_ttf, 100, label_axes)
+    label = load(label_ttf, round(100 * int(cap) / -label.getbbox("H", anchor="ls")[1]), label_axes)
     cells, linfo = bytearray(), []
     for ch in LABELS:
         g, x, y = glyph(label, ch)

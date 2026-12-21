@@ -1,3 +1,5 @@
+Category: Watch faces
+
 A watch face with big round digits: the hour on top, the minutes a step to the right below it, the date and the seconds in
 the gaps. When a digit changes it rolls over, and only that one.
 

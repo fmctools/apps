@@ -1,6 +1,6 @@
 # The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
 name = "Horizon"
 summary = "A watch face in ink and paper: the sun crosses the sky once an hour, the moon takes over at night"
-version = "0.1.0"
+version = "0.1.1"
 author = "Egor Kolesnikov"
 screenshots = ["shots/day.png", "shots/night.png", "shots/turn.png"]
