@@ -4,7 +4,7 @@
 
 # The SDK and its tooling. To move to a newer one: change the commit here, `make sdk`, build and test every app,
 # open a PR. Packages built against it change, but a store update still needs each app's version raised.
-WP2_APPS_REV := ca1811a7321f1274012b22a58cc27aa634f1ad99
+WP2_APPS_REV := 60139f0dfa34cb2a31b48eeec892d63dcd7edece
 WP2_APPS_GIT := https://github.com/cmf-tech-community/cmf-watch-sdk
 SDK := .sdk/wp2-apps
 

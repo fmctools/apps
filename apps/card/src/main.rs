@@ -9,7 +9,7 @@
 
 mod typeface;
 
-use cmf_wp2_app::{Api, BUTTON, Battery, Event, HEART, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, Time};
+use cmf_wp2_app::{Api, BUTTON, Battery, Event, HEART, PAUSE, RESUME, Steps, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP, Time};
 use cmf_wp2_ui::motion::{cos, ease_out, sin};
 use cmf_wp2_ui::{C, ONE, Rgb, SIZE};
 use face_kit::{AOD, Along, FACE, Placed, ROLL_MS, Row, paint, place, roll, rolled};
@@ -58,13 +58,14 @@ const BLACK: Rgb = Rgb(0, 0, 0);
 const GREY: Rgb = Rgb(150, 150, 150);
 
 /// What a slot can hold, in the order a tap goes through them. The numbers are stored: add at the end.
-const NAMES: [&str; 6] = ["EMPTY", "BATTERY", "SECONDS", "DAY", "WEEK", "HEART RATE"];
+const NAMES: [&str; 7] = ["EMPTY", "BATTERY", "SECONDS", "DAY", "WEEK", "HEART RATE", "STEPS"];
 const EMPTY: u8 = 0;
 const BATTERY: u8 = 1;
 const SECONDS: u8 = 2;
 const DAY: u8 = 3;
 const WEEK: u8 = 4;
 const PULSE: u8 = 5;
+const STEPS: u8 = 6;
 
 /// The slots: the chip in the card, the circles left and right under it.
 const SLOTS: [(i32, i32); 3] = [(C, 262), (140, 362), (326, 362)];
@@ -141,7 +142,7 @@ impl Text {
     }
 
     fn number(n: u32, unit: &str) -> Text {
-        let (mut t, mut d) = (Text::default(), 100);
+        let (mut t, mut d) = (Text::default(), 1000);
         while d > 0 {
             if n >= d || d == 1 {
                 t.push(b'0' + (n / d % 10) as u8);
@@ -188,6 +189,8 @@ struct Scene {
     t: Time,
     bat: Option<Battery>,
     bpm: u32,
+    /// `None`: not asked, or a loader without them
+    steps: Option<Steps>,
     choice: Choice,
     /// the time that rolls out, hour and minute, and how far ([`roll`])
     old: [u8; 2],
@@ -263,6 +266,11 @@ impl Scene {
                 Data { text: Text::number(n, "%"), ring: part(n, 100), label: "DAY", error: false }
             }
             WEEK => Data { text: Text::number(week(&self.t), ""), ring: None, label: "WEEK", error: false },
+            STEPS => {
+                let Some(s) = self.steps else { return Data { text: Text::default(), ring: Some(0), label: "STEPS", error: false } };
+                let text = if s.today < 10_000 { Text::number(s.today, "") } else { Text::number(s.today / 1000, "K") };
+                Data { text, ring: part(s.today.min(s.goal), s.goal.max(1)), label: "STEPS", error: false }
+            }
             // 0: no reading yet, or off the wrist
             _ => Data { text: if self.bpm > 0 { Text::number(self.bpm, "") } else { Text::default() }, ring: None, label: "", error: false },
         }
@@ -312,7 +320,7 @@ impl Scene {
             let (x, d) = (if both { x } else { C }, self.data(what));
             let (vy, ly) = if d.ring.is_some() { (y - 1, y + HALF - 13) } else { (y + 11, y - 14) };
             let cap = if d.text.n > 3 { 14 } else if d.ring.is_some() { 16 } else { 20 };
-            (what, x, y, line(d.text.str(), cap, x, vy), line(d.label, if d.ring.is_some() { 9 } else { 11 }, x, ly), d)
+            (what, x, y, line(d.text.str(), cap, x, vy), line(d.label, if d.ring.is_none() { 11 } else if d.label.len() > 3 { 8 } else { 9 }, x, if d.label.len() > 4 { ly + 8 } else { ly }), d)
         });
         let hint = line(self.edit.unwrap_or(""), 15, C, 432);
 
@@ -408,7 +416,7 @@ fn run(api: &'static Api) -> i32 {
     api.touch_moves(true); // a swipe to the cards is no long press
     let mut choice = Choice::load(api);
     let (mut ambient, mut paused, mut draw, mut measuring) = (false, false, Draw::Wake, false);
-    let (mut shown, mut bpm) = (Time::default(), 0);
+    let (mut shown, mut bpm, mut steps) = (Time::default(), 0, None);
     let mut edit: Option<&'static str> = None;
     // the finger went down here and has not moved; when; when the user last touched the editor
     let (mut down, mut down_at, mut edit_at): (Option<(i32, i32)>, u32, u32) = (None, 0, 0);
@@ -422,8 +430,11 @@ fn run(api: &'static Api) -> i32 {
         let t = api.time().unwrap_or_default();
         let mut next = None;
         if !paused {
-            let s = Scene { t, bat: api.battery(), bpm, choice, old: [t.hour, t.minute], roll: ONE, fill: ONE, edit, ambient };
             let minute = (shown.hour, shown.minute) != (t.hour, t.minute);
+            if choice.holds(STEPS) && !ambient && (minute || draw >= Draw::Face) {
+                steps = api.steps();
+            }
+            let s = Scene { t, bat: api.battery(), bpm, steps, choice, old: [t.hour, t.minute], roll: ONE, fill: ONE, edit, ambient };
             if draw == Draw::Wake && !ambient {
                 next = play(api, WAKE_MS, ALL, |ms| Scene { fill: ease_out((ms * ONE as u32 / WAKE_MS) as i32), ..s });
             } else if draw >= Draw::Face || ambient && minute {
@@ -538,7 +549,7 @@ mod tests {
 
     #[test]
     fn a_stored_choice_from_elsewhere_is_no_index_out_of_range() {
-        assert_eq!(Choice::from([1, 2, 6, 0]), Choice::DEFAULT);
+        assert_eq!(Choice::from([1, 2, 7, 0]), Choice::DEFAULT);
         assert_eq!(Choice::from([1, 2, 3, 4]), Choice::DEFAULT);
         assert_eq!(Choice::from([0, 5, 4, 3]), Choice { slots: [0, 5, 4], palette: 3 });
     }
@@ -546,6 +557,6 @@ mod tests {
     #[test]
     fn numbers() {
         let t = |n, u| Text::number(n, u).str().to_string();
-        assert_eq!((t(0, "%"), t(7, ""), t(40, ""), t(100, "%"), t(105, "")), ("0%".into(), "7".into(), "40".into(), "100%".into(), "105".into()));
+        assert_eq!((t(0, "%"), t(7, ""), t(40, ""), t(100, "%"), t(105, ""), t(9876, "")), ("0%".into(), "7".into(), "40".into(), "100%".into(), "105".into(), "9876".into()));
     }
 }
