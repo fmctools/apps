@@ -1,0 +1,13 @@
+[package]
+name = "face-kit"
+description = "Dials composed row by row: antialiased shapes, baked type, digits that roll. no_std, no allocation"
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+[dependencies]
+cmf-wp2-app = { path = "../../.sdk/wp2-apps/sdk/cmf-wp2-app" }
+cmf-wp2-ui = { path = "../../.sdk/wp2-apps/sdk/cmf-wp2-ui" }
+
+[lib]
+bench = false

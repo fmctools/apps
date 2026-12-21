@@ -57,6 +57,10 @@ events and `Api::motion()` (SDK `docs/abi-1.4.md`, "Motion"; the loader with mot
 Stub 15 lets the owner install an emoji pack for notifications; `emoji_read` reads that pack when one is installed
 (SDK `docs/emoji.md`).
 
+Watch faces: `crates/face-kit` composes a dial row by row (shapes, big digits, curved labels, the digit roll of figOS), each
+pixel written once, so a full redraw doesn't flicker. Its `bake-type` turns an open font into the app's digits and labels.
+It carries `FACE` and `AOD` until the pin has them (cmf-watch-sdk ca1811a, stub 27). Worked example: `apps/horizon`.
+
 ## What an app can be
 
 One package can offer several of these; ask which the owner wants before building.
