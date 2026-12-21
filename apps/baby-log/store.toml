@@ -1,0 +1,5 @@
+name = "Baby Log"
+summary = "Feeds, diapers and sleep with one tap each, how long ago each was, today's counts and the history"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/log.png", "shots/today.png", "shots/entry.png", "shots/clear.png"]

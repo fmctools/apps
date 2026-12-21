@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Better Buy"
+summary = "Which of two packages costs less for what you get"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/cheaper.png", "shots/same.png"]

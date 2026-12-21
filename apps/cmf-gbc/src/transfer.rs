@@ -111,6 +111,8 @@ impl Transfer {
                     return Some("Bad ROM size");
                 }
                 self.slot = packet[4] as u32;
+                // Reclaim this slot's disposable cache before staging a replacement.
+                crate::pages::clear(api, b'0' + packet[4]);
                 self.size = length;
                 self.expected = word(&packet[9..]);
                 self.received = 0;

@@ -37,3 +37,7 @@ opt-level = "z"
 
 [profile.release.package.fmc-reader]
 opt-level = "z"
+
+# Metrolist carries the Disc player, audio ring and artwork model; size-opt it like the other tight apps.
+[profile.release.package.metrolist]
+opt-level = "z"

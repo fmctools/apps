@@ -20,13 +20,30 @@ before you need it.
 
 ## Setup
 
-1. Make a web address that alerts your contact when it gets a POST request. The body is `{"event":"fall"}`,
-   `{"event":"ok"}` when you tap after the alert went out, or `{"event":"test"}`. Nothing else about you is sent.
-   It must be `https://`.
-2. Save the address on your phone for this app under the key `alert.url`.
-3. If the service needs a token, add it in FMC Companion on this app's page, under the address, as a header. It stays
-   on your phone.
-4. Open the app and tap **Test**. Allow the request in FMC Companion when your phone asks.
+1. Set up a web address that alerts your contact when it gets a POST request, such as a Home Assistant webhook. It
+   must start with `https://`. The body it gets is `{"event":"fall"}`, then `{"event":"ok"}` if you tap after the
+   alert went out, or `{"event":"test"}`. Nothing else about you is sent.
+2. In FMC Companion, open Watch, then Apps, then Fall alert. Enter the address under Alert address and turn on Allow
+   requests.
+3. If the service needs a token, tap Headers under the address and add it there. It stays on your phone.
+4. Open Fall alert on the watch and tap **Test**. If your phone asks whether Fall alert may send notifications, allow
+   it: after a fall the phone shows one too. The watch says **Test sent** when the service answered.
+
+## Settings
+
+- **Alert address** (`alert.url`, https address, up to 255 characters): the web address that alerts your contact,
+  starting with https://.
+
+## What the watch says
+
+- **Set up on phone**: no address is saved on the phone.
+- **Address needs https://** or **Address too long**: the saved address can't be used; the limit is 255 characters.
+- **Allow on phone**: FMC Companion is asking you to allow requests to the address. Test keeps trying until you do.
+- **Denied on phone**: requests to the address are turned off on the app's page in FMC Companion.
+- **No phone link** or **Phone offline**: the phone is out of reach, FMC Companion isn't running, or the phone has no
+  network or the service didn't answer in time. A fall is sent again, waiting longer each time, until the service
+  answers.
+- **Service error** or **Phone refused**: the service answered with an error, or the phone couldn't send the request.
 
 ## Requirements
 
