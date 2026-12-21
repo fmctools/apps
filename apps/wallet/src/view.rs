@@ -1,5 +1,6 @@
 //! A card: its title on top and its code on white, as bright as the panel draws. After the cards, the sync page.
 
+use crate::card::{CARDS, Problem};
 use crate::layout::{self, Place};
 use crate::phone::State;
 use crate::symbol::{Kind, Symbol};
@@ -7,6 +8,7 @@ use cmf_wp2_ui::color::{BLACK, Rgb, WHITE};
 use cmf_wp2_ui::{C, SIZE, Surface, draw, font};
 
 const DIM: Rgb = Rgb(140, 142, 140);
+const WARN: Rgb = Rgb(255, 150, 110);
 const DOT_OFF: Rgb = Rgb(190, 190, 190);
 const BUTTON: Rgb = Rgb(48, 48, 50);
 const TITLE_Y: i32 = 34;
@@ -31,7 +33,12 @@ impl<S: Surface> Surface for Scaled<'_, S> {
 
 /// Centred text, twice its size when that fits `most` px, else once, cut with an ellipsis.
 fn text(s: &mut impl Surface, y: i32, most: i32, c: Rgb, t: &str) {
-    let k = if font::width(t) * 2 <= most { 2 } else { 1 };
+    sized(s, y, most, c, t, 2);
+}
+
+/// Centred text at most `k_max` times its size.
+fn sized(s: &mut impl Surface, y: i32, most: i32, c: Rgb, t: &str, k_max: i32) {
+    let k = if k_max >= 2 && font::width(t) * 2 <= most { 2 } else { 1 };
     let w = font::width(t).min(most / k) * k;
     font::fitted(&mut Scaled { s, x: C - w / 2, y, k }, 0, 0, t, most / k, c.rgb565());
 }
@@ -83,7 +90,8 @@ pub fn place(sym: &Symbol) -> Option<Place> {
     }
 }
 
-pub fn sync(s: &mut impl Surface, cards: usize, pages: usize, state: State) {
+/// The last page: Sync, how many cards the watch holds, what the last sync did and the first value it couldn't read.
+pub fn sync(s: &mut impl Surface, cards: usize, pages: usize, state: State, problems: &[Option<Problem>; CARDS]) {
     s.rect(0, 0, SIZE, SIZE, BLACK.rgb565());
     text(s, TITLE_Y, 250, WHITE, "Wallet");
     dots(s, pages - 1, pages, BLACK);
@@ -93,25 +101,48 @@ pub fn sync(s: &mut impl Surface, cards: usize, pages: usize, state: State) {
     font::centre(&mut Scaled { s, x: C, y: y + 14, k: 2 }, 0, 0, if busy { "Syncing" } else { "Sync" }, WHITE.rgb565());
     let mut line = Line::new();
     let status = match state {
+        State::Done if cards == 0 => "No cards on the phone",
         State::Idle | State::Busy | State::Done => {
             line.number(cards as u32);
             line.text(if cards == 1 { " card" } else { " cards" });
+            if state == State::Done {
+                line.text(" synced");
+            }
             line.as_str()
         }
         State::NoPhone => "Phone not found",
         State::Failed => "Sync failed",
     };
-    text(s, 300, 340, DIM, status);
+    text(s, 288, 360, DIM, status);
+    if state != State::Done {
+        return;
+    }
+    let mut bad = problems.iter().enumerate().filter_map(|(i, p)| p.map(|p| (i, p)));
+    let Some((place, why)) = bad.next() else { return };
+    let mut line = Line::new();
+    line.text("Card ");
+    line.number(place as u32 + 1);
+    line.text(": ");
+    line.text(why.text());
+    sized(s, 344, 360, WARN, line.as_str(), 1);
+    let more = bad.count();
+    if more > 0 {
+        let mut line = Line::new();
+        line.text("and ");
+        line.number(more as u32);
+        line.text(" more");
+        sized(s, 372, 300, WARN, line.as_str(), 1);
+    }
 }
 
 struct Line {
-    buf: [u8; 20],
+    buf: [u8; 28],
     len: usize,
 }
 
 impl Line {
     fn new() -> Self {
-        Line { buf: [0; 20], len: 0 }
+        Line { buf: [0; 28], len: 0 }
     }
 
     fn text(&mut self, t: &str) {
@@ -172,8 +203,13 @@ mod tests {
         let p = place(&sym).unwrap();
         on_screen("pdf", |s| card(s, "Flight", 2, 3, Some((&sym, p))));
         on_screen("none", |s| card(s, "Odd", 0, 1, None));
-        for st in [State::Idle, State::Busy, State::NoPhone, State::Failed] {
-            on_screen("sync", |s| sync(s, 7, 8, st));
+        let mut problems = [None; CARDS];
+        for st in [State::Idle, State::Busy, State::NoPhone, State::Failed, State::Done] {
+            on_screen("sync", |s| sync(s, 7, 8, st, &problems));
         }
+        problems[0] = Some(Problem::Draw);
+        problems[6] = Some(Problem::Type);
+        problems[7] = Some(Problem::Long);
+        on_screen("problems", |s| sync(s, 0, 1, State::Done, &problems));
     }
 }
