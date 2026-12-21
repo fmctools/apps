@@ -20,7 +20,8 @@ use companion_rpc as rpc;
 
 /// The app's storage key on the phone that holds the Home Assistant address.
 pub const URL_KEY: &str = "ha.url";
-pub const URL_MAX: usize = 120;
+/// The address, at most: the request URL is this plus the longest path (36 bytes), and the phone takes 255.
+pub const URL_MAX: usize = 200;
 pub const ENTITY_MAX: usize = 64;
 /// The largest body `http.request` gives (`TOO_LARGE` above).
 pub const BODY_MAX: usize = 2048;
@@ -47,16 +48,29 @@ pub const TEMPLATE: &str = concat!(
     r#"{{area_name(e) or ''}}|{{state_attr(e,'friendly_name') or e}}|{{e}}\n{% endfor %}"}"#
 );
 
-/// What the status row says while there is no working link.
+/// What the status row (and the widget card, up to 39 bytes) says while there is no working link. FMC Companion's
+/// Home Assistant section on this app's page explains each.
 pub mod note {
-    pub const SETUP: &str = "Set up";
-    pub const BAD_ADDRESS: &str = "Bad address";
-    pub const ALLOW: &str = "Allow";
-    pub const DENIED: &str = "Denied";
-    pub const OFFLINE: &str = "Offline";
-    pub const TOKEN: &str = "Token";
-    pub const NO_HA: &str = "No HA";
-    pub const EMPTY: &str = "No label";
+    /// No address stored on the phone.
+    pub const SETUP: &str = "Set up in FMC Companion";
+    /// Something stored that isn't an https:// address.
+    pub const BAD_ADDRESS: &str = "Address needs https://";
+    /// An address longer than [`super::URL_MAX`].
+    pub const TOO_LONG: &str = "Address too long";
+    /// The phone asks the user to allow requests to the host.
+    pub const ALLOW: &str = "Allow on phone";
+    /// The user turned requests to the host off.
+    pub const DENIED: &str = "Turned off on phone";
+    /// The phone does not answer: out of range, asleep, FMC Companion closed.
+    pub const OFFLINE: &str = "Phone not answering";
+    /// The phone has no network, or Home Assistant did not answer in time.
+    pub const UNREACHABLE: &str = "Can't reach Home Assistant";
+    /// 401 or 403: no token, a wrong one, or one without admin rights.
+    pub const TOKEN: &str = "Check the token";
+    /// Any other answer: another code, or a reply too large.
+    pub const NO_HA: &str = "Home Assistant error";
+    /// No entity has the label `watch`.
+    pub const EMPTY: &str = "No entity labeled watch";
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -390,8 +404,14 @@ impl Bridge {
             Op::Url => {
                 let ok = body.starts_with(b"https://") && body.len() <= URL_MAX && core::str::from_utf8(body).is_ok();
                 if code.is_none() || !ok {
-                    // something is stored that isn't an https:// address: say so, not "Set up"
-                    let n = if code.is_none() { note::SETUP } else { note::BAD_ADDRESS };
+                    // something is stored that isn't a usable https:// address: say which, not "Set up"
+                    let n = if code.is_none() {
+                        note::SETUP
+                    } else if body.len() > URL_MAX {
+                        note::TOO_LONG
+                    } else {
+                        note::BAD_ADDRESS
+                    };
                     self.begin(Op::Url, now, AGAIN_MS);
                     return self.down(n, m);
                 }
@@ -440,6 +460,7 @@ impl Bridge {
             rpc::DENIED => (note::DENIED, LONGEST_MS),
             rpc::TOO_LARGE => (note::NO_HA, REFRESH_MS),
             rpc::BAD_REQUEST if matches!(self.op, Op::Url) => (note::SETUP, AGAIN_MS),
+            rpc::UNAVAILABLE => (note::UNREACHABLE, REFRESH_MS),
             _ => (note::OFFLINE, REFRESH_MS),
         };
         // every retry reads the address first, so a fix on the phone counts without reopening the app
@@ -717,7 +738,9 @@ mod tests {
     /// The phone's answer to `storage.get`: the length, then the value.
     fn stored(id: u8, value: &[u8]) -> Vec<Vec<u8>> {
         let len = (value.len() as u16).to_le_bytes();
-        answer(id, rpc::OK, &[&len, value])
+        let mut records: Vec<&[u8]> = vec![&len];
+        records.extend(value.chunks(rpc::RECORD_MAX));
+        answer(id, rpc::OK, &records)
     }
 
     #[test]
@@ -729,6 +752,49 @@ mod tests {
         assert_eq!((m.note, m.connected), (Some(note::BAD_ADDRESS), false));
         let (_, method, key) = request(&mut b, AGAIN_MS, &mut m);
         assert_eq!((method, key.as_slice()), (rpc::method::STORAGE_GET, URL_KEY.as_bytes()));
+    }
+
+    #[test]
+    fn each_kind_of_address_problem_has_its_own_note() {
+        let (mut b, mut m) = (Bridge::new(), Model::new());
+        b.start(0, &mut m);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, stored(id, b"http://homeassistant.local:8123"), 0, &mut m);
+        assert_eq!(m.note, Some(note::BAD_ADDRESS));
+        let long = [b"https://".as_slice(), &[b'a'; URL_MAX]].concat();
+        let (mut b, mut m) = (Bridge::new(), Model::new());
+        b.start(0, &mut m);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, stored(id, &long), 0, &mut m);
+        assert_eq!(m.note, Some(note::TOO_LONG));
+        // the longest address the watch takes still works
+        let ok = [b"https://".as_slice(), &[b'a'; URL_MAX - 8]].concat();
+        let (mut b, mut m) = (Bridge::new(), Model::new());
+        b.start(0, &mut m);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, stored(id, &ok), 0, &mut m);
+        let (_, method, p) = request(&mut b, 0, &mut m);
+        assert_eq!(method, rpc::method::HTTP_REQUEST);
+        assert!(p[2..2 + p[1] as usize].ends_with(b"/api/template"));
+    }
+
+    #[test]
+    fn home_assistant_out_of_reach_is_not_the_phone() {
+        let (mut b, mut m) = (Bridge::new(), Model::new());
+        b.url[..18].copy_from_slice(b"https://ha.example");
+        b.url_len = 18;
+        b.start(0, &mut m);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, answer(id, rpc::UNAVAILABLE, &[]), 0, &mut m);
+        assert_eq!(m.note, Some(note::UNREACHABLE));
+    }
+
+    #[test]
+    fn every_note_fits_the_widget_card() {
+        for n in [note::SETUP, note::BAD_ADDRESS, note::TOO_LONG, note::ALLOW, note::DENIED, note::OFFLINE,
+                  note::UNREACHABLE, note::TOKEN, note::NO_HA, note::EMPTY] {
+            assert!(n.len() <= 39 && n.is_ascii(), "{n}");
+        }
     }
 
     #[test]

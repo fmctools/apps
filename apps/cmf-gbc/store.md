@@ -11,6 +11,12 @@ Bring your own Game Boy or Game Boy Color cartridge files. Keep up to four games
 
 Turn the crown for left and right. Tap or hold the arrows on the right for up and down. A and B are on the left. Select and Start sit below the game. Tap Menu to pause, save or load a state, or return to the library.
 
+## Settings and storage
+
+Pause and select Settings to adjust volume, switch graphics modes or show performance metrics. Both modes fill the same game area. The 1× mode updates changed regions and 2× redraws each rendered frame.
+
+Large games can take longer to open the first time while CMF GBC prepares a cache in spare watch storage. If space is tight, it reads from the original cartridge file. Removing a game clears its cache and keeps its saves.
+
 ## Requirements
 
 CMF Watch Pro 2 with [patched firmware and App Loader](/firmware) supporting direct display, shared memory, named files and the app message channel. Sound uses the loader's speaker service. Transfers require Web Bluetooth and free watch storage. Individual files can be up to 8 MiB. Use games you have permission to play. ROMs and BIOS files are not included.

@@ -5,41 +5,14 @@ Rust crate under `apps/`, built with [cmf-watch-sdk](https://github.com/cmf-tech
 request with yours; once it's merged, CI builds it and publishes it to the store.
 
 An app runs on a watch with the patched firmware and the App Loader, both on the store's
-[firmware shelf](https://fmc.freethinkel.dev/firmware).
+[firmware shelf](https://fmc.freethinkel.dev/firmware). [figOS apps](#figos-apps), in `figos/`, run on a watch with
+the figOS firmware instead.
 
-| App | What it is |
-|---|---|
-| [`reader`](apps/reader) | Offline text and Markdown, bookmarks, search and tasks. Transfer documents with FMC Reader for Android or the web |
-| [`storage`](apps/storage) | Writable capacity, installed apps, watch faces and system reservations |
-| [`cmf-doom`](apps/cmf-doom) | Play DOOM offline after a one-time Bluetooth data install through CMF Arcade |
-| [`vibration-lab`](apps/vibration-lab) | A test bench for the vibration motor. The template for new apps |
-| [`ui-gallery`](apps/ui-gallery) | The stock firmware's widgets as an app can use them |
-| [`orbit`](apps/orbit) | Round-screen Pong: turn the crown to keep the ball inside the ring |
-| [`vela-nav`](apps/vela-nav) | Turn-by-turn directions from the Vela maps app on an Android phone |
-| [`calendar`](apps/calendar) | A month with the phone's events as dots, a page next to the face and a widget card (needs FMC Companion) |
-| [`reminders`](apps/reminders) | The iPhone's open reminders: overdue, today, later; tick one off with a tap, and a widget card (needs FMC Companion on an iPhone) |
-| [`weather`](apps/weather) | Now, the next hours and the week ahead, in stock LVGL parts; a page next to the face and a widget card by the hour (needs FMC Companion) |
-| [`markets`](apps/markets) | Stock indices and Bitcoin, Ethereum and Solana prices with the day's change; a page next to the face and a widget card for the pinned one (needs FMC Companion) |
-| [`ha-remote`](apps/ha-remote) | Up to five Home Assistant light and group toggles with an Android companion |
-| [`metrolist`](apps/metrolist) | Browse and play your Metrolist (YouTube Music) library, and control the phone's playback; the [Android companion](https://github.com/krtkygpta/metrolist/releases/latest) carries the link |
-| [`trip-computer`](apps/trip-computer) | A GPS speedometer and trip computer on the watch's own GPS: speed, distance, moving time, average, top speed and ascent; a page next to the face and a widget card |
-| [`connect-four`](apps/connect-four) | Connect Four against a negamax bot on three levels: tap a column to drop a disc |
-| [`prayer-times`](apps/prayer-times) | The five daily prayers computed on the watch from a location the phone gives: a countdown to the next, the Hijri date, a page next to the face and a widget card (needs FMC Companion) |
-| [`tech-news`](apps/tech-news) | The Hacker News front page: top headlines with points, comments and age, a page next to the face and a widget card (needs FMC Companion) |
-| [`word-guess`](apps/word-guess) | Guess the hidden five-letter word in six tries: a daily word, unlimited practice and statistics |
-| [`guitar-chords`](apps/guitar-chords) | Finger charts for 20 open and barre chords |
-| [`level`](apps/level) | A bubble level: flat on a surface or standing on an edge, with a buzz when level and a zero you can set |
-| [`reps`](apps/reps) | Counts squats, curls, push-ups and jumping jacks from the motion sensor, buzzes on each rep and keeps count of sets |
-| [`handwash`](apps/handwash) | A 20-second hand-washing timer: it starts when the watch feels you scrub, holds when you stop, buzzes at the end and counts the day's washes |
-| [`before-i-go`](apps/before-i-go) | A checklist for the door, keys, wallet, phone, that starts over once it is done; a built-in list until FMC Companion can edit it |
-| [`did-i-already`](apps/did-i-already) | Took meds, fed the cat, locked the door: one tap marks it done today with the time; a built-in list until FMC Companion can edit it |
-| [`workout`](apps/workout) | Heart rate with its zone color, elapsed time, and on outdoor runs distance and pace from the watch's GPS; a buzz on each zone change and a summary at the end |
-| [`fall-alert`](apps/fall-alert) | While open, asks "Are you OK?" after a hard fall and, with no answer, has the phone send a web request to a service you set up (needs FMC Companion; a helper, not an emergency device) |
-| [`wallet`](apps/wallet) | Boarding passes, tickets, gym and library cards as QR, Code 128 or PDF417 codes on a white screen; cards come from the phone (needs FMC Companion on an iPhone) |
-| [`backtrack`](apps/backtrack) | Drops GPS points as you walk and points the way back to the start, straight or along the trail |
-| [`lights-out`](apps/lights-out) | Every tap flips a light and its four neighbors: turn all 25 off, with a move count and the game kept |
+The apps are in the [store](https://fmc.freethinkel.dev/apps) and under [`apps/`](apps), each with its `store.md`.
+This README doesn't list them: a new app needs no change here. Good starting points:
+[`vibration-lab`](apps/vibration-lab) (the template for new apps), [`ui-gallery`](apps/ui-gallery) (the stock
+widgets) and [`sky-hop`](apps/sky-hop) (a game).
 
-| [`where-i-parked`](apps/where-i-parked) | One tap saves where and when you parked; later an arrow and the distance lead back to it, with the garage level on the crown |
 ## Make your own app
 
 You need git, [uv](https://docs.astral.sh/uv/), [Rust](https://rustup.rs) with
@@ -134,10 +107,36 @@ Only through a pull request that raises the app's `version`:
 The `.wp2app` header's version number is derived from `version` (`major << 20 | minor << 10 | patch`). Everything in `store.toml`, `store.md`, the icon and screenshots is the listing: a
 field or file removed here is removed from the store with the next version.
 
+## figOS apps
+
+[figOS](https://github.com/fmctools/figOS) is an alternative firmware for the Watch Pro 2. A watch with figOS takes
+figOS apps only, and a watch without it takes none. A figOS app is one C file written against figOS's
+[`tools/wasm/figos_app.h`](https://github.com/fmctools/figOS/blob/wp2/tools/wasm/figos_app.h), built to WebAssembly
+and packed as a `.wp2app` of kind `wasm`. [`figos/tally`](figos/tally) is the example.
+
+```
+figos/<id>/
+  <id>.c        FIG_APP("<id>", "Name", "RRGGBB", "icon"); then the callbacks (figos_app.h)
+  store.toml    the listing, as for any app
+  store.md      the app page; `## Requirements` says it needs the figOS firmware
+  icon.svg      the store's icon (96x96 viewBox); on the watch figOS draws the manifest's icon
+```
+
+- The id is the folder's name and the store's key: 1–15 lowercase letters, digits, `-` and `_`, and not the name of
+  an app in `apps/`. `make check` refuses anything else.
+- `make build APP=<id>` fetches figOS's `tools/wasm` at `FIGOS_REV` (the Makefile) into `.sdk/figos`, installs
+  wasi-sdk with figOS's `get-wasi-sdk.sh` (into `~/.figos-cache/wasi`, or set `WASI_SDK`), builds
+  `target/figos/<id>.wasm` with its `build.sh` (`-Wall -Werror`), refuses a module that imports anything figOS
+  doesn't have (`printf`, for one), and packs `target/<id>.wp2app`. `make test APP=<id>` does the same.
+- To try it, install the `.wasm` in figOS's simulator (`bin/figos install`, figOS's AGENTS.md, "An installable app").
+- Publishing is the same as for any app: a pull request, a version raised with every change, CI builds it and the
+  merge publishes it. The store lists it for figOS watches only.
+
 ## Maintainers
 
 - **SDK bump:** change `WP2_APPS_REV` in the `Makefile`, `make build && make test`, open a PR. CI rebuilds every app
-  but publishes none; raise an app's version in the same PR to ship it rebuilt.
+  but publishes none; raise an app's version in the same PR to ship it rebuilt. `FIGOS_REV` (figOS's `tools/wasm`
+  for figOS apps) moves the same way.
 - **Publishing by hand:** Actions → Store → Run workflow, with the apps and a dry run (the default), which asks the
   store what would change and saves nothing.
 - The publish job sends each package to the store's `POST /api/store/publish` with the `STORE_PUBLISH_TOKEN` secret;

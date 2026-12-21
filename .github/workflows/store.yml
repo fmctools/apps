@@ -61,10 +61,12 @@ jobs:
               esac
               apps=$(scripts/store changed "$PR_BASE") ;;
             push) apps=$(scripts/store released) ;;
-            *) apps=${INPUT_APPS:-$(cd apps && ls -d */ | tr -d / | tr '\n' ' ')} ;;
+            *) apps=${INPUT_APPS:-$(ls -d apps/*/ figos/*/ 2>/dev/null | xargs -n1 basename | tr '\n' ' ')} ;;
           esac
           scripts/store check
           echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          # figOS apps (figos/<id>) need wasi-sdk
+          for app in $apps; do if [ -d "figos/$app" ]; then echo figos=1 >> "$GITHUB_OUTPUT"; break; fi; done
           echo "Apps: ${apps:-none}"
 
       - if: steps.pick.outputs.apps
@@ -92,6 +94,18 @@ jobs:
         uses: astral-sh/setup-uv@v10.3.3
         with:
           enable-cache: true
+
+      - if: steps.pick.outputs.figos
+        name: Fetch figOS's tools/wasm
+        run: make figos
+
+      # wasi-sdk, as figOS's get-wasi-sdk.sh installs it (an official release at a pinned SHA-256); scripts/store
+      # runs that script, which finds the cached copy and downloads nothing
+      - if: steps.pick.outputs.figos
+        uses: actions/cache@v4
+        with:
+          path: ~/.figos-cache/wasi/wasi-sdk-*
+          key: wasi-sdk-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.sdk/figos/tools/wasm/get-wasi-sdk.sh') }}
 
       - if: steps.pick.outputs.apps
         name: Build and test
