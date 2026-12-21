@@ -1,0 +1,5 @@
+name = "CMFX YouTube Music"
+summary = "YouTube Music on the watch's speaker: search, radio, history and your mixes, streamed by CMFX."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]

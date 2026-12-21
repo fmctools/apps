@@ -1,0 +1,14 @@
+[package]
+name = "cmfx-youtube-music"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+cmf-wp2-ui.workspace = true
+cmfx-kit.workspace = true
+
+[[bin]]
+name = "cmfx-youtube-music"
+bench = false
