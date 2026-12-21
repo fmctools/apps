@@ -97,7 +97,7 @@ mod device {
             }
             want = !m.synced;
             if want && asked.is_none_or(|t| now.wrapping_sub(t) >= ASK_MS) {
-                api.send(&ASK); // -107 while Vela is not listening: asked again in 3 s
+                api.send(&ASK); // -107 while the phone is not listening: asked again in 3 s
                 asked = Some(now);
             }
             let is_live = heard.is_some_and(|t| now.wrapping_sub(t) < STALE_MS);
@@ -109,9 +109,13 @@ mod device {
                     m.reset_seq();
                 }
             }
-            // a tapped button is lit until the drive starts, the phone says it could not, or a while passes
+            // a tapped button is lit until the drive starts, the phone answers that it could not or that it needs a
+            // tap there, or a while passes
             if let Some((_, at)) = pending
-                && (m.state.active() || m.start == proto::START_FAILED || now.wrapping_sub(at) > START_WAIT_MS)
+                && (m.state.active()
+                    || m.start == proto::START_FAILED
+                    || m.start == proto::START_ON_PHONE
+                    || now.wrapping_sub(at) > START_WAIT_MS)
             {
                 (pending, dirty) = (None, true);
             }

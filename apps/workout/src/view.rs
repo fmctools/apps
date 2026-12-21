@@ -61,7 +61,7 @@ pub enum Gps {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Screen {
-    /// `focus` 0 Run outside, 1 Indoor, 2 Age, 3 Units; `editing`: the crown turns the age.
+    /// `focus` 0 Run outside, 1 Indoor, 2 Age, 3 Units, or [`NO_FOCUS`]; `editing`: the crown turns the age.
     Setup { focus: u8, editing: bool },
     /// The watch has no heart rate for apps.
     NoHeart,
@@ -72,6 +72,37 @@ pub enum Screen {
 }
 
 pub const SETUP_ROWS: u8 = 4;
+/// Setup as it opens: no row selected until the crown turns, so a crown press there leaves instead of starting a run.
+pub const NO_FOCUS: u8 = u8::MAX;
+
+/// What a crown press does on setup.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SetupPress {
+    Leave,
+    Row(u8),
+}
+
+pub fn setup_press(focus: u8) -> SetupPress {
+    if focus < SETUP_ROWS { SetupPress::Row(focus) } else { SetupPress::Leave }
+}
+
+/// The row a crown turn selects on setup. The first turn, either way, selects the top row.
+pub fn setup_turn(focus: u8, delta: i32) -> u8 {
+    if focus >= SETUP_ROWS {
+        return 0;
+    }
+    (focus as i32 + delta).clamp(0, SETUP_ROWS as i32 - 1) as u8
+}
+
+/// The summary's distance: "No GPS fix" for an outdoor run that never had one, so a zero is never shown as measured.
+pub fn summary_distance(w: &Workout, miles: bool) -> Text<16> {
+    if !w.track.had_fix() {
+        return fmt::of("No GPS fix");
+    }
+    let mut d: Text<16> = fmt::of(fmt::distance(w.track.distance_mm, miles).as_str());
+    d.push(" ").push(fmt::unit(miles));
+    d
+}
 const ROW_X: i32 = 70;
 const ROW_W: i32 = SIZE - 2 * ROW_X;
 const ROW_Y: i32 = 96;
@@ -340,9 +371,7 @@ fn summary(s: &mut impl Surface, f: &Frame) {
     };
     put("Time", fmt::of(fmt::clock(w.active_ms).as_str()));
     if w.outdoor {
-        let mut d: Text<16> = fmt::of(fmt::distance(w.track.distance_mm, miles).as_str());
-        d.push(" ").push(fmt::unit(miles));
-        put("Distance", d);
+        put("Distance", summary_distance(w, miles));
         let mut p: Text<16> = fmt::of(fmt::pace(w.avg_pace_s_km(), miles).as_str());
         p.push(" /").push(fmt::unit(miles));
         put("Avg pace", p);
@@ -415,6 +444,7 @@ mod tests {
         for focus in 0..SETUP_ROWS {
             v.push(Screen::Setup { focus, editing: focus == 2 });
         }
+        v.push(Screen::Setup { focus: NO_FOCUS, editing: false });
         v
     }
 
@@ -508,5 +538,33 @@ mod tests {
         assert_eq!(hit(Screen::Summary, C, DONE_Y + 20), Some(Hit::Done));
         assert_eq!(hit(Screen::Running, C, C), None);
         assert_eq!(hit(Screen::Summary, C, 100), None);
+    }
+
+    #[test]
+    fn setup_opens_with_no_row_so_a_press_leaves() {
+        assert_eq!(setup_press(NO_FOCUS), SetupPress::Leave);
+        assert_eq!(setup_turn(NO_FOCUS, 1), 0);
+        assert_eq!(setup_turn(NO_FOCUS, -1), 0);
+        assert_eq!(setup_press(setup_turn(NO_FOCUS, 1)), SetupPress::Row(0));
+        assert_eq!(setup_turn(0, 5), SETUP_ROWS - 1);
+        assert_eq!(setup_turn(2, -1), 1);
+        // nothing is drawn selected
+        let f = Frame { settings: Settings::default(), workout: None, gps: Gps::Off, now: 0 };
+        let mut none = vec![0u16; (SIZE * SIZE) as usize];
+        render(&mut View::default(), Screen::Setup { focus: NO_FOCUS, editing: false }, &f, &mut none);
+        for r in 0..SETUP_ROWS {
+            assert_ne!(none[((row_y(r) + 4) * SIZE + ROW_X + 30) as usize], ROW_BG, "row {r} drawn selected");
+        }
+        let mut one = vec![0u16; (SIZE * SIZE) as usize];
+        render(&mut View::default(), Screen::Setup { focus: 0, editing: false }, &f, &mut one);
+        assert_eq!(one[((row_y(0) + 4) * SIZE + ROW_X + 30) as usize], ROW_BG);
+    }
+
+    #[test]
+    fn the_summary_says_when_the_gps_never_had_a_fix() {
+        let w = Workout::start(true, 185, 0);
+        assert_eq!(summary_distance(&w, true).as_str(), "No GPS fix");
+        let w = busy();
+        assert!(summary_distance(&w, true).as_str().ends_with(" mi"));
     }
 }

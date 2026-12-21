@@ -288,10 +288,13 @@ void GB_apu_run(struct GB_Core* gb, uint16_t cycles)
             if (LIKELY((CH1.timer > 0 || ch1_freq)))
             {
                 CH1.timer -= cycles;
-                while (CH1.timer <= 0)
+                if (CH1.timer <= 0)
                 {
-                    CH1.timer += ch1_freq;
-                    CH1.duty_index = (CH1.duty_index + 1) % 8;
+                    // No register access or sample boundary occurs inside the batch.
+                    unsigned late = (unsigned)-CH1.timer;
+                    unsigned steps = 1 + (late >= ch1_freq ? late / ch1_freq : 0);
+                    CH1.timer += steps * ch1_freq;
+                    CH1.duty_index = (CH1.duty_index + steps) & 7;
                 }
             }
         }
@@ -303,10 +306,13 @@ void GB_apu_run(struct GB_Core* gb, uint16_t cycles)
             if (LIKELY((CH2.timer > 0 || ch2_freq)))
             {
                 CH2.timer -= cycles;
-                while (CH2.timer <= 0)
+                if (CH2.timer <= 0)
                 {
-                    CH2.timer += ch2_freq;
-                    CH2.duty_index = (CH2.duty_index + 1) % 8;
+                    // No register access or sample boundary occurs inside the batch.
+                    unsigned late = (unsigned)-CH2.timer;
+                    unsigned steps = 1 + (late >= ch2_freq ? late / ch2_freq : 0);
+                    CH2.timer += steps * ch2_freq;
+                    CH2.duty_index = (CH2.duty_index + steps) & 7;
                 }
             }
         }
@@ -318,10 +324,14 @@ void GB_apu_run(struct GB_Core* gb, uint16_t cycles)
             if (LIKELY((CH3.timer > 0 || ch3_freq)))
             {
                 CH3.timer -= cycles;
-                while (CH3.timer <= 0)
+                if (CH3.timer <= 0)
                 {
-                    CH3.timer += ch3_freq;
-                    advance_ch3_position_counter(gb);
+                    // No register access or sample boundary occurs inside the batch.
+                    unsigned late = (unsigned)-CH3.timer;
+                    unsigned steps = 1 + (late >= ch3_freq ? late / ch3_freq : 0);
+                    CH3.timer += steps * ch3_freq;
+                    CH3.position_counter = (CH3.position_counter + steps) & 31;
+                    CH3.sample_buffer = IO_WAVE_TABLE[CH3.position_counter >> 1];
                 }
             }
         }
