@@ -7,6 +7,8 @@ mod model;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod nav;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
 
 #[cfg(not(any(target_os = "none", wp2_sim)))]
@@ -17,8 +19,9 @@ mod device {
     use crate::clock::Date;
     use crate::model::{BLOB_LEN, Model, Tap};
     use crate::nav::{LastFix, Pos, Track};
+    use crate::press::Press;
     use crate::view::{Gps, Screen, frame, on_button, screen};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, GPS, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, GPS, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::haptic::{DONE, Motor, TICK};
 
     cmf_wp2_app::entry!(main);
@@ -118,6 +121,9 @@ mod device {
         }
         let gps_ok = api.gps(true) == 0;
         let mut app = App { api, m, gps_ok, last_fix: LastFix::default(), track: Track::default(), shown: None, motor: Motor::new(api), turned: None, asked: None };
+        // a tap acts when the finger lifts without moving, so the first touch of a back swipe parks nothing
+        api.touch_moves(true);
+        let mut press = Press::default();
         let mut paused = false;
         app.draw(true);
         loop {
@@ -146,6 +152,7 @@ mod device {
                     return 0;
                 }
                 PAUSE => {
+                    press.cancel();
                     app.motor.off();
                     if app.turned.is_some() {
                         app.save();
@@ -165,10 +172,13 @@ mod device {
                     app.read_fix();
                     app.draw(false);
                 }
-                TOUCH_DOWN if !paused => {
+                TOUCH_DOWN if !paused => press.down(e.x.into(), e.y.into()),
+                TOUCH_MOVE => press.moved(e.x.into(), e.y.into()),
+                TOUCH_UP if !paused => {
+                    let Some((x, y)) = press.up(e.x.into(), e.y.into()) else { continue };
                     let shown = app.screen();
                     let (date, minute) = now_local(api);
-                    let hit = on_button(&shown, i32::from(e.x), i32::from(e.y));
+                    let hit = on_button(&shown, x, y);
                     match app.m.tap(hit, date, minute, app.last_fix.current(api.now()), app.gps_ok) {
                         Tap::Parked => {
                             app.asked = None;

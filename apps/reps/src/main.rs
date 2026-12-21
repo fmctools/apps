@@ -5,6 +5,8 @@ mod count;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod model;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
 
 #[cfg(not(any(target_os = "none", wp2_sim)))]
@@ -12,9 +14,10 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
-    use crate::model::{Buzz, Field, Model, Screen};
+    use crate::model::{Buzz, Field, Model, Screen, END_CONFIRM_MS};
+    use crate::press::Press;
     use crate::view::{Hit, frame, hit};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, MOTION, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, MOTION, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::haptic::{Motor, Pattern};
 
     cmf_wp2_app::entry!(main);
@@ -60,6 +63,12 @@ mod device {
             self.counting(false);
         }
 
+        /// A set ended: the count is saved at once, not only on a clean exit.
+        fn set_over(&mut self) {
+            self.stop();
+            self.api.save(&self.m.encode());
+        }
+
         fn motion(&mut self) -> bool {
             let Some(batch) = self.api.motion() else { return false };
             match self.batch {
@@ -74,7 +83,7 @@ mod device {
                     Some(Buzz::Rep) => self.motor.play(REP),
                     Some(Buzz::SetDone) => {
                         self.motor.play(SET_DONE);
-                        self.stop();
+                        self.set_over();
                     }
                     None => continue,
                 }
@@ -93,8 +102,10 @@ mod device {
                     self.m.change();
                 }
                 Some(Hit::End) => {
-                    self.stop();
-                    self.m.finish();
+                    if self.m.end_tap(self.api.now()) {
+                        self.m.finish();
+                        self.set_over();
+                    }
                 }
                 Some(Hit::Change) => self.m.change(),
                 None => return false,
@@ -106,18 +117,29 @@ mod device {
     fn main(api: &'static Api) -> i32 {
         let mut blob = [0u8; 16];
         let n = api.load(&mut blob).clamp(0, blob.len() as i32) as usize;
-        let m = Model::new(&blob[..n]);
+        let today = api.time().filter(|t| t.year >= 2024).map(|t| (t.year, t.month, t.day));
+        let m = Model::new(&blob[..n], today);
         let loaded = m.encode();
         let mut app = App { api, m, motor: Motor::new(api), missing: false, batch: None };
         app.draw();
+        // a tap acts when the finger lifts without moving, so the first touch of a back swipe is no tap
+        api.touch_moves(true);
+        let mut press = Press::default();
         let mut paused = false;
         loop {
             app.motor.update();
-            let wait = if paused { u32::MAX } else { app.motor.wait().unwrap_or(u32::MAX) };
+            if app.m.end_lapse(api.now()) {
+                app.draw();
+            }
+            let mut wait = if paused { u32::MAX } else { app.motor.wait().unwrap_or(u32::MAX) };
+            if let Some(t) = app.m.end_armed {
+                wait = wait.min(END_CONFIRM_MS.saturating_sub(api.now().wrapping_sub(t)).max(1));
+            }
             let Some(e) = api.event(wait) else { continue };
             let redraw = match e.kind {
                 BUTTON => break,
                 PAUSE => {
+                    press.cancel();
                     app.motor.off();
                     paused = true;
                     false
@@ -133,7 +155,18 @@ mod device {
                     app.m.crown(e.delta);
                     app.m.screen == Screen::Pick
                 }
-                TOUCH_DOWN => app.tap(e.x.into(), e.y.into()),
+                TOUCH_DOWN => {
+                    press.down(e.x.into(), e.y.into());
+                    false
+                }
+                TOUCH_MOVE => {
+                    press.moved(e.x.into(), e.y.into());
+                    false
+                }
+                TOUCH_UP => match press.up(e.x.into(), e.y.into()) {
+                    Some((x, y)) => app.tap(x, y),
+                    None => false,
+                },
                 MOTION => app.motion(),
                 _ => false,
             };

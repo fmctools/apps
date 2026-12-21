@@ -289,6 +289,11 @@ impl Track {
         self.pace_at = 0;
     }
 
+    /// Has had a good fix at all since the workout started.
+    pub fn had_fix(&self) -> bool {
+        self.last_good.is_some()
+    }
+
     /// Has a good fix within [`FIX_STALE_MS`].
     pub fn has_fix(&self, now: u32) -> bool {
         self.last_good.is_some_and(|t| now.wrapping_sub(t) <= FIX_STALE_MS)
@@ -321,6 +326,15 @@ pub enum Phase {
     Done,
 }
 
+/// On the first screen the heart-rate sensor runs so a reading is there by Start, but only this long after the last
+/// touch or crown input: then it goes off until the next one.
+pub const SETUP_SENSOR_MS: u32 = 60_000;
+
+/// The sensor on the first screen has had no input for [`SETUP_SENSOR_MS`].
+pub fn setup_idle(last_input: u32, now: u32) -> bool {
+    now.wrapping_sub(last_input) >= SETUP_SENSOR_MS
+}
+
 /// One workout from Start to End.
 #[derive(Clone, Debug)]
 pub struct Workout {
@@ -339,6 +353,8 @@ pub struct Workout {
     pub zone_ms: [u32; ZONES + 1],
     pub gate: ZoneGate,
     pub track: Track,
+    /// Paused by a popup over the app, not by the user: it goes on when the popup goes.
+    by_popup: bool,
 }
 
 impl Workout {
@@ -356,6 +372,7 @@ impl Workout {
             zone_ms: [0; ZONES + 1],
             gate: ZoneGate::default(),
             track: Track::default(),
+            by_popup: false,
         }
     }
 
@@ -406,6 +423,7 @@ impl Workout {
     }
 
     pub fn pause(&mut self, now: u32) {
+        self.by_popup = false;
         self.clock(now);
         if self.phase == Phase::Running {
             self.phase = Phase::Paused;
@@ -414,6 +432,7 @@ impl Workout {
     }
 
     pub fn resume(&mut self, now: u32) {
+        self.by_popup = false;
         self.clock(now);
         if self.phase == Phase::Paused {
             self.phase = Phase::Running;
@@ -422,6 +441,25 @@ impl Workout {
             // nor does the zone: the first reading sets it without a change, like the first one of the workout
             self.gate = ZoneGate::default();
         }
+    }
+
+    /// A popup covers the app. `true` when this paused a running workout.
+    pub fn popup(&mut self, now: u32) -> bool {
+        if self.phase != Phase::Running {
+            return false;
+        }
+        self.pause(now);
+        self.by_popup = true;
+        true
+    }
+
+    /// The popup has gone. `true` when this resumed the workout the popup paused; one the user paused stays paused.
+    pub fn popup_gone(&mut self, now: u32) -> bool {
+        if !core::mem::take(&mut self.by_popup) || self.phase != Phase::Paused {
+            return false;
+        }
+        self.resume(now);
+        true
     }
 
     pub fn end(&mut self, now: u32) {
@@ -692,5 +730,48 @@ mod tests {
         assert!(w.track.distance_mm > 25_000);
         w.active_ms = 9_000;
         assert!(w.avg_pace_s_km().is_some());
+    }
+
+    #[test]
+    fn a_popup_pause_ends_with_the_popup() {
+        let mut w = Workout::start(true, 190, 0);
+        assert!(w.popup(5_000));
+        assert_eq!(w.phase, Phase::Paused);
+        assert!(w.popup_gone(20_000));
+        assert_eq!(w.phase, Phase::Running);
+        w.clock(21_000);
+        assert_eq!(w.active_ms, 6_000, "the popup's time is not counted");
+        // a pause the user made stays when a popup comes and goes over it
+        w.pause(22_000);
+        assert!(!w.popup(23_000));
+        assert!(!w.popup_gone(24_000));
+        assert_eq!(w.phase, Phase::Paused);
+        // the user resumes under the popup's pause: the popup going does nothing more
+        w.resume(25_000);
+        assert!(w.popup(26_000));
+        w.resume(27_000);
+        assert!(!w.popup_gone(28_000));
+        assert_eq!(w.phase, Phase::Running);
+        // an ended workout stays ended
+        w.end(29_000);
+        assert!(!w.popup(30_000));
+        assert_eq!(w.phase, Phase::Done);
+    }
+
+    #[test]
+    fn had_fix_tells_a_run_without_gps() {
+        let mut w = Workout::start(true, 190, 0);
+        assert!(!w.track.had_fix());
+        w.gps(Sample { lat_e7: 0, lon_e7: 0, ms: 1_000, fix: 1, sats: 2 });
+        assert!(!w.track.had_fix(), "too few satellites");
+        w.gps(fix(0, 2_000));
+        assert!(w.track.had_fix());
+    }
+
+    #[test]
+    fn the_setup_sensor_goes_off_after_a_minute_without_input() {
+        assert!(!setup_idle(1_000, 1_000 + SETUP_SENSOR_MS - 1));
+        assert!(setup_idle(1_000, 1_000 + SETUP_SENSOR_MS));
+        assert!(setup_idle(u32::MAX - 10, SETUP_SENSOR_MS), "across the wrap");
     }
 }

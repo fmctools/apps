@@ -117,6 +117,7 @@ pub fn message(m: &Model) -> &'static str {
         Status::Ask => "Allow Weather in FMC Companion on your phone",
         Status::Denied => "Turn Weather on in FMC Companion",
         Status::Unavailable => "No weather right now",
+        Status::NoPlace => "Open FMC Companion on your phone",
         _ if m.silent() => "Open FMC Companion on your phone",
         _ => "Asking your phone...",
     }
@@ -127,6 +128,7 @@ pub fn note(m: &Model, wall: i32) -> Option<Line> {
     let fixed = match m.status {
         Status::Ask => Some("Allow Weather in FMC Companion"),
         Status::Denied => Some("Weather is off in FMC Companion"),
+        Status::NoPlace => Some("Open FMC Companion"),
         _ if m.silent() => Some("Phone not reachable"),
         _ => None,
     };
