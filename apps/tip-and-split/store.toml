@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Tip and Split"
+summary = "Works out the tip and what each person owes"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/split.png", "shots/people.png"]

@@ -12,13 +12,18 @@ use companion_rpc as rpc;
 
 /// The app's storage key on the phone with the address.
 pub const URL_KEY: &str = "alert.url";
-pub const URL_MAX: usize = 120;
+/// The longest address: the phone takes a request URL of up to 255 bytes, and the post goes to the address itself.
+pub const URL_MAX: usize = 255;
 /// Ask again this often after an answer that needs the user (no address, allow, offline, an error code).
 pub const AGAIN_MS: u32 = 10_000;
 /// The longest wait between two tries while the phone is silent.
 pub const LONGEST_MS: u32 = 20_000;
-/// A test or an "ok" gives up after this many tries; a fall never does.
+/// A test or an "ok" gives up after this many tries; a fall never does. Waiting for the user to allow the request
+/// on the phone (ASK) is no try: a test waits for it as long as the app is open.
 pub const TRIES: u8 = 4;
+/// A fall the phone couldn't confirm (no network, or no answer from the service in time: it may have arrived) is
+/// sent again after 10 s, then 20, 40, at most this. A 2xx, or an answer too large to read, ends it.
+pub const FALL_AGAIN_MAX_MS: u32 = 60_000;
 /// Space between two parts of a request: the outbox holds 4 messages.
 pub const PART_MS: u32 = 50;
 
@@ -48,6 +53,10 @@ pub enum Note {
     NoLink,
     /// No address stored on the phone.
     SetUp,
+    /// The address stored is longer than [`URL_MAX`].
+    TooLong,
+    /// What is stored is not an `https://` address.
+    BadAddress,
     /// The address is there; no request was allowed yet.
     Untested,
     /// Requests to the address are allowed.
@@ -85,14 +94,16 @@ pub struct Phone {
     url_len: usize,
     url_total: Option<u16>,
     have_url: bool,
+    /// Why there is no address: [`Note::SetUp`], [`Note::TooLong`] or [`Note::BadAddress`].
+    no_url: Note,
     checked: bool,
     allowed: bool,
     note: Note,
     /// The post wanted now.
     want: Option<Kind>,
     tries: u8,
-    /// A notification on the phone is due (after a fall's request).
-    notify: bool,
+    /// A notification on the phone is due after the post: a fall's, or a test's (so its grant is asked before a fall).
+    notify: Option<Kind>,
     /// The last post that ended: what it was for, and whether it got a 2xx.
     pub last: Option<(Kind, bool)>,
     joined: [u8; rpc::JOINED_MAX],
@@ -118,12 +129,13 @@ impl Phone {
             url_len: 0,
             url_total: None,
             have_url: false,
+            no_url: Note::SetUp,
             checked: false,
             allowed: false,
             note: Note::Checking,
             want: None,
             tries: 0,
-            notify: false,
+            notify: None,
             last: None,
             joined: [0; rpc::JOINED_MAX],
             joined_len: 0,
@@ -158,7 +170,7 @@ impl Phone {
             return;
         }
         self.want = Some(kind);
-        self.notify = kind == Kind::Fall;
+        self.notify = (kind != Kind::Ok).then_some(kind);
         self.tries = 0;
         self.note = Note::Sending;
         self.next(now);
@@ -168,7 +180,7 @@ impl Phone {
     pub fn cancel(&mut self, now: u32) {
         if matches!(self.want, Some(Kind::Fall | Kind::Test)) {
             self.want = None;
-            self.notify = false;
+            self.notify = None;
             self.parts = 0;
             self.note = self.idle_note();
             self.next(now);
@@ -177,7 +189,7 @@ impl Phone {
 
     fn idle_note(&self) -> Note {
         if !self.have_url {
-            Note::SetUp
+            self.no_url
         } else if self.allowed {
             Note::Ready
         } else {
@@ -192,7 +204,7 @@ impl Phone {
             Op::Url
         } else if let Some(k) = self.want {
             Op::Post(k)
-        } else if self.notify {
+        } else if self.notify.is_some() {
             Op::Notify
         } else if !self.checked {
             Op::Caps
@@ -224,6 +236,8 @@ impl Phone {
             if let Op::Post(kind) = self.op {
                 self.tries = self.tries.saturating_add(1);
                 if kind != Kind::Fall && self.tries >= TRIES {
+                    // the phone never answered: nothing would carry a notification either
+                    self.notify = None;
                     self.end_post(kind, false, now);
                     self.note = Note::NoLink;
                     return;
@@ -249,7 +263,8 @@ impl Phone {
                 let Some(p) = rpc::http_request(id, rpc::http::POST, url, kind.body(), &mut out) else {
                     // an address the phone would refuse: wait for a better one
                     self.have_url = false;
-                    self.note = Note::SetUp;
+                    self.no_url = Note::BadAddress;
+                    self.note = Note::BadAddress;
                     self.op = Op::Url;
                     self.call.after(now, AGAIN_MS);
                     return;
@@ -262,7 +277,8 @@ impl Phone {
                 self.pump(&mut send);
             }
             Op::Notify => {
-                if let Some(m) = rpc::notify(id, rpc::NOTIFY_SOUND, "Fall alert", "No answer on the watch") {
+                let body = if self.notify == Some(Kind::Test) { "Test from the watch" } else { "No answer on the watch" };
+                if let Some(m) = rpc::notify(id, rpc::NOTIFY_SOUND, "Fall alert", body) {
                     send(&m);
                 }
             }
@@ -304,6 +320,7 @@ impl Phone {
             Op::Url if s == rpc::OK => {
                 // no value stored
                 self.have_url = false;
+                self.no_url = Note::SetUp;
                 self.checked = true;
                 self.note = Note::SetUp;
                 self.call.after(now, AGAIN_MS);
@@ -316,6 +333,12 @@ impl Phone {
                 self.next(now);
             }
             Op::Idle | Op::Url | Op::Caps => self.call.after(now, AGAIN_MS),
+            // the request reached the service; only its answer was over 2048 bytes
+            Op::Post(kind) if s == rpc::TOO_LARGE => {
+                self.allowed = true;
+                self.end_post(kind, true, now);
+                self.note = Note::Sent;
+            }
             Op::Post(kind) => {
                 let note = match s {
                     rpc::ASK => Note::Allow,
@@ -323,16 +346,22 @@ impl Phone {
                     rpc::UNAVAILABLE => Note::Offline,
                     _ => Note::Failed(0),
                 };
-                self.tries = self.tries.saturating_add(1);
+                // waiting for the user to allow it on the phone is no try
+                if s != rpc::ASK {
+                    self.tries = self.tries.saturating_add(1);
+                }
                 if kind != Kind::Fall && self.tries >= TRIES {
                     self.end_post(kind, false, now);
+                } else if kind == Kind::Fall && s == rpc::UNAVAILABLE {
+                    let again = AGAIN_MS << self.tries.saturating_sub(1).min(3);
+                    self.call.after(now, again.min(FALL_AGAIN_MAX_MS));
                 } else {
                     self.call.after(now, AGAIN_MS);
                 }
                 self.note = note;
             }
             Op::Notify => {
-                self.notify = false;
+                self.notify = None;
                 self.next(now);
             }
         }
@@ -354,16 +383,17 @@ impl Phone {
                 }
                 if last {
                     let n = self.url_len;
-                    self.have_url = self.url_total == Some(n as u16)
-                        && self.url[..n].starts_with(b"https://")
-                        && core::str::from_utf8(&self.url[..n]).is_ok();
+                    let whole = self.url_total == Some(n as u16);
+                    self.have_url =
+                        whole && self.url[..n].starts_with(b"https://") && core::str::from_utf8(&self.url[..n]).is_ok();
                     if self.have_url {
                         // a new address: ask for its grant
                         self.checked = false;
                         self.next(now);
                     } else {
+                        self.no_url = if whole { Note::BadAddress } else { Note::TooLong };
                         self.checked = true;
-                        self.note = Note::SetUp;
+                        self.note = self.no_url;
                         self.call.after(now, AGAIN_MS);
                     }
                 }
@@ -460,7 +490,9 @@ mod tests {
         fn give_url(&mut self, url: &str) {
             assert_eq!(self.method(), rpc::method::STORAGE_GET);
             let len = (url.len() as u16).to_le_bytes();
-            self.answer(rpc::OK, &[&len, url.as_bytes()]);
+            let mut records: Vec<&[u8]> = vec![&len];
+            records.extend(url.as_bytes().chunks(rpc::RECORD_MAX));
+            self.answer(rpc::OK, &records);
         }
 
         fn http(&mut self, code: u16) {
@@ -522,7 +554,87 @@ mod tests {
         f.phone.start(f.now);
         f.tick(0);
         f.give_url("http://hooks.example.com/x");
-        assert_eq!(f.phone.note(), Note::SetUp);
+        assert_eq!(f.phone.note(), Note::BadAddress);
+    }
+
+    #[test]
+    fn an_address_too_long_says_so() {
+        let mut f = Fake::new();
+        f.phone.start(f.now);
+        f.tick(0);
+        f.give_url(&("https://hooks.example.com/".to_string() + &"a".repeat(URL_MAX)));
+        assert_eq!(f.phone.note(), Note::TooLong);
+        // fixed on the phone: taken on the next look
+        f.tick(AGAIN_MS);
+        f.give_url(URL);
+        f.tick(0);
+        assert_eq!(f.method(), rpc::method::CAPS);
+    }
+
+    #[test]
+    fn a_test_waits_while_the_phone_asks_then_notifies() {
+        let mut f = Fake::new();
+        f.ready();
+        f.phone.post(Kind::Test, f.now);
+        f.tick(0);
+        // the user takes a while to allow it: far more than TRIES answers of ASK
+        for _ in 0..TRIES * 3 {
+            f.answer(rpc::ASK, &[]);
+            assert_eq!(f.phone.note(), Note::Allow);
+            f.tick(AGAIN_MS);
+            assert_eq!(f.method(), rpc::method::HTTP_REQUEST);
+        }
+        f.http(200);
+        assert_eq!(f.phone.last, Some((Kind::Test, true)));
+        // then the test's notification, so its grant is asked now and not at the first fall
+        f.tick(0);
+        assert_eq!(f.method(), rpc::method::NOTIFY);
+        assert!(f.last().windows(19).any(|w| w == b"Test from the watch"));
+        f.answer(rpc::OK, &[]);
+        let n = f.sent.len();
+        f.tick(LONGEST_MS);
+        assert_eq!(f.sent.len(), n);
+    }
+
+    #[test]
+    fn a_fall_whose_answer_is_too_large_was_sent() {
+        let mut f = Fake::new();
+        f.ready();
+        f.phone.post(Kind::Fall, f.now);
+        f.tick(0);
+        f.answer(rpc::TOO_LARGE, &[]);
+        assert_eq!(f.phone.last, Some((Kind::Fall, true)));
+        assert!(!f.phone.alerting());
+        f.tick(0);
+        assert_eq!(f.method(), rpc::method::NOTIFY);
+        f.answer(rpc::OK, &[]);
+        let posts = f.sent.iter().filter(|m| m[4] == rpc::method::HTTP_REQUEST).count();
+        f.tick(10 * AGAIN_MS);
+        assert_eq!(f.sent.iter().filter(|m| m[4] == rpc::method::HTTP_REQUEST).count(), posts, "posted once");
+    }
+
+    #[test]
+    fn a_fall_with_no_confirmation_backs_off() {
+        let mut f = Fake::new();
+        f.ready();
+        f.phone.post(Kind::Fall, f.now);
+        f.tick(0);
+        let mut gaps = Vec::new();
+        let mut at = f.now;
+        for _ in 0..6 {
+            f.answer(rpc::UNAVAILABLE, &[]);
+            let n = f.sent.len();
+            let mut waited = 0;
+            while f.sent.len() == n {
+                f.tick(1_000);
+                waited += 1_000;
+            }
+            gaps.push(waited);
+            at = f.now;
+        }
+        let _ = at;
+        assert_eq!(gaps, [10_000, 20_000, 40_000, 60_000, 60_000, 60_000]);
+        assert!(f.phone.alerting(), "a fall never gives up");
     }
 
     #[test]
@@ -684,8 +796,10 @@ mod tests {
         f.full = true;
         f.tick(0);
         f.full = false;
-        f.tick(PART_MS);
-        f.tick(PART_MS);
+        // 2 + 255 + 16 bytes: three parts
+        for _ in 0..3 {
+            f.tick(PART_MS);
+        }
         assert_eq!(f.posted(), (long, r#"{"event":"fall"}"#.to_string()));
     }
 }

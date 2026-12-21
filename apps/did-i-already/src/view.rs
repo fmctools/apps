@@ -16,6 +16,8 @@ const DOT: i32 = 11;
 const WHEN_Y: i32 = 284;
 const UNDO_Y: i32 = 330;
 const COUNT_Y: i32 = 392;
+/// Shown while the watch has no clock time, so a tap marks nothing.
+pub const NO_TIME: &str = "Watch time not set";
 
 pub fn frame(s: &mut impl Surface, m: &Model, today: Date) {
     s.rect(0, 0, SIZE, SIZE, BLACK.rgb565());
@@ -50,7 +52,10 @@ pub fn frame(s: &mut impl Surface, m: &Model, today: Date) {
             font::centre(s, C, WHEN_Y, when.as_str(), DIM.rgb565());
         }
     }
-    if m.asking {
+    if today.is_none() {
+        // the watch has no clock time: a tap can't be marked
+        font::centre(s, C, UNDO_Y, NO_TIME, ORANGE.rgb565());
+    } else if m.asking {
         font::centre(s, C, UNDO_Y, "Undo?", ORANGE.rgb565());
     }
     let mut count = Line::<32>::new();
@@ -93,5 +98,19 @@ mod tests {
         stays_on_screen(&m, DAY);
         m.turn(1);
         stays_on_screen(&m, DAY);
+        stays_on_screen(&m, Date::NONE);
+    }
+
+    #[test]
+    fn no_clock_time_says_so() {
+        let row = |today: Date| {
+            let mut px = vec![0u16; (SIZE * SIZE) as usize];
+            let mut fb = Fb::new(&mut px);
+            frame(&mut fb, &Model::new(), today);
+            (UNDO_Y..UNDO_Y + font::HEIGHT).flat_map(|y| (0..SIZE).map(move |x| (x, y))).filter(|&(x, y)| fb.at(x, y) != 0).count()
+        };
+        assert_eq!(row(DAY), 0);
+        assert!(row(Date::NONE) > 0);
+        assert!(font::width(NO_TIME) < 300);
     }
 }

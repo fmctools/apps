@@ -1,8 +1,9 @@
 //! Fetching the cards from FMC Companion's store: `storage.get` of `card1` to `card8`, one after the other.
 //!
-//! Only on the user's tap: the values cross the BLE link, which anyone in range can read (see the store page).
+//! When Wallet opens, on a tap of Sync and when the phone says the cards changed. The values cross the BLE link,
+//! which anyone in range can read (see the store page).
 
-use crate::card::{self, CARDS, Card, Wallet};
+use crate::card::{self, CARDS, Card, Problem, Wallet};
 use companion_rpc::{self as rpc, Call, Got, RECORD_MAX};
 
 /// A value the companion may hold for a key: a link's value is at most 512 bytes.
@@ -28,7 +29,11 @@ pub struct Sync {
     tries: u8,
     value: [u8; VALUE_MAX],
     len: usize,
+    /// The phone holds more than [`VALUE_MAX`] bytes for this key.
+    over: bool,
     fresh: Wallet,
+    /// Per place, why its value is not a card.
+    problems: [Option<Problem>; CARDS],
     pub state: State,
 }
 
@@ -51,7 +56,9 @@ impl Sync {
             tries: 0,
             value: [0; VALUE_MAX],
             len: 0,
+            over: false,
             fresh: Wallet::new(),
+            problems: [None; CARDS],
             state: State::Idle,
         }
     }
@@ -61,12 +68,36 @@ impl Sync {
         self.tries = 0;
         self.len = 0;
         self.fresh.clear();
+        self.problems = [None; CARDS];
         self.state = State::Busy;
         self.call.now(now);
     }
 
     pub fn wallet(&self) -> &Wallet {
         &self.fresh
+    }
+
+    /// Why the value at each place is not a card, from the last sync.
+    pub fn problems(&self) -> &[Option<Problem>; CARDS] {
+        &self.problems
+    }
+
+    /// What the watch tells FMC Companion after a sync: `w1r`, the card count, then per place 0 or its
+    /// [`Problem::code`]. Counts and codes only: no card text crosses back.
+    pub fn report(&self) -> [u8; 4 + CARDS] {
+        let mut r = [0; 4 + CARDS];
+        r[..3].copy_from_slice(b"w1r");
+        r[3] = self.fresh.len() as u8;
+        for (to, p) in r[4..].iter_mut().zip(&self.problems) {
+            *to = p.map_or(0, Problem::code);
+        }
+        r
+    }
+
+    /// The card at `place` turned out not to draw: dropped, and said why.
+    pub fn refuse(&mut self, place: usize, why: Problem) {
+        self.fresh.set(place, None);
+        self.problems[place] = Some(why);
     }
 
     /// Ms until [`Sync::due`] has something to send.
@@ -98,14 +129,16 @@ impl Sync {
         }
         match self.call.take(m) {
             Got::Nothing => Step::Nothing,
-            Got::Status(rpc::OK) => self.next(None, now),
+            Got::Status(rpc::OK) => self.next(Ok(None), now),
             Got::Status(_) => {
                 self.state = State::Failed;
                 Step::Stopped
             }
             Got::Record { index, record, last, .. } => {
                 if index == 0 {
-                    self.len = usize::from(rpc::storage_length(record).unwrap_or(0)).min(VALUE_MAX);
+                    let len = usize::from(rpc::storage_length(record).unwrap_or(0));
+                    self.over = len > VALUE_MAX;
+                    self.len = len.min(VALUE_MAX);
                 } else {
                     let at = (usize::from(index) - 1) * RECORD_MAX;
                     if let Some(to) = self.value.get_mut(at..at + record.len()) {
@@ -113,8 +146,8 @@ impl Sync {
                     }
                 }
                 if last {
-                    let value = &self.value[..self.len];
-                    self.next(Card::parse(value), now)
+                    let card = if self.over { Err(Problem::Long) } else { Card::parse(&self.value[..self.len]) };
+                    self.next(card, now)
                 } else {
                     Step::Nothing
                 }
@@ -122,8 +155,11 @@ impl Sync {
         }
     }
 
-    fn next(&mut self, card: Option<Card>, now: u32) -> Step {
-        self.fresh.set(self.place, card);
+    fn next(&mut self, card: Result<Option<Card>, Problem>, now: u32) -> Step {
+        match card {
+            Ok(card) => self.fresh.set(self.place, card),
+            Err(why) => self.problems[self.place] = Some(why),
+        }
         self.place += 1;
         self.tries = 0;
         if self.place == CARDS {
@@ -180,6 +216,36 @@ mod tests {
         assert_eq!(s.state, State::Done);
         assert_eq!(s.wallet().len(), 2);
         assert_eq!(s.wallet().get(1).unwrap().data().len(), long.len() - 14);
+        assert_eq!(s.problems(), &[None; CARDS]);
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_card_is_reported() {
+        let mut s = Sync::new();
+        s.start(0);
+        let big = [b'x'; VALUE_MAX + 1];
+        for place in 0..CARDS {
+            let value: Option<&[u8]> = match place {
+                0 => Some(b"@K7Q2M9X4T1B8ZP"),
+                1 => Some(b"qr|Gym|@K7Q2M9X4T1B8ZP"),
+                3 => Some(&big),
+                _ => None,
+            };
+            answer(&mut s, place as u32, value);
+        }
+        assert_eq!(s.state, State::Done);
+        assert_eq!(s.wallet().len(), 1);
+        assert_eq!(s.wallet().at(1).unwrap().data(), b"@K7Q2M9X4T1B8ZP");
+        let mut want = [None; CARDS];
+        want[0] = Some(Problem::Type);
+        want[3] = Some(Problem::Long);
+        assert_eq!(s.problems(), &want);
+        assert_eq!(s.report(), *b"w1r\x01\x01\x00\x00\x03\x00\x00\x00\x00");
+        s.refuse(1, Problem::Draw);
+        assert_eq!(s.wallet().len(), 0);
+        assert_eq!(s.report()[3..6], [0, 1, 4]);
+        s.start(0);
+        assert_eq!(s.problems(), &[None; CARDS]);
     }
 
     #[test]

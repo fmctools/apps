@@ -5,6 +5,10 @@ Community apps for the CMF Watch Pro 2: one Rust crate per app in `apps/<name>/`
 (`WP2_APPS_REV`). CI builds merged apps and publishes them to the FMC store. README.md is the human guide; this file
 is what an agent needs on top.
 
+**figOS apps** live in `figos/<id>/` (one C file against figOS's `figos_app.h`, built to WebAssembly, packed as kind
+`wasm`) and run only on a watch with the figOS firmware: README.md, "figOS apps". figOS's own AGENTS.md ("An
+installable app") is their manual; nothing below about the `Api` table, LVGL or the loader applies to them.
+
 ## Read first
 
 `make sdk` checks the pinned SDK out to `.sdk/wp2-apps`. Its docs match the SDK you build with:
