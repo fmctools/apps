@@ -1085,7 +1085,31 @@ static FORCE_INLINE void GB_execute(struct GB_Core* gb)
         case 0x03: INC_BC(); break;
 
         case 0x04: case 0x0C: case 0x14: case 0x1C: case 0x24: case 0x2C: case 0x3C: INC_r(); break;
-        case 0x05: case 0x0D: case 0x15: case 0x1D: case 0x25: case 0x2D: case 0x3D: DEC_r(); break;
+        case 0x05: case 0x0D: case 0x15: case 0x1D: case 0x25: case 0x2D: case 0x3D:
+            #ifdef CMF_POLL_LY
+            // Fuse complete taken DEC r / JR NZ,-3 iterations inside this
+            // clock batch. Only the last DEC's flags are observable.
+            if (!gb->cpu.cycles && REG_PC > 0 && REG_PC < 0x7fff &&
+                (REG_PC & 4095) >= 1 && (REG_PC & 4095) <= 4094 &&
+                !gb->cpu.ime_delay && !(gb->cpu.ime && (IO_IF & IO_IE & 31))) {
+                const struct GB_MemMapEntry *page = &gb->mmap[REG_PC >> 12];
+                const uint8_t *p = page->ptr + (REG_PC & page->mask);
+                if ((page->mask & 4095) == 4095 && p[-1] == opcode && p[0] == 0x20 && p[1] == 0xfd) {
+                    unsigned n = (gb->deadline - gb->queued) / 16;
+                    unsigned taken = (uint8_t)(REG(opcode >> 3) - 1);
+                    if (n > taken) n = taken;
+                    if (n) {
+                        REG(opcode >> 3) -= n - 1;
+                        DEC_r();
+                        --REG_PC;
+                        gb->cpu.cycles = 16 * n;
+                        return;
+                    }
+                }
+            }
+            #endif
+            DEC_r();
+            break;
 
         case 0x06: LD_r_u8(); break;
         case 0x07: RLCA(); break;
@@ -1246,6 +1270,30 @@ static FORCE_INLINE void GB_execute(struct GB_Core* gb)
                 uint16_t start = REG_PC;
                 uint8_t port = read8(REG_PC++);
                 REG_A = GB_ffread8(gb, port);
+                // STAT mode bits are stable only up to the next LCD event.
+                // Fold LDH A,(STAT) / AND mask / JR NZ or Z,-6.
+                if (port == 0x41 && !gb->cpu.cycles && start >= 1 && start < 0x7ffc &&
+                    (start & 4095) >= 1 && (start & 4095) <= 4091 &&
+                    !gb->cpu.ime_delay && !(gb->cpu.ime && (IO_IF & IO_IE & 31))) {
+                    const struct GB_MemMapEntry *page = &gb->mmap[start >> 12];
+                    const uint8_t *p = page->ptr + (start & page->mask);
+                    unsigned batch = (gb->deadline - gb->queued) & ~31u;
+                    if (batch && (page->mask & 4095) == 4095 && p[-1] == 0xf0 && p[4] == 0xfa) {
+                        // BIT b,A consumes the same cycles as AND n, but keeps A and C.
+                        bool bit = p[1] == 0xcb && (p[2] & 0xc7) == 0x47;
+                        unsigned mask = bit ? 1u << ((p[2] >> 3) & 7) : p[2];
+                        if ((bit || p[1] == 0xe6) && p[3] == ((REG_A & mask) ? 0x20 : 0x28)) {
+                            if (bit) {
+                                SET_FLAGS_HNZ(true, false, (REG_A & mask) == 0);
+                            } else {
+                                AND_u8();
+                            }
+                            REG_PC = start - 1;
+                            gb->cpu.cycles = batch;
+                            return;
+                        }
+                    }
+                }
                 if (port == 0x44 && gb->cpu.cycles == 0 && start != 0 && read8(start-1) == 0xf0) {
                     unsigned batch = CMF_POLL_LY(gb);
                     if (batch) {

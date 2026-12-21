@@ -71,6 +71,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "better-buy"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "blackjack"
 version = "0.1.0"
 dependencies = [
@@ -437,6 +445,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kitchen-converter"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "lake-cast"
 version = "0.1.0"
 dependencies = [
@@ -457,6 +473,14 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "lights-out"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
 
 [[package]]
 name = "markets"
@@ -487,6 +511,15 @@ name = "mood"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
+ "wp2-core",
+]
+
+[[package]]
+name = "moody-teas"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
  "wp2-core",
 ]
 
@@ -576,6 +609,14 @@ dependencies = [
 
 [[package]]
 name = "reps"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "ringtone"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
@@ -684,6 +725,14 @@ name = "tic-tac-toe"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
+]
+
+[[package]]
+name = "tip-and-split"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]

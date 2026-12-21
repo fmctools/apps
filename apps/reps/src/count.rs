@@ -68,6 +68,11 @@ impl Counter {
         c
     }
 
+    /// Time since the counted axis last swung by a rep's size, by the samples' own clock.
+    pub fn still_ms(&self) -> u32 {
+        self.t - self.last_swing
+    }
+
     /// A rep in progress is dropped (after a pause, or a gap in the samples).
     pub fn interrupt(&mut self) {
         self.armed = false;
