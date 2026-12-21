@@ -59,7 +59,7 @@ Stub 15 lets the owner install an emoji pack for notifications; `emoji_read` rea
 
 Watch faces: `crates/face-kit` composes a dial row by row (shapes, big digits, curved labels, the digit roll of figOS), each
 pixel written once, so a full redraw doesn't flicker. Its `bake-type` turns an open font into the app's digits and labels.
-It carries `FACE` and `AOD` until the pin has them (cmf-watch-sdk ca1811a, stub 27). Worked example: `apps/horizon`.
+It carries `FACE` and `AOD` until the pin has them (cmf-watch-sdk ca1811a, stub 27). Worked examples: `apps/horizon`, `apps/stagger`.
 
 ## What an app can be
 
