@@ -11,8 +11,10 @@ The watch has no compass, so the arrow is aimed by the direction you are walking
 compass point of the start (for example **NE**) until you walk a few steps.
 
 Points are recorded while the app is open, the screen dark included, and kept on the watch, so closing the app or a
-restart keeps the trail until you clear it. Positions are not sent anywhere. Like during a workout, the watch's own
-firmware keeps track points of its own while the GPS has a fix. The GPS costs battery while the app is open.
+restart keeps the trail until you clear it. If you open the app more than 200 m from where the kept trail ends, it
+asks first: **New walk** clears the old trail, **Add to it** goes on with it. Positions are not sent anywhere. Like
+during a workout, the watch's own firmware keeps track points of its own while the GPS has a fix. The GPS costs
+battery while the app is open.
 
 ## Requirements
 

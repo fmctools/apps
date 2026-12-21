@@ -3,6 +3,8 @@
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod chords;
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+mod press;
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod view;
 
 #[cfg(not(any(target_os = "none", wp2_sim)))]
@@ -10,9 +12,10 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
-    use crate::chords::{decode, encode, turned};
+    use crate::chords::{decode, encode, tap_steps, turned};
+    use crate::press::Press;
     use crate::view::frame;
-    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -76,6 +79,9 @@ mod device {
         let mut app = App { api, pick, saved: pick, touched: 0, awake: false };
         app.touch();
         app.draw();
+        // a tap acts when the finger lifts without moving, so the first touch of a back swipe does not turn the chord
+        api.touch_moves(true);
+        let mut press = Press::default();
         let mut paused = false;
         loop {
             let wait = if paused { u32::MAX } else { app.wait() };
@@ -93,6 +99,7 @@ mod device {
                     return 0;
                 }
                 PAUSE => {
+                    press.cancel();
                     app.rest();
                     paused = true;
                 }
@@ -101,11 +108,15 @@ mod device {
                     app.touch();
                     app.draw();
                 }
-                TOUCH_DOWN | CROWN if !paused => {
+                TOUCH_DOWN if !paused => press.down(e.x.into(), e.y.into()),
+                TOUCH_MOVE => press.moved(e.x.into(), e.y.into()),
+                TOUCH_UP | CROWN if !paused => {
                     let steps = match e.kind {
                         CROWN => i32::from(e.delta),
-                        _ if i32::from(e.x) < cmf_wp2_ui::C => -1,
-                        _ => 1,
+                        _ => match press.up(e.x.into(), e.y.into()) {
+                            Some((x, _)) => tap_steps(x),
+                            None => continue,
+                        },
                     };
                     app.pick = turned(app.pick, steps);
                     app.touch();

@@ -1,7 +1,9 @@
 //! The list comes from the phone: key `items` in the app's storage in FMC Companion, one thing per line. The watch
-//! asks when it opens and keeps the last list it got, so it works without the phone.
+//! asks when it opens and keeps the last list it got, so it works without the phone. No value on the phone (never set,
+//! or emptied in FMC Companion) means the built-in list.
 
-use companion_rpc::{Call, Got, Msg, storage_get, storage_length};
+use crate::model::DEFAULTS;
+use companion_rpc::{Call, Got, Msg, OK, storage_get, storage_length};
 
 /// The phone storage key that holds the list.
 pub const KEY: &str = "items";
@@ -147,7 +149,8 @@ impl Fetch {
         self.call.wait(now)
     }
 
-    /// A message from the phone. `Some(list)` once the whole list came; an empty value or an error keeps the old.
+    /// A message from the phone. `Some(list)` once the whole list came, the built-in list when the phone has none
+    /// (or only blank lines); an error keeps the old.
     pub fn take(&mut self, m: &[u8]) -> Option<Items> {
         match self.call.take(m) {
             Got::Record { index, record, last, .. } => {
@@ -173,8 +176,10 @@ impl Fetch {
                     &self.value[..n]
                 };
                 let items = Items::parse(value);
-                (items.len() > 0).then_some(items)
+                Some(if items.len() > 0 { items } else { Items::of(&DEFAULTS) })
             }
+            // OK with no records: no value stored
+            Got::Status(OK) => Some(Items::of(&DEFAULTS)),
             Got::Status(_) | Got::Nothing => None,
         }
     }
@@ -245,13 +250,28 @@ mod tests {
     }
 
     #[test]
-    fn no_value_keeps_the_old_list() {
+    fn no_value_brings_back_the_built_in_list() {
         let mut f = Fetch::new();
         f.start(0);
         let id = f.due(0).unwrap().as_bytes()[3];
-        assert_eq!(f.take(&reply(id, 0, 0, &[])), None);
+        assert_eq!(f.take(&reply(id, 0, 0, &[])), Some(Items::of(&DEFAULTS)));
         // an answer to an old request is ignored
         assert_eq!(f.take(&reply(id.wrapping_sub(1), 0, 1, &[2, 0])), None);
+        // only blank lines: the built-in list too
+        f.start(0);
+        let id = f.due(0).unwrap().as_bytes()[3];
+        assert_eq!(f.take(&reply(id, 0, 2, &[3, 0])), None);
+        assert_eq!(f.take(&reply(id, 1, 2, b" \n\n")), Some(Items::of(&DEFAULTS)));
+    }
+
+    #[test]
+    fn an_error_keeps_the_old_list() {
+        let mut f = Fetch::new();
+        f.start(0);
+        let id = f.due(0).unwrap().as_bytes()[3];
+        let mut m = reply(id, 0, 0, &[]);
+        m[4] = companion_rpc::UNAVAILABLE;
+        assert_eq!(f.take(&m), None);
     }
 
     #[test]

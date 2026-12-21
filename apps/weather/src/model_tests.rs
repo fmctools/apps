@@ -736,3 +736,61 @@ fn a_cache_from_before_the_unit_loads_in_celsius() {
     back.ask_now(0);
     assert!(puts(&sent(&mut back, 0)).is_empty());
 }
+
+#[test]
+fn the_unit_is_told_again_at_every_start() {
+    // stored on the phone before: a new start tells it again, and a stored answer writes no blob
+    let mut m = answered(&week());
+    m.opened(0);
+    let q = sent(&mut m, 0);
+    assert_eq!(puts(&q), [(b"unit".to_vec(), [0].to_vec())]);
+    let id = q.iter().find(|q| q[4] == 0x61).unwrap()[3];
+    assert_eq!(m.reply(&msg(id, rpc::OK, 0, 0, &[]), 10, WALL), Got::Nothing);
+    // RESUME and the page do not
+    m.ask_now(1_000);
+    assert!(puts(&sent(&mut m, 1_000)).is_empty());
+    let mut m = answered(&week());
+    m.toggle_unit(0);
+    let mut blob = [0u8; BLOB_MAX];
+    let n = m.save(&mut blob);
+    let mut next = Model::new();
+    assert!(next.load(&blob[..n]));
+    next.opened(0);
+    assert_eq!(puts(&sent(&mut next, 0)), [(b"unit".to_vec(), [1].to_vec())], "once, not twice");
+}
+
+#[test]
+fn no_weather_with_no_location_says_open_the_companion() {
+    // the location answers first
+    let mut m = Model::new();
+    m.opened(0);
+    let q = sent(&mut m, 0);
+    let l = q.iter().find(|q| q[4] == 0x20).unwrap()[3];
+    let w = q.iter().find(|q| q[4] == 0x30).unwrap()[3];
+    assert_eq!(m.reply(&msg(l, rpc::UNAVAILABLE, 0, 0, &[]), 10, WALL), Got::Nothing);
+    assert_eq!(m.reply(&msg(w, rpc::UNAVAILABLE, 0, 0, &[]), 20, WALL), Got::Changed);
+    assert_eq!(m.status, Status::NoPlace);
+    assert_eq!(crate::screen::message(&m), "Open FMC Companion on your phone");
+    // the place is asked again when the app comes back
+    m.ask_now(30_000);
+    assert!(sent(&mut m, 30_000).iter().any(|q| q[4] == 0x20));
+    // the weather answers first
+    let mut m = Model::new();
+    m.opened(0);
+    let q = sent(&mut m, 0);
+    let l = q.iter().find(|q| q[4] == 0x20).unwrap()[3];
+    let w = q.iter().find(|q| q[4] == 0x30).unwrap()[3];
+    m.reply(&msg(w, rpc::UNAVAILABLE, 0, 0, &[]), 10, WALL);
+    assert_eq!(m.status, Status::Unavailable);
+    assert_eq!(m.reply(&msg(l, rpc::UNAVAILABLE, 0, 0, &[]), 20, WALL), Got::Changed);
+    assert_eq!(m.status, Status::NoPlace);
+    // a place, then no weather: the network, not the companion
+    let mut m = Model::new();
+    m.opened(0);
+    let q = sent(&mut m, 0);
+    let l = q.iter().find(|q| q[4] == 0x20).unwrap()[3];
+    let w = q.iter().find(|q| q[4] == 0x30).unwrap()[3];
+    m.reply(&msg(l, 0, 0, 1, &[&[0u8; 6][..], b"Berlin"].concat()), 10, WALL);
+    m.reply(&msg(w, rpc::UNAVAILABLE, 0, 0, &[]), 20, WALL);
+    assert_eq!(crate::screen::message(&m), "No weather right now");
+}

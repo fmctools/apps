@@ -1,22 +1,17 @@
 # Home Assistant (ha-remote)
 
-Up to ten Home Assistant controls on the watch: toggle switches for on/off entities and brightness
-sliders for lights, with names and sections set from the phone. The Apps row lists every control;
-the page next to the face and the widget card show up to five favorites.
+Up to ten Home Assistant controls on the watch: toggles for on/off entities and brightness sliders for lights. The
+Apps row lists every control; the page next to the face and the widget card show up to five favorites.
 
-The Android companion (setup UI, entity picker, Home Assistant connection, the watch's BLE link,
-and the APK) lives in its own repository: <https://github.com/krtkygpta/ha-remote>. That repository
-also carries this watch app under the same `apps/ha-remote/` layout, plus PC install instructions.
+The watch calls Home Assistant's REST API itself, through FMC Companion's `http.request`; there is no other phone app.
+How, and what each request is: [VIA_COMPANION.md](VIA_COMPANION.md). The user's setup is in `store.md`.
 
-`store.toml` and `store.md` are the FMC store listing; `ANDROID_COMPANION.md` documents the
-watch-phone protocol contract.
+`store.toml` and `store.md` are the FMC store listing.
 
 ## Build and install
 
-From the repository root (the same commands work in both repositories):
-
 ```bash
-make test APP=ha-remote     # host protocol and screen-batch tests
+make test APP=ha-remote     # bridge, model and screen-batch tests
 make build APP=ha-remote    # target/ha-remote.wp2app
 make run APP=ha-remote ADDRESS=AA:BB:CC:DD:EE:FF   # install on the watch over BLE
 ```

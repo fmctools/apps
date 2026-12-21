@@ -491,6 +491,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "moody-teas"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "wp2-core",
+]
+
+[[package]]
 name = "music-controller"
 version = "0.1.0"
 dependencies = [
@@ -576,6 +585,14 @@ dependencies = [
 
 [[package]]
 name = "reps"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "ringtone"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
@@ -684,6 +701,14 @@ name = "tic-tac-toe"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
+]
+
+[[package]]
+name = "tip-and-split"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]
