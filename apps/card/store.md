@@ -1,3 +1,5 @@
+Category: Watch faces
+
 The date and the time on a card, and three slots you fill yourself.
 
 - Hold a finger on the face to edit it. Tap a slot to change what it shows: battery, seconds, how much of the day has passed, the week, your heart rate, or nothing.
