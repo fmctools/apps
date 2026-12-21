@@ -1,0 +1,5 @@
+name = "CMFX Browser"
+summary = "The web on the watch: a reader view and a page view, with a search. CMFX on the phone loads the pages."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
