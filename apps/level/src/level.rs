@@ -134,7 +134,13 @@ pub fn raw(g: [i32; 3], m: Mode) -> [i32; 2] {
     }
 }
 
-/// The zero: a tap stores the current raw angle, and readings are measured from it from then on.
+/// The furthest a zero may be from the sensor's own: past this the watch is not resting on a surface to match.
+pub const ZERO_MAX: i32 = 45 * MDEG;
+/// Movement past this since the panel was last kept lit keeps it lit: small enough for fine adjustment, above the
+/// filtered sensor's noise.
+pub const NUDGE: i32 = 300;
+
+/// The zero: the Zero button stores the current raw angle, and readings are measured from it from then on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Zero {
     flat: Option<[i32; 2]>,
@@ -145,11 +151,16 @@ const MAGIC: &[u8; 2] = b"L1";
 pub const BLOB: usize = 2 + 1 + 6 * 4;
 
 impl Zero {
-    pub fn set(&mut self, m: Mode, raw: [i32; 2]) {
+    /// Stores `raw` as the zero of this mode. `false`, and nothing stored, past [`ZERO_MAX`]: a zero that far off
+    /// would not load again.
+    pub fn set(&mut self, m: Mode, raw: [i32; 2]) -> bool {
+        let fits = |v: i32| v.abs() <= ZERO_MAX;
         match m {
-            Mode::Flat => self.flat = Some(raw),
-            Mode::Edge(e) => self.edge[e.index()] = Some(raw[0]),
+            Mode::Flat if fits(raw[0]) && fits(raw[1]) => self.flat = Some(raw),
+            Mode::Edge(e) if fits(raw[0]) => self.edge[e.index()] = Some(raw[0]),
+            _ => return false,
         }
+        true
     }
 
     /// Forgets the zero of this mode (every edge for an edge).
@@ -201,7 +212,7 @@ impl Zero {
             return Zero::default();
         }
         let v = |i: usize| i32::from_le_bytes([b[3 + 4 * i], b[4 + 4 * i], b[5 + 4 * i], b[6 + 4 * i]]);
-        let ok = |v: i32| v.abs() <= 45 * MDEG;
+        let ok = |v: i32| v.abs() <= ZERO_MAX;
         let flags = b[2];
         let mut z = Zero::default();
         if flags & 1 != 0 && ok(v(0)) && ok(v(1)) {
@@ -523,5 +534,22 @@ mod tests {
         }
         let g = f.get().unwrap();
         assert!((g[0] - 1600).abs() < 20 && (g[1] + 1600).abs() < 20 && (g[2] - 15840).abs() < 20, "{g:?}");
+    }
+
+    #[test]
+    fn a_zero_too_far_off_is_refused() {
+        let mut z = Zero::default();
+        assert!(!z.set(Mode::Flat, [50 * MDEG, 0]));
+        assert!(!z.is_set(Mode::Flat));
+        assert!(!z.set(Mode::Edge(Edge::Bottom), [-46 * MDEG, 0]));
+        assert!(!z.is_set(Mode::Edge(Edge::Bottom)));
+        assert!(z.set(Mode::Flat, [ZERO_MAX, -ZERO_MAX]));
+        // whatever set accepts, decode keeps
+        assert_eq!(Zero::decode(&z.encode()), z);
+    }
+
+    #[test]
+    fn a_nudge_is_bigger_than_the_still_noise() {
+        assert!(NUDGE > STILL && NUDGE < LEVEL);
     }
 }

@@ -161,7 +161,7 @@ mod device {
         if n > 0 {
             model.load(&blob[..n as usize]);
         }
-        model.ask_now(api.now());
+        model.opened(api.now());
         let view = View::none();
         let mut app =
             App { api, lv, b, model, view, page: 0, on_page: api.on_page(), shown: (0, false, 0), widget: Widget::new() };
