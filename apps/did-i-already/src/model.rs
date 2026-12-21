@@ -7,9 +7,13 @@ use crate::phone::{Items, MAX_ITEMS};
 /// What the app starts with until the phone sends a list.
 pub const DEFAULTS: [&str; 4] = ["Took meds", "Fed the cat", "Locked the door", "Stove off"];
 
-const MAGIC: &[u8; 2] = b"D1";
+/// The saved blob: the list, then for each thing its mark and the mark before it.
+const MAGIC: &[u8; 2] = b"D2";
+/// What 0.1.0 saved: the list and the marks, without the marks before them.
+const MAGIC_MARKS_ONLY: &[u8; 2] = b"D1";
+const MARK_LEN: usize = 6;
 /// The longest saved blob.
-pub const BLOB_MAX: usize = 2 + Items::ENCODED_MAX + MAX_ITEMS * 6;
+pub const BLOB_MAX: usize = 2 + Items::ENCODED_MAX + MAX_ITEMS * 2 * MARK_LEN;
 
 /// When a thing was done; `date` none for never.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -20,6 +24,23 @@ pub struct Mark {
 
 impl Mark {
     pub const NEVER: Mark = Mark { date: Date::NONE, minute: 0 };
+
+    fn encode(&self, out: &mut [u8]) {
+        out[..2].copy_from_slice(&self.date.year.to_le_bytes());
+        out[2] = self.date.month;
+        out[3] = self.date.day;
+        out[4..MARK_LEN].copy_from_slice(&self.minute.to_le_bytes());
+    }
+
+    /// An impossible date reads as never.
+    fn decode(m: &[u8]) -> Mark {
+        let date = Date { year: u16::from_le_bytes([m[0], m[1]]), month: m[2], day: m[3] };
+        if date.is_none() || ((1..=12).contains(&date.month) && (1..=31).contains(&date.day)) {
+            Mark { date, minute: u16::from_le_bytes([m[4], m[5]]) % 1440 }
+        } else {
+            Mark::NEVER
+        }
+    }
 }
 
 /// What a tap did.
@@ -36,7 +57,8 @@ pub enum Tap {
 pub struct Model {
     pub items: Items,
     pub marks: [Mark; MAX_ITEMS],
-    /// The mark before the last `Done`, so an undo puts the old "last time" back.
+    /// The mark before the last `Done`, so an undo puts the old "last time" back. Saved with the marks: an undo
+    /// after the app was closed puts it back too.
     before: [Mark; MAX_ITEMS],
     pub at: usize,
     pub asking: bool,
@@ -88,14 +110,16 @@ impl Model {
             return false;
         }
         let mut marks = [Mark::NEVER; MAX_ITEMS];
-        for (i, mark) in marks.iter_mut().enumerate().take(items.len()) {
+        let mut before = [Mark::NEVER; MAX_ITEMS];
+        for i in 0..items.len() {
             if let Some(old) = self.items.find(items.get(i)) {
-                *mark = self.marks[old];
+                marks[i] = self.marks[old];
+                before[i] = self.before[old];
             }
         }
         self.items = items;
         self.marks = marks;
-        self.before = [Mark::NEVER; MAX_ITEMS];
+        self.before = before;
         self.at = self.at.min(items.len().saturating_sub(1));
         self.asking = false;
         true
@@ -104,33 +128,39 @@ impl Model {
     pub fn save(&self, out: &mut [u8; BLOB_MAX]) -> usize {
         out[..2].copy_from_slice(MAGIC);
         let mut at = 2 + self.items.encode(&mut out[2..]);
-        for m in &self.marks[..self.items.len()] {
-            out[at..at + 2].copy_from_slice(&m.date.year.to_le_bytes());
-            out[at + 2] = m.date.month;
-            out[at + 3] = m.date.day;
-            out[at + 4..at + 6].copy_from_slice(&m.minute.to_le_bytes());
-            at += 6;
+        for i in 0..self.items.len() {
+            self.marks[i].encode(&mut out[at..at + MARK_LEN]);
+            self.before[i].encode(&mut out[at + MARK_LEN..at + 2 * MARK_LEN]);
+            at += 2 * MARK_LEN;
         }
         at
     }
 
     /// A saved blob; anything that does not parse leaves the model as it is.
     pub fn load(&mut self, blob: &[u8]) {
-        let Some(mut b) = blob.strip_prefix(MAGIC.as_slice()) else { return };
+        let (mut b, with_before) = if let Some(b) = blob.strip_prefix(MAGIC.as_slice()) {
+            (b, true)
+        } else if let Some(b) = blob.strip_prefix(MAGIC_MARKS_ONLY.as_slice()) {
+            (b, false)
+        } else {
+            return;
+        };
         let Some(items) = Items::decode(&mut b) else { return };
-        if b.len() != items.len() * 6 {
+        let each = if with_before { 2 * MARK_LEN } else { MARK_LEN };
+        if b.len() != items.len() * each {
             return;
         }
         self.items = items;
         self.marks = [Mark::NEVER; MAX_ITEMS];
-        for (i, m) in b.chunks_exact(6).enumerate() {
-            let date = Date { year: u16::from_le_bytes([m[0], m[1]]), month: m[2], day: m[3] };
-            let valid = date.is_none() || ((1..=12).contains(&date.month) && (1..=31).contains(&date.day));
-            if valid {
-                self.marks[i] = Mark { date, minute: u16::from_le_bytes([m[4], m[5]]) % 1440 };
+        self.before = [Mark::NEVER; MAX_ITEMS];
+        for (i, m) in b.chunks_exact(each).enumerate() {
+            self.marks[i] = Mark::decode(&m[..MARK_LEN]);
+            if with_before {
+                self.before[i] = Mark::decode(&m[MARK_LEN..]);
             }
         }
         self.at = 0;
+        self.asking = false;
     }
 }
 
@@ -196,6 +226,14 @@ mod tests {
         assert!(!m.done_today(1, DAY));
         assert_eq!(m.at, 1);
         assert!(!m.set_items(Items::of(&["Fed the cat", "Vitamins"])));
+        // the time before goes with it: marked again the next day and undone, the first day is back
+        m.turn(-1);
+        m.tap(NEXT, 500);
+        assert!(m.set_items(Items::of(&["Vitamins", "Fed the cat"])));
+        m.turn(1 - m.at as i32);
+        assert_eq!(m.tap(NEXT, 501), Tap::Asked);
+        assert_eq!(m.tap(NEXT, 502), Tap::Undone);
+        assert_eq!(m.marks[1], Mark { date: DAY, minute: 480 });
     }
 
     #[test]
@@ -215,6 +253,55 @@ mod tests {
         fresh.load(&out[..n - 1]);
         assert_eq!(fresh.items, Items::of(&DEFAULTS));
         assert_eq!(fresh.marks, [Mark::NEVER; MAX_ITEMS]);
+    }
+
+    fn reloaded(m: &Model) -> Model {
+        let mut out = [0u8; BLOB_MAX];
+        let n = m.save(&mut out);
+        let mut back = Model::new();
+        back.load(&out[..n]);
+        back
+    }
+
+    #[test]
+    fn undo_after_a_save_and_reload_keeps_the_day_before() {
+        let mut m = Model::new();
+        m.turn(1);
+        assert_eq!(m.tap(DAY, 600), Tap::Done);
+        assert_eq!(m.tap(NEXT, 30), Tap::Done);
+
+        let mut back = reloaded(&m);
+        back.turn(1);
+        assert!(back.done_today(1, NEXT));
+        assert_eq!(back.tap(NEXT, 31), Tap::Asked);
+        assert_eq!(back.tap(NEXT, 32), Tap::Undone);
+        assert!(!back.done_today(1, NEXT), "today's mark is cleared");
+        assert_eq!(back.marks[1], Mark { date: DAY, minute: 600 }, "yesterday's stays");
+
+        // and the undone state itself round-trips
+        let again = reloaded(&back);
+        assert_eq!(again.marks[1], Mark { date: DAY, minute: 600 });
+        assert_eq!(again.marks[0], Mark::NEVER);
+    }
+
+    #[test]
+    fn loads_what_the_first_version_saved() {
+        let items = Items::of(&["Took meds", "Fed the cat"]);
+        let mut blob = Vec::from(*b"D1");
+        let mut list = [0u8; Items::ENCODED_MAX];
+        let n = items.encode(&mut list);
+        blob.extend_from_slice(&list[..n]);
+        blob.extend_from_slice(&[0xEA, 0x07, 12, 18, 0x58, 0x02]); // 2026-12-18, minute 600
+        blob.extend_from_slice(&[0; 6]);
+        let mut m = Model::new();
+        m.load(&blob);
+        assert_eq!(m.items, items);
+        assert_eq!(m.marks[0], Mark { date: DAY, minute: 600 });
+        assert_eq!(m.marks[1], Mark::NEVER);
+        // nothing was saved to go back to: an undo of that mark clears it, as it did
+        m.tap(DAY, 601);
+        assert_eq!(m.tap(DAY, 602), Tap::Undone);
+        assert_eq!(m.marks[0], Mark::NEVER);
     }
 
     #[test]

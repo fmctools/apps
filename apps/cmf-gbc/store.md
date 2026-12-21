@@ -15,4 +15,4 @@ Turn the crown for left and right. Tap or hold the arrows on the right for up an
 
 CMF Watch Pro 2 with [patched firmware and App Loader](/firmware) supporting direct display, shared memory, named files and the app message channel. Sound uses the loader's speaker service. Transfers require Web Bluetooth and free watch storage. Individual files can be up to 8 MiB. Use games you have permission to play. ROMs and BIOS files are not included.
 
-This store build uses the SDK for watch access. Frame rate varies by game and may drop during crown-only play.
+On compatible Watch Pro 2 firmware, gameplay keeps the firmware's touch-triggered boost active after you start playing. The boost can expire naturally when you pause or exit. Frame rate varies by game and firmware, and sustained boost can increase battery use.

@@ -1,6 +1,6 @@
 # The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
 name = "Did I Already?"
 summary = "Took meds, fed the cat, locked the door: one tap marks it done today, with the time"
-version = "0.1.0"
+version = "0.1.1"
 author = "rolontloss"
 screenshots = ["shots/no.png", "shots/yes.png", "shots/undo.png"]

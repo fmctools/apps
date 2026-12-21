@@ -4,7 +4,8 @@ time, so later it says "Yes, 8:14 AM" instead of leaving you guessing. Everythin
 done today still shows when you last did it.
 
 Turn the crown to go through the list. Tapping a Yes asks "Undo?" first, so a stray tap can't take it back; tap again
-to undo, or turn the crown to keep it.
+to undo, or turn the crown to keep it. An undo takes back only today's Yes: the day you last did it before that is
+shown again, also after the app was closed in between.
 
 For now the app uses its built-in list: Took meds, Fed the cat, Locked the door and Stove off. Your own list (up to 10
 things) will come from your phone, never typed on the watch, once FMC Companion gets a list editor; the app already

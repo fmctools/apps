@@ -368,7 +368,8 @@ impl Workout {
         }
     }
 
-    /// One `HEART` event: `worn` 0 or `bpm` 0 is no reading. `Some((from, to))` when the zone on screen changes.
+    /// One `HEART` event: `worn` 0 or `bpm` 0 is no reading. `Some((from, to))` when the zone on screen changes,
+    /// which only happens while running: a paused workout shows the reading and leaves the zone alone.
     pub fn heart(&mut self, worn: bool, bpm: u32, now: u32) -> Option<(u8, u8)> {
         if !worn || bpm == 0 {
             self.bpm = None;
@@ -384,6 +385,9 @@ impl Workout {
             self.hr_max = self.hr_max.max(bpm);
         }
         self.bpm = Some((bpm, now));
+        if self.phase != Phase::Running {
+            return None;
+        }
         self.gate.feed(zone(bpm, self.max_hr))
     }
 
@@ -415,6 +419,8 @@ impl Workout {
             self.phase = Phase::Running;
             // the reading before the pause does not stretch over it
             self.bpm = None;
+            // nor does the zone: the first reading sets it without a change, like the first one of the workout
+            self.gate = ZoneGate::default();
         }
     }
 
@@ -609,6 +615,56 @@ mod tests {
         w.end(now);
         assert_eq!(w.phase, Phase::Done);
         assert_eq!(w.active_ms, 21_000);
+    }
+
+    #[test]
+    fn no_zone_change_while_paused_or_from_the_first_reading_after() {
+        let mut w = Workout::start(false, 200, 0);
+        let mut now = 0;
+        for _ in 0..5 {
+            now += 1_000;
+            assert_eq!(w.heart(true, 130, now), None);
+        }
+        assert_eq!(w.gate.shown(), Some(2));
+
+        w.pause(now);
+        for _ in 0..10 {
+            now += 1_000;
+            assert_eq!(w.heart(true, 165, now), None, "paused: zone 4 readings change nothing");
+        }
+        assert_eq!(w.gate.shown(), Some(2));
+        assert_eq!(w.bpm(now), Some(165), "the reading itself is still shown");
+
+        w.resume(now);
+        assert_eq!(w.gate.shown(), None);
+        for _ in 0..10 {
+            now += 1_000;
+            assert_eq!(w.heart(true, 165, now), None, "resumed in zone 4: the new zone is set, not announced");
+        }
+        assert_eq!(w.gate.shown(), Some(4));
+        assert_eq!(w.zone_ms[4], 9_000);
+
+        // a change after the resume is announced as before
+        let mut changes = vec![];
+        for _ in 0..ZONE_HOLD {
+            now += 1_000;
+            changes.extend(w.heart(true, 185, now));
+        }
+        assert_eq!(changes, vec![(4, 5)]);
+    }
+
+    #[test]
+    fn a_change_half_counted_before_a_pause_is_dropped() {
+        let mut w = Workout::start(false, 200, 0);
+        w.heart(true, 130, 1_000);
+        // one reading short of the change to zone 4
+        for i in 1..ZONE_HOLD as u32 {
+            assert_eq!(w.heart(true, 165, 1_000 + 1_000 * i), None);
+        }
+        w.pause(3_000);
+        w.resume(4_000);
+        assert_eq!(w.heart(true, 165, 5_000), None);
+        assert_eq!(w.gate.shown(), Some(4));
     }
 
     #[test]

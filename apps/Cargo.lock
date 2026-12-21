@@ -54,6 +54,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "backtrack"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
 name = "before-i-go"
 version = "0.1.0"
 dependencies = [
@@ -137,6 +145,13 @@ dependencies = [
  "cipher",
  "dbl",
  "digest 0.10.7",
+]
+
+[[package]]
+name = "cmf-doom"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
 ]
 
 [[package]]
@@ -293,6 +308,15 @@ version = "0.3.0"
 source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
 dependencies = [
  "document-store",
+]
+
+[[package]]
+name = "fall-alert"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "companion-rpc",
 ]
 
 [[package]]
@@ -776,6 +800,14 @@ dependencies = [
  "cmf-wp2-app 0.1.0",
  "companion-rpc",
  "wp2-core",
+]
+
+[[package]]
+name = "where-i-parked"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
 ]
 
 [[package]]

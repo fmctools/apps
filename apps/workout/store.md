@@ -6,7 +6,8 @@ Pick **Run outside** or **Indoor** and press the crown to start. Press it again 
 and how long you spent in each zone.
 
 The watch buzzes when you move into another zone: two short pulses going up, one longer pulse going down. A ring
-around the edge shows the zone's color.
+around the edge shows the zone's color. A paused workout does not buzz, and after **Resume** the zone starts from the
+first reading without a buzz.
 
 Zones come from your maximum heart rate, worked out as 220 minus your age. Set your age on the first screen: select
 **Age**, press, turn the crown, press again.

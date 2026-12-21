@@ -30,6 +30,7 @@ unsafe extern "C" {
     fn bank_failed(state: *const u8) -> i32;
     fn boot(state: *mut u8, rom: *mut u8, length: usize, capacity: usize, name: *const u8) -> i32;
     fn advance(state: *mut u8, buttons: u8, render: i32);
+    fn renew_input_boost();
     fn blit(state: *const u8, frame: *mut u16);
 }
 
@@ -329,6 +330,8 @@ fn play(
     // One video period in microseconds, rounded from 70224 / 4194304 s.
     const PERIOD: i32 = 16743;
     let mut last = began;
+    let mut boost_at = began;
+    let mut suspended = false;
     let mut paused = false;
     let mut debt = 0i32;
     let mut shown = 0u32;
@@ -358,12 +361,15 @@ fn play(
                     crown_until = api.now().wrapping_add(110);
                 }
                 PAUSE => {
+                    suspended = true;
                     pending = 0;
                     priming = true;
                     buttons = 0;
                     crown = 0;
                 }
                 RESUME => {
+                    suspended = false;
+                    boost_at = api.now();
                     api.keep_screen_on(true);
                     buffers = [0; 2];
                 }
@@ -371,6 +377,10 @@ fn play(
             }
         }
         let start = api.now();
+        if !suspended && !paused && start.wrapping_sub(boost_at) >= 450 {
+            unsafe { renew_input_boost() };
+            boost_at = start;
+        }
         if paused {
             last = start;
             began = start;
