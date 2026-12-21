@@ -1,0 +1,5 @@
+name = "CMFX Offline Maps"
+summary = "An area of OpenStreetMap saved on the watch: map, search and your position with no phone. CMFX cuts the area."
+version = "1.0.0"
+author = "Inuka Asith"
+screenshots = ["shots/emulator.png"]
