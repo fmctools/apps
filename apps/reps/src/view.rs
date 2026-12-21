@@ -70,7 +70,11 @@ pub fn frame(s: &mut impl Surface, m: &Model, missing: bool) {
             let mut line = Line::default();
             line.s("Set ").n(u32::from(m.sets) + 1);
             font::centre(s, C, 290, line.as_str(), WHITE.rgb565());
-            button(s, END, "End set", BUTTON, WHITE);
+            if m.end_armed.is_some() {
+                button(s, END, "Sure?", ORANGE, BLACK);
+            } else {
+                button(s, END, "End set", BUTTON, WHITE);
+            }
         }
         Screen::Rest => {
             beads(s, m.reps, m.target());
@@ -169,7 +173,7 @@ mod tests {
             for target in [1, 12, MAX_TARGET] {
                 for (screen, reps, sets) in [(Screen::Pick, 0, 0), (Screen::Pick, 0, 4), (Screen::Count, 0, 0), (Screen::Count, target, 9), (Screen::Rest, target / 2, 120), (Screen::Rest, 0, 0)] {
                     for field in [Field::Exercise, Field::Target] {
-                        let mut m = Model::new(&[]);
+                        let mut m = Model::new(&[], None);
                         (m.ex, m.screen, m.reps, m.sets, m.field) = (ex, screen, reps, sets, field);
                         m.targets[ex] = target;
                         out.push((m, false));
@@ -177,9 +181,13 @@ mod tests {
                 }
             }
         }
-        let mut m = Model::new(&[]);
+        let mut m = Model::new(&[], None);
         m.screen = Screen::Count;
         out.push((m, true));
+        let mut m = Model::new(&[], None);
+        m.screen = Screen::Count;
+        m.end_armed = Some(0);
+        out.push((m, false));
         out
     }
 
@@ -203,7 +211,7 @@ mod tests {
 
     #[test]
     fn buttons_are_hit_where_they_are_drawn() {
-        let mut m = Model::new(&[]);
+        let mut m = Model::new(&[], None);
         assert_eq!(hit(&m, C, START.0 + 30), Some(Hit::Start));
         assert_eq!(hit(&m, C, 90), Some(Hit::Exercise));
         assert_eq!(hit(&m, C, 200), Some(Hit::Target));
@@ -220,5 +228,18 @@ mod tests {
         let mut l = Line::default();
         l.s("Set ").n(120).s(" done");
         assert_eq!(l.as_str(), "Set 120 done");
+    }
+
+    #[test]
+    fn a_first_end_tap_shows_sure() {
+        let mut px = vec![0u16; (SIZE * SIZE) as usize];
+        let mut fb = Fb::new(&mut px);
+        let mut m = Model::new(&[], None);
+        m.screen = Screen::Count;
+        frame(&mut fb, &m, false);
+        assert_eq!(fb.at(C - END.1 / 2 + 20, END.0 + BUTTON_H / 2), BUTTON.rgb565());
+        m.end_armed = Some(0);
+        frame(&mut fb, &m, false);
+        assert_eq!(fb.at(C - END.1 / 2 + 20, END.0 + BUTTON_H / 2), ORANGE.rgb565());
     }
 }

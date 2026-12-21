@@ -16,8 +16,9 @@ Temperatures are in °C. To show °F, scroll to the end of the Days page and tap
 watch keeps the choice, and the card by the hour follows it too.
 
 The first time, the watch says "Allow Weather in FMC Companion on your phone": open FMC Companion, Apps, Weather, and
-allow it (the phone then asks for your location). The watch gets the weather and the name of the place, never where
-you are.
+allow it (the phone then asks for your location). To name the place, the watch asks the phone for its position,
+rounded to about 10 km; it keeps only the place's name and the weather. If the phone has no location yet, the watch
+says to open FMC Companion on your phone.
 
 ## Requirements
 

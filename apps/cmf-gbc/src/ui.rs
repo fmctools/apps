@@ -29,16 +29,21 @@ fn pill(f: &mut Fb, x: i32, y: i32, width: i32, height: i32, color: u16) {
 pub fn menu(px: &mut [u16], pause: bool, items: [&str; 4], selected: usize, note: &str) {
     px.fill(INK);
     let mut f = Fb::new(px);
-    if pause {
-        for (i, c) in [0xfaf0, 0xfda7, MINT, 0x74df].iter().enumerate() {
-            f.rect(205 + i as i32 * 15, 38, 11, 11, *c);
-        }
-        label(&mut f, 233, 81, "PAUSED", MINT);
-    } else {
-        label(&mut f, 233, 36, "CMF GBC", MINT);
-        pill(&mut f, 233, 81, 218, 46, SLATE);
-        label(&mut f, 233, 81, "Install QR", WHITE);
-    }
+    label(
+        &mut f,
+        233,
+        36,
+        if pause { "PAUSED" } else { "CMF GBC" },
+        MINT,
+    );
+    pill(&mut f, 233, 81, 218, 46, SLATE);
+    label(
+        &mut f,
+        233,
+        81,
+        if pause { "Settings" } else { "Install QR" },
+        WHITE,
+    );
     for (i, item) in items.iter().enumerate() {
         let y = 146 + i as i32 * 66;
         let active = i == selected;
@@ -46,6 +51,56 @@ pub fn menu(px: &mut [u16], pause: bool, items: [&str; 4], selected: usize, note
         label(&mut f, 233, y, item, if active { INK } else { WHITE });
     }
     label(&mut f, 233, 400, note, WHITE);
+}
+
+pub fn settings(px: &mut [u16], volume: u8, scale: u8, metrics: bool) {
+    px.fill(INK);
+    let mut f = Fb::new(px);
+    let levels = [
+        "Mute", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%",
+    ];
+    label(&mut f, 233, 48, "SETTINGS", MINT);
+    label(&mut f, 174, 95, "Volume", WHITE);
+    label(&mut f, 308, 95, levels[volume as usize], MINT);
+    for (x, symbol) in [(82, "-"), (384, "+")] {
+        pill(&mut f, x, 145, 64, 64, SLATE);
+        label(&mut f, x, 145, symbol, WHITE);
+    }
+    for step in 0..10 {
+        let color = if step < volume { MINT } else { SLATE };
+        f.rect(125 + step as i32 * 22, 134, 18, 22, color);
+    }
+    label(&mut f, 233, 198, "Graphics", WHITE);
+    for (x, option, title) in [(149, 1, "1x"), (317, 2, "2x")] {
+        let (bg, fg) = if scale == option {
+            (MINT, INK)
+        } else {
+            (SLATE, WHITE)
+        };
+        pill(&mut f, x, 247, 156, 54, bg);
+        label(&mut f, x, 247, title, fg);
+    }
+    pill(&mut f, 233, 317, 300, 54, SLATE);
+    label(&mut f, 177, 317, "Metrics", WHITE);
+    let (bg, fg, state) = if metrics {
+        (MINT, INK, "ON")
+    } else {
+        (INK, WHITE, "OFF")
+    };
+    pill(&mut f, 321, 317, 94, 40, bg);
+    label(&mut f, 321, 317, state, fg);
+    pill(&mut f, 233, 388, 202, 58, MINT);
+    label(&mut f, 233, 388, "Done", INK);
+}
+
+pub fn preparing(px: &mut [u16], done: usize, total: usize) {
+    px.fill(INK);
+    let mut f = Fb::new(px);
+    label(&mut f, 233, 156, "CMF GBC", MINT);
+    label(&mut f, 233, 217, "Preparing ROM", WHITE);
+    f.rect(83, 260, 300, 10, SLATE);
+    f.rect(83, 260, (done * 300 / total) as i32, 10, MINT);
+    label(&mut f, 233, 338, "Please wait", WHITE);
 }
 
 pub fn progress(px: &mut [u16], received: usize, total: usize) {
@@ -91,7 +146,7 @@ pub fn controls(px: &mut [u16]) {
     }
 }
 
-// Keep diagnostics in the margins above the playfield during gameplay.
+// Keep diagnostics in the margins above the playfield on the trial build.
 pub fn rates(px: &mut [u16], speed: u32, fps: u32, ms: u32) {
     fn digits(dst: &mut [u8], mut value: u32) {
         for digit in dst.iter_mut().rev() {

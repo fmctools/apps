@@ -1,19 +1,54 @@
-Control up to ten Home Assistant entities from the wrist: lights, switches, fans, plugs, anything that turns on and off. The Android companion lists every entity in your Home Assistant; you pick each control's kind, short watch name and section, and the watch shows them grouped and centered.
+Control up to ten Home Assistant entities from your watch: lights, switches, fans, plugs, anything that turns on and
+off. FMC Companion on your phone carries each request to Home Assistant, so there is no other phone app to install.
 
-- **Stock cards**, one per control, with the icon in the watch face's accent color while it is on.
-- **Tap a card to turn it on or off.** A light comes back at its last brightness.
-- **Dimmers have a brightness slider in their card**: drag left or right, the level is sent when you let go. A long press opens the full-screen dimmer page, where the crown sets the level once it stops turning.
-- **The newest command wins**: commands go out one at a time, in order, and a tap made while one is running replaces anything still waiting.
-- **Choose a Material icon for each control** in the Android app, or leave it on Auto to match the control name.
-- **Up to five favorites** live on the page next to the watch face and the widget card; everything else stays in the Apps row.
-- **Inactive** appears when Home Assistant has no data for a device (it lost power): the row greys out instead of failing, and comes back when the device does.
+- One card per entity, grouped by area. The icon fills with the watch face's accent color while the entity is on.
+- Tap a card to turn it on or off. A light comes back at its last brightness.
+- A light that dims has a brightness slider in its card: drag it left or right, and the level is sent when you let
+  go. A long press opens a full-screen slider, where the crown works too.
+- Commands go out one at a time, in the order you make them. A tap made while one is running replaces anything still
+  waiting.
+- Up to five favorites sit on the page next to the watch face and on the widget card.
+- An entity Home Assistant has no data for (a lamp without power, say) shows as Inactive until it comes back.
 
-The phone is the only Home Assistant client: it sends commands over the encrypted app channel and reports the confirmed state, including changes made from other apps.
+## Setup
+
+1. In Home Assistant, give the entities you want on the watch the label `watch`, up to ten. Give up to five of them
+   the label `watch_fav` too, for the page and the widget card. Names come from the entity names, sections from
+   their areas.
+2. In Home Assistant, open your profile, then Security, and create a long-lived access token. It must belong to an
+   administrator: the watch reads its entities through a template, and only administrators can run one.
+3. In FMC Companion, open Watch, then Apps, then Home Assistant. Enter the address you open Home Assistant at, which
+   must start with `https://`, turn on Allow requests, paste the token and tap Test.
+4. Open Home Assistant on the watch.
+
+## Settings
+
+- **Home Assistant address** (`ha.url`, https address, up to 200 characters): the address you open Home Assistant at,
+  starting with https://.
+
+## What the watch says
+
+- **Set up in FMC Companion**: no address is saved on the phone.
+- **Address needs https://**: the saved address doesn't start with https://. The phone only makes https requests.
+- **Address too long**: the saved address is over 200 characters.
+- **Allow on phone**: FMC Companion is asking you to allow requests to your Home Assistant address.
+- **Turned off on phone**: requests to that address are turned off on the app's page in FMC Companion.
+- **Phone not answering**: the phone is out of range or asleep, or FMC Companion isn't running.
+- **Can't reach Home Assistant**: the phone has no network, or Home Assistant didn't answer within 6 seconds.
+- **Check the token**: Home Assistant refused the token, or it doesn't belong to an administrator.
+- **Home Assistant error**: Home Assistant answered with an error.
+- **No entity labeled watch**: no entity has the label `watch` yet.
+
+Entity ids, names, areas, states and the address go to the watch over Bluetooth, where anyone nearby with the pairing
+secret could read them. The token stays on your phone.
 
 ## Requirements
 
-- FMC patched firmware/App Loader with channel key K support (2026-11-13 or later). The optional page and widget need firmware stub v4+ and a loader from 2026-11-15 or later.
-- The Home Assistant companion app v0.3.0 or later on the same phone as Nothing X: <https://github.com/krtkygpta/ha-remote/releases>. It connects to the watch's existing bonded BLE identity without rebinding and sends commands through the encrypted app channel.
-- A Home Assistant instance configured in the companion app.
+Companion: FMC Companion
 
-The BLE app channel is readable by any nearby BLE client that can obtain the pairing secret. Do not send credentials or personal data over it. The app protocol carries slot indexes, short labels, states and generic error codes only.
+- [FMC Companion](https://github.com/fmctools/companion) for iPhone. The Android version can't save the address
+  yet.
+- The [patched firmware](/firmware) and an [App Loader](/firmware) from 2026-11-13 or later; the page and the widget
+  card need one from 2026-11-15 or later.
+- Home Assistant reachable from your phone at an `https://` address, such as one from Home Assistant Cloud or your
+  own reverse proxy.

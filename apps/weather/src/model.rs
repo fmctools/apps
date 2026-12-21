@@ -45,6 +45,9 @@ pub enum Status {
     Ask,
     Denied,
     Unavailable,
+    /// No weather, and the phone had no location either: FMC Companion has to be opened to get one (an iPhone
+    /// gets no fresh fix for it in the background).
+    NoPlace,
 }
 
 /// What a message changed.
@@ -125,6 +128,8 @@ pub struct Model {
     /// Wall minutes of the answer `data` is.
     at: i32,
     place: rpc::Text,
+    /// `location` answered UNAVAILABLE in this run: the phone has no fix.
+    no_fix: bool,
     /// `location` answered in this run, with a place or a refusal.
     located: bool,
     /// Ask with hours; off once the phone called that a bad request.
@@ -302,6 +307,7 @@ impl Model {
             at: 0,
             place: rpc::Text::EMPTY,
             located: false,
+            no_fix: false,
             with_hours: true,
             weather: rpc::Call::new(60_000),
             location: rpc::Call::new(60_000),
@@ -317,6 +323,15 @@ impl Model {
             self.location.now(now);
         }
         if self.unit_unsent && !self.unit.open() {
+            self.unit.now(now);
+        }
+    }
+
+    /// The app opened: everything is asked, and the unit is told to the phone again even if it stored it before, so
+    /// a phone whose store was reset cannot draw the card in the other unit.
+    pub fn opened(&mut self, now: u32) {
+        self.ask_now(now);
+        if !self.unit.open() {
             self.unit.now(now);
         }
     }
@@ -373,7 +388,17 @@ impl Model {
                 self.location.after(now, ASK_AGAIN_MS);
                 return Got::Nothing;
             }
-            // denied, no fix: the weather shows without a place
+            // no fix on the phone: asked again at the next start or RESUME; with no weather either, say why
+            rpc::Got::Status(rpc::UNAVAILABLE) => {
+                self.no_fix = true;
+                self.location.stop();
+                if self.status == Status::Unavailable {
+                    self.status = Status::NoPlace;
+                    return Got::Changed;
+                }
+                return Got::Nothing;
+            }
+            // denied: the weather shows without a place
             rpc::Got::Status(_) => {
                 self.located = true;
                 self.location.stop();
@@ -381,6 +406,7 @@ impl Model {
             }
             rpc::Got::Record { record, .. } => {
                 self.located = true;
+                self.no_fix = false;
                 self.location.stop();
                 let Some(l) = rpc::Location::decode(record) else { return Got::Nothing };
                 self.place = l.place;
@@ -392,8 +418,8 @@ impl Model {
             // stored: no more to send, and the blob says so
             rpc::Got::Status(rpc::OK) => {
                 self.unit.stop();
-                self.unit_unsent = false;
-                return Got::Stored;
+                // the blob changes only the first time; a resend at start that was stored already writes nothing
+                return if core::mem::take(&mut self.unit_unsent) { Got::Stored } else { Got::Nothing };
             }
             // refused (quota, an old companion): the next start tries again
             _ => {
@@ -413,6 +439,7 @@ impl Model {
                 self.status = match s {
                     rpc::ASK => Status::Ask,
                     rpc::DENIED => Status::Denied,
+                    rpc::UNAVAILABLE if self.no_fix => Status::NoPlace,
                     _ => Status::Unavailable, // OK without records too
                 };
                 self.weather.after(now, if self.status == Status::Ask { ASK_AGAIN_MS } else { PERIOD_MS });

@@ -110,7 +110,13 @@ mod device {
                     }
                 }
                 TOUCH_DOWN if !paused => {
-                    let Some((date, minute)) = now_local(api) else { continue };
+                    let Some((date, minute)) = now_local(api) else {
+                        // nothing to mark the time with: say so instead of ignoring the tap
+                        day = Date::NONE;
+                        motor.play(TICK);
+                        draw(api, &m, day);
+                        continue;
+                    };
                     day = date;
                     match m.tap(date, minute) {
                         Tap::Done => {

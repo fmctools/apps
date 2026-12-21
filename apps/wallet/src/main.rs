@@ -35,6 +35,16 @@ fn encode(card: &card::Card, sym: &mut symbol::Symbol, scratch: &mut symbol::Sym
     if ok { view::place(sym) } else { None }
 }
 
+/// After a sync: a card that can't be drawn on this screen is dropped and reported, not shown as a blank page.
+#[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
+fn check(sync: &mut phone::Sync, sym: &mut symbol::Symbol, scratch: &mut symbol::Symbol) {
+    for place in 0..card::CARDS {
+        if sync.wallet().at(place).is_some_and(|c| encode(c, sym, scratch).is_none()) {
+            sync.refuse(place, card::Problem::Draw);
+        }
+    }
+}
+
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::card::{BLOB, Wallet};
@@ -50,6 +60,8 @@ mod device {
     const AWAKE_MS: u32 = 60_000;
     /// A finger that moves this far sideways is a swipe, not a tap.
     const SWIPE: i16 = 60;
+    /// FMC Companion's word that the cards on the phone changed: sync now.
+    const CHANGED: &[u8] = b"w1s";
 
     static mut SYM: Symbol = Symbol::new();
     static mut SCRATCH: Symbol = Symbol::new();
@@ -86,7 +98,7 @@ mod device {
                     self.api.keep_screen_on(true);
                 }
                 None => {
-                    view::sync(&mut s, self.wallet.len(), pages, self.sync.state);
+                    view::sync(&mut s, self.wallet.len(), pages, self.sync.state, self.sync.problems());
                     self.rest();
                 }
             }
@@ -107,11 +119,23 @@ mod device {
             true
         }
 
+        fn on_sync_page(&self) -> bool {
+            self.page == self.wallet.len()
+        }
+
+        /// The new cards; the sync page when they changed or one couldn't be read, so the watch says what happened.
         fn synced(&mut self) {
-            self.wallet.clone_from(self.sync.wallet());
-            let blob = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
-            self.api.save(self.wallet.save(blob));
-            self.page = self.wallet.len();
+            crate::check(self.sync, self.sym, self.scratch);
+            self.api.send(&self.sync.report());
+            let changed = *self.wallet != *self.sync.wallet();
+            if changed {
+                self.wallet.clone_from(self.sync.wallet());
+                let blob = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+                self.api.save(self.wallet.save(blob));
+            }
+            if changed || self.sync.problems().iter().any(Option::is_some) {
+                self.page = self.wallet.len();
+            }
         }
     }
 
@@ -134,6 +158,7 @@ mod device {
         api.swipe_back(false);
         api.touch_moves(true);
         api.status_bar(false);
+        app.sync.start(api.now());
         app.draw();
         let mut message = [0u8; MSG_MAX];
         let (mut down, mut last) = (None::<(i16, i16)>, (0i16, 0i16));
@@ -156,11 +181,15 @@ mod device {
             let mut redraw = false;
             let was = app.sync.state;
             while let Some(m) = api.recv(&mut message) {
-                if app.sync.take(m, api.now()) == Step::Done {
+                if m == CHANGED {
+                    app.sync.start(api.now());
+                    redraw |= app.on_sync_page();
+                } else if app.sync.take(m, api.now()) == Step::Done {
                     app.synced();
+                    redraw = true;
                 }
             }
-            redraw |= app.sync.state != was;
+            redraw |= app.sync.state != was && app.on_sync_page();
             let Some(e) = event else {
                 if redraw && !paused {
                     app.draw();
@@ -199,7 +228,7 @@ mod device {
                                 return 0;
                             }
                             redraw |= app.turn(-1);
-                        } else if app.page == app.wallet.len() && app.sync.state != State::Busy {
+                        } else if app.on_sync_page() && app.sync.state != State::Busy {
                             let (bx, by, bw, bh) = view::BUTTON_BOX;
                             if (bx..bx + bw).contains(&i32::from(x0)) && (by..by + bh).contains(&i32::from(y0)) {
                                 app.sync.start(api.now());
@@ -225,6 +254,49 @@ mod device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_that_does_not_draw_is_reported() {
+        let (mut sym, mut scratch) = (symbol::Symbol::new(), symbol::Symbol::new());
+        let mut sync = phone::Sync::new();
+        sync.start(0);
+        // a whole sync through the companion's replies is in phone.rs; here only the check after it
+        let mut ids = 0u8;
+        for place in 0..card::CARDS {
+            let q = loop {
+                if let Some(q) = sync.due(0) {
+                    break q;
+                }
+                ids += 1;
+                assert!(ids < 50);
+            };
+            let value: &[u8] = match place {
+                0 => b"qr|Gym|@K7Q2M9X4T1B8ZP",
+                1 => &[b"code128|Long|".as_slice(), &[b'A'; 80]].concat(),
+                _ => b"delete",
+            };
+            let total = 2u8;
+            let head = [b'R', b'1', b'A', q[3], 0, 0, total, value.len() as u8, 0];
+            sync.take(&head, 0);
+            let body = [&[b'R', b'1', b'A', q[3], 0, 1, total][..], value].concat();
+            sync.take(&body, 0);
+        }
+        assert_eq!(sync.state, phone::State::Done);
+        check(&mut sync, &mut sym, &mut scratch);
+        assert_eq!(sync.wallet().len(), 1);
+        assert_eq!(sync.problems()[1], Some(card::Problem::Draw));
+    }
+
+    /// The phone checks a Code 128 card with the same limits (FMC Companion's WireKit `WalletTests`).
+    #[test]
+    fn code128_longest_that_draws() {
+        let (mut sym, mut scratch) = (symbol::Symbol::new(), symbol::Symbol::new());
+        let mut draws = |b: u8, n: usize| {
+            encode(&card::Card::new(symbol::Kind::Code128, b"C", &vec![b; n]).unwrap(), &mut sym, &mut scratch).is_some()
+        };
+        assert!(draws(b'A', 35) && !draws(b'A', 36));
+        assert!(draws(b'7', 68) && !draws(b'7', 69));
+    }
 
     #[test]
     fn every_format_draws_at_the_longest() {
@@ -295,5 +367,14 @@ mod screens {
             let _ = writeln!(manifest, "{name}\t{kind:?}\t{}\t{hex}", place.m);
         }
         std::fs::write(dir.join("manifest.tsv"), manifest).unwrap();
+        // the last page after a sync that couldn't read two values: for the eye, not the decoder
+        let mut problems = [None; card::CARDS];
+        problems[0] = Some(card::Problem::Type);
+        problems[2] = Some(card::Problem::Draw);
+        let mut px = vec![0u16; (SIZE * SIZE) as usize];
+        view::sync(&mut Fb::new(&mut px), 1, 2, phone::State::Done, &problems);
+        let mut pgm = format!("P5 {SIZE} {SIZE} 255\n").into_bytes();
+        pgm.extend(px.iter().map(|&p| (((p >> 5) & 0x3F) * 255 / 63) as u8));
+        std::fs::write(dir.join("sync-problems.pgm"), pgm).unwrap();
     }
 }
