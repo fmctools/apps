@@ -1,7 +1,0 @@
-name = "Twemoji"
-summary = "Colour emoji for the stock notifications, from Twemoji (519 emoji)"
-version = "16.0.1"
-author = "Twitter, Inc. and other Twemoji contributors"
-licence = "Graphics CC-BY 4.0 (Twemoji 16.0.1). Attribution: Twemoji by Twitter, Inc. and other contributors, https://github.com/jdecked/twemoji"
-glyphs = 525  # index entries: 519 emoji, the stand-in U+1F53E and 5 skin tones (added by the packer)
-stub = 15

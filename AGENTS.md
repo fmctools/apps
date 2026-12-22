@@ -59,8 +59,6 @@ app also gets its own row at the top of the stock app list (stub 21), and the wa
 
 Motion: `Api::accelerometer(true)` on both watches, `Api::gyroscope(true)` on the Watch 3 Pro only, then `MOTION`
 events and `Api::motion()` (SDK `docs/abi-1.4.md`, "Motion"; the loader with motion, not yet in the simulator).
-Stub 15 lets the owner install an emoji pack for notifications; `emoji_read` reads that pack when one is installed
-(SDK `docs/emoji.md`).
 
 Watch faces: `crates/face-kit` composes a dial row by row (shapes, big digits, curved labels, the digit roll of figOS), each
 pixel written once, so a full redraw doesn't flicker. Its `bake-type` turns an open font into the app's digits and labels.
