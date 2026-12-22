@@ -17,8 +17,9 @@ off. FMC Companion on your phone carries each request to Home Assistant, so ther
    their areas.
 2. In Home Assistant, open your profile, then Security, and create a long-lived access token. It must belong to an
    administrator: the watch reads its entities through a template, and only administrators can run one.
-3. In FMC Companion, open Watch, then Apps, then Home Assistant. Enter the address you open Home Assistant at, which
-   must start with `https://`, turn on Allow requests, paste the token and tap Test.
+3. In FMC Companion, open Watch, then Apps, then Home Assistant, then Settings. Enter the address you open Home
+   Assistant at, which must start with `https://`, paste the token and tap Save. Then go back and allow requests to
+   that address.
 4. Open Home Assistant on the watch.
 
 ## Settings
@@ -46,8 +47,8 @@ secret could read them. The token stays on your phone.
 
 Companion: FMC Companion
 
-- [FMC Companion](https://github.com/fmctools/companion) for iPhone. The Android version can't save the address
-  yet.
+- [FMC Companion](https://github.com/fmctools/companion) for iPhone or Android, a version that shows Settings on this
+  app's page.
 - The [patched firmware](/firmware) and an [App Loader](/firmware) from 2026-11-13 or later; the page and the widget
   card need one from 2026-11-15 or later.
 - Home Assistant reachable from your phone at an `https://` address, such as one from Home Assistant Cloud or your

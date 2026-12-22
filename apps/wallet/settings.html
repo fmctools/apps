@@ -1,0 +1,127 @@
+<title>Wallet</title>
+<style>
+  body { margin: 16px }
+  form, #cards, fieldset, label { display: grid; gap: 16px }
+  fieldset { gap: 12px; margin: 0; padding: 12px; border: 1px solid #8888; border-radius: 16px; min-width: 0; counter-increment: card }
+  legend::before { content: "Card " counter(card) }
+  label { gap: 6px; font-size: 15px }
+  input, select, button { font: inherit; box-sizing: border-box; width: 100%; min-height: 46px; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  select { appearance: none; color: FieldText; background: Field no-repeat right 14px center url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E") }
+  button { border: 0; background: #0068d6; color: #fff }
+  button[type=button] { background: #8883; color: inherit }
+  button:disabled { opacity: .5 }
+  .row { display: flex; gap: 12px }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+</style>
+<form id="form">
+  <div id="cards"></div>
+  <button id="add" type="button" disabled>Add card</button>
+  <button id="save" disabled>Save</button>
+  <output id="note"></output>
+  <p>Up to 8 cards. Type or paste what the code holds, exactly as a scanner reads it.</p>
+  <p>The cards go to the watch over Bluetooth at every sync, where someone nearby could read them. Leave out what you
+    would not show a stranger.</p>
+</form>
+<template id="card">
+  <fieldset>
+    <legend></legend>
+    <label>Title <input name="title"></label>
+    <label>Type
+      <select name="type">
+        <option value="" disabled selected>Choose</option>
+        <option value="qr">QR code</option>
+        <option value="code128">Code 128 (barcode)</option>
+        <option value="pdf417">PDF417</option>
+      </select>
+    </label>
+    <label>Code <input name="code" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false"></label>
+    <div class="row">
+      <button type="button" name="up">Move up</button>
+      <button type="button" name="remove">Remove</button>
+    </div>
+  </fieldset>
+</template>
+<script>
+  // The watch's rules are in src/card.rs: keys card1 to card8, "type|title|code", split at the first two "|".
+  const CARDS = 8, TITLE = 24, DATA = 400
+  const ALIAS = { QR: "qr", 128: "code128", pdf: "pdf417" }
+  const WHY = {
+    invalid: "Your phone can't store this card: its code holds characters it doesn't take.",
+    token: "That looks like a token, not a card.",
+    full: "This app's storage on the phone is full.",
+  }
+  const bytes = s => new TextEncoder().encode(s).length
+
+  // The symbols src/code128.rs makes of `t`, start and check included. src/layout.rs fits 37 on the screen.
+  const symbols = t => {
+    const digits = i => /^\d*/.exec(t.slice(i))[0].length
+    let n = 1, i = 0, c = digits(0) >= 4 && digits(0) % 2 == 0
+    while (i < t.length) {
+      const run = digits(i)
+      if (c && run >= 2) { n++; i += 2; continue }
+      if (c) { n++; c = false }
+      if (run >= (i + run == t.length ? 4 : 6)) {
+        if (run % 2) { n++; i++ }
+        n++; c = true
+        continue
+      }
+      n++; i++
+    }
+    return n + 1
+  }
+
+  const addCard = (type, title, code) => {
+    const f = card.content.cloneNode(true).firstElementChild
+    const [t, k, c] = ["title", "type", "code"].map(n => f.querySelector(`[name=${n}]`))
+    t.value = title; k.value = type; c.value = code
+    f.querySelector("[name=up]").onclick = () => f.previousElementSibling?.before(f)
+    f.querySelector("[name=remove]").onclick = () => { f.remove(); add.disabled = false }
+    cards.append(f)
+    add.disabled = cards.children.length >= CARDS
+    return t
+  }
+  add.onclick = () => addCard("", "", "").focus()
+
+  const load = async () => {
+    const values = []
+    for (let i = 1; i <= CARDS; i++) values.push(await fmc.get("card" + i))
+    cards.replaceChildren()
+    add.disabled = false
+    let unread = 0
+    for (const v of values) {
+      if (!v || v == "delete") continue
+      const m = /^(qr|QR|code128|128|pdf417|pdf)\|([^|]*)\|(.+)$/s.exec(v)
+      // not a card to the watch: shown whole in Code, to be fixed or removed here
+      if (!m) unread++
+      m ? addCard(ALIAS[m[1]] ?? m[1], m[2].trim(), m[3]) : addCard("", "", v)
+    }
+    save.disabled = false
+    return unread
+  }
+
+  const value = (f, i) => {
+    const fail = (name, why) => { f.querySelector(`[name=${name}]`).focus(); throw new Error(`Card ${i + 1}: ${why}`) }
+    const [title, type, code] = ["title", "type", "code"].map(n => f.querySelector(`[name=${n}]`).value)
+    if (title.includes("|")) fail("title", "a title can't have “|” in it.")
+    if (bytes(title.trim()) > TITLE) fail("title", `the title is too long. At most ${TITLE} English letters or ${TITLE / 2} Cyrillic ones.`)
+    if (!type) fail("type", "choose the type of its code.")
+    if (!code) fail("code", "enter what the code holds.")
+    if (/\p{Cc}/u.test(title + code)) fail("code", "line breaks and other control characters can't be stored.")
+    if (bytes(code) > DATA) fail("code", `the code is too long. At most ${DATA} characters.`)
+    if (type == "code128" && !/^[ -~]+$/.test(code)) fail("code", "Code 128 takes only English letters, digits and signs.")
+    if (type == "code128" && symbols(code) > 37) fail("code", "too long for a barcode on the watch: up to 35 letters or 68 digits.")
+    return `${type}|${title.trim()}|${code}`
+  }
+
+  form.onsubmit = async e => {
+    e.preventDefault()
+    try {
+      const values = [...cards.children].map(value)
+      for (let i = 0; i < CARDS; i++) await fmc.set("card" + (i + 1), values[i] ?? "")
+      note.textContent = "Saved. The watch gets the cards when Wallet opens, or when you tap Sync on its last page."
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+  }
+  load().then(
+    n => { if (n) note.textContent = "The watch can't read a card here. Choose its type, or remove it, then save." },
+    e => note.textContent = WHY[e.message] ?? e.message)
+</script>
