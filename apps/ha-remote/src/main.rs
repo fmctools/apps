@@ -167,6 +167,10 @@ mod device {
         }
         let mut rx = [0u8; MSG_MAX];
         while let Some(msg) = api.recv(&mut rx) {
+            if companion_rpc::changed(msg) {
+                br.changed(api.now());
+                continue;
+            }
             match br.reply(msg, api.now(), m) {
                 Effect::Ignored | Effect::Heartbeat | Effect::Ack(_) => {}
                 Effect::Linked => {

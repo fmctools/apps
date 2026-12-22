@@ -6,19 +6,26 @@
   input, button { font: inherit; box-sizing: border-box; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
   button { border: 0; background: #0068d6; color: #fff }
   button:disabled { opacity: .5 }
+  button[type=submit] { background: #8883; color: inherit }
+  details[open] summary { margin-bottom: 12px }
   p { margin: 0; font-size: 15px; opacity: .75 }
 </style>
 <form id="form" novalidate>
   <label>Address
     <input id="url" type="url" placeholder="https://ha.example.net" autocapitalize="off" autocorrect="off" spellcheck="false">
   </label>
-  <label>Access token
-    <input id="token" type="password" autocomplete="off">
-  </label>
-  <button id="save" disabled>Save</button>
+  <button id="signin" type="button" disabled>Sign in</button>
+  <details id="byhand">
+    <summary>Use an access token</summary>
+    <label>Access token
+      <input id="token" type="password" autocomplete="off">
+    </label>
+    <p>A long-lived access token: in Home Assistant, open your profile, then Security.</p>
+  </details>
+  <button id="save" type="submit" disabled>Save</button>
   <output id="note"></output>
-  <p>The token is a long-lived access token of an administrator: in Home Assistant, open your profile, then Security.
-    It stays on your phone. The address goes to the watch over Bluetooth, where someone nearby could read it.</p>
+  <p>The user has to be an administrator. The sign-in and the token stay on your phone. The address goes to the watch
+    over Bluetooth, where someone nearby could read it.</p>
 </form>
 <script>
   // The watch's rules are in src/bridge.rs: https://, at most URL_MAX bytes, no path (it adds /api/... itself).
@@ -27,6 +34,8 @@
     invalid: "Your phone can't store this. Check the address and the token.",
     token: "That looks like a token. Put it in Access token.",
     full: "This app's storage on the phone is full.",
+    denied: "Not allowed. You can allow requests to your Home Assistant on this app's page.",
+    failed: "No answer from Home Assistant. Check the address.",
   }
   const parse = text => { try { return new URL(text) } catch { return null } }
   const hasToken = async host => (await fmc.headers(host)).some(n => n.toLowerCase() == "authorization")
@@ -40,12 +49,35 @@
     return u
   }
 
+  // What the watch asks for (src/bridge.rs) needs an administrator: say it here, not on the watch.
+  const check = async u => {
+    const r = await fmc.request("POST", u.origin + "/api/template", JSON.stringify({ template: "{{ 1 }}" }))
+    if (r.status == 200) return "Connected."
+    if (r.status == 401 || r.status == 403) return "Home Assistant refused. Sign in as an administrator."
+    return `Home Assistant answered ${r.status}. Check the address.`
+  }
+
   const load = async () => {
     url.value = await fmc.get("ha.url") ?? ""
-    save.disabled = false
+    save.disabled = signin.disabled = false
     const host = parse(url.value)?.hostname
     const saved = host && await hasToken(host).catch(() => false)
     token.placeholder = saved ? "Saved" : ""
+    signin.textContent = saved ? "Sign in again" : "Sign in"
+  }
+
+  // An FMC Companion from before fmc.login has the token field only.
+  if (!fmc.login) { signin.hidden = true; byhand.open = true }
+
+  signin.onclick = async () => {
+    signin.disabled = true
+    try {
+      const u = address(url.value.trim())
+      await fmc.set("ha.url", u.origin)
+      await fmc.login(u.hostname, { authorize: u.origin + "/auth/authorize", token: u.origin + "/auth/token", client: "https://fmc.tools/" })
+      note.textContent = await check(u)
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+    await load()
   }
 
   form.onsubmit = async e => {
@@ -65,7 +97,8 @@
       if (secret) await fmc.setHeader(u.hostname, "Authorization", "Bearer " + secret)
       token.value = ""
       await load()
-      note.textContent = await hasToken(u.hostname)
+      const saved = await hasToken(u.hostname)
+      note.textContent = saved && fmc.request ? await check(u) : saved
         ? `Saved. Now go back, allow requests to ${u.hostname}, and open Home Assistant on the watch again.`
         : `Saved. ${u.hostname} has no access token yet.`
     } catch (e) { note.textContent = WHY[e.message] ?? e.message }

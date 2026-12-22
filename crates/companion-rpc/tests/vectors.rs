@@ -469,3 +469,9 @@ fn jobs() {
     }
     assert_eq!(job_delete(6, 2).to_vec(), hex("523151069102"));
 }
+
+#[test]
+fn settings_changed() {
+    assert!(changed(&vectors().get("changed").hex()));
+    assert!(!changed(b"R1A") && !changed(b"R1"));
+}

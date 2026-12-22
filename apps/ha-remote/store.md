@@ -15,12 +15,13 @@ off. FMC Companion on your phone carries each request to Home Assistant, so ther
 1. In Home Assistant, give the entities you want on the watch the label `watch`, up to ten. Give up to five of them
    the label `watch_fav` too, for the page and the widget card. Names come from the entity names, sections from
    their areas.
-2. In Home Assistant, open your profile, then Security, and create a long-lived access token. It must belong to an
+2. In FMC Companion, open Watch, then Apps, then Home Assistant, then Settings. Enter the address you open Home
+   Assistant at, which must start with `https://`, tap Sign in and allow requests to that address. Sign in as an
    administrator: the watch reads its entities through a template, and only administrators can run one.
-3. In FMC Companion, open Watch, then Apps, then Home Assistant, then Settings. Enter the address you open Home
-   Assistant at, which must start with `https://`, paste the token and tap Save. Then go back and allow requests to
-   that address.
-4. Open Home Assistant on the watch.
+3. Open Home Assistant on the watch.
+
+No Sign in button? Your FMC Companion is older. Update it, or make a long-lived access token in Home Assistant (your
+profile, then Security), paste it there and tap Save.
 
 ## Settings
 
@@ -36,12 +37,13 @@ off. FMC Companion on your phone carries each request to Home Assistant, so ther
 - **Turned off on phone**: requests to that address are turned off on the app's page in FMC Companion.
 - **Phone not answering**: the phone is out of range or asleep, or FMC Companion isn't running.
 - **Can't reach Home Assistant**: the phone has no network, or Home Assistant didn't answer within 6 seconds.
-- **Check the token**: Home Assistant refused the token, or it doesn't belong to an administrator.
+- **Check the token**: Home Assistant refused the sign-in or the token, or the user isn't an administrator. Sign in
+  again in Settings.
 - **Home Assistant error**: Home Assistant answered with an error.
 - **No entity labeled watch**: no entity has the label `watch` yet.
 
 Entity ids, names, areas, states and the address go to the watch over Bluetooth, where anyone nearby with the pairing
-secret could read them. The token stays on your phone.
+secret could read them. The sign-in and the token stay on your phone.
 
 ## Requirements
 

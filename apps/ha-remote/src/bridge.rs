@@ -287,6 +287,13 @@ impl Bridge {
         }
     }
 
+    /// The settings changed on the phone: the address again, then the states. An open service call goes first.
+    pub fn changed(&mut self, now: u32) {
+        if !matches!(self.op, Op::Command { .. }) || !self.call.open() {
+            self.begin(Op::Url, now, 0);
+        }
+    }
+
     /// The next message to send, if one is due. When `api.send` refuses it (-11 outbox full), call
     /// [`Bridge::unsend`] and stop for this turn; a silent phone is asked again by the retry timer.
     pub fn poll(&mut self, now: u32, m: &mut Model) -> Option<rpc::Msg> {
@@ -733,6 +740,20 @@ mod tests {
         let (id, _, _) = request(&mut b, AGAIN_MS, &mut m);
         feed(&mut b, http(id, 401, b"401: Unauthorized"), AGAIN_MS, &mut m);
         assert_eq!((m.note, m.connected), (Some(note::TOKEN), false));
+    }
+
+    #[test]
+    fn settings_changed_on_the_phone_are_read_at_once() {
+        let (mut b, mut m) = (Bridge::new(), Model::new());
+        b.url[..18].copy_from_slice(b"https://ha.example");
+        b.url_len = 18;
+        b.start(0, &mut m);
+        request(&mut b, 0, &mut m);
+        b.changed(10);
+        let (id, method, _) = request(&mut b, 10, &mut m);
+        assert_eq!(method, rpc::method::STORAGE_GET);
+        feed(&mut b, stored(id, b"https://new.example"), 10, &mut m);
+        assert_eq!(b.url(), "https://new.example");
     }
 
     /// The phone's answer to `storage.get`: the length, then the value.
