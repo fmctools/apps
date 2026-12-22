@@ -47,12 +47,15 @@ Worked examples: `sdk/examples/hello` (both, smallest), `sdk/examples/herdr-agen
 
 ## 3. Pick the drawing model
 
-`app-guide.md`, "LVGL or `cmf-wp2-ui`?". One or the other per app.
+`app-guide.md`, "LVGL or `cmf-wp2-ui`?". One or the other per app. Default: LVGL.
 
-- **LVGL** (`cmf_wp2_app::lv` + `stock`): lists, buttons, text in stock fonts, crown scrolling. Not in the
-  simulator. Verify with host tests that build every batch and with the emulator.
-- **Canvas** (`cmf-wp2-ui`): custom drawing, animation. Runs in `make sim`. Text in `cmf_wp2_ui::font` (Inter, the
-  system font's family), not the 16 px cell font.
+- **LVGL with native components** (`cmf_wp2_app::lv` + `stock`): almost every app. Lists, settings, counters,
+  timers, forms, detail and confirm screens. Build them in the Storage look, `docs/ui-style.md`: copy the helpers
+  from `apps/storage/src/ui.rs` (`start`, `block`, `label`, `shape`, the row builders) into the app instead of
+  `vibration-lab`'s canvas code. Not in the simulator: verify with host tests that build every batch and with the
+  emulator.
+- **Canvas** (`cmf-wp2-ui`): only when the screen is a drawing (a game, sketching, a map, per-frame animation). Runs
+  in `make sim`. Text in `cmf_wp2_ui::font` (Inter, the system font's family), not the 16 px cell font.
 
 The look is always the stock one: `stock::font`, `stock::theme`, the `stock` colours, the system font. Text has to fit
 the round 466×466 panel (`app-guide.md` section 2, Screen table) and stay clear of the loader's status bar at the top.
@@ -83,7 +86,9 @@ make sim APP=<name>                     # canvas apps; headless: SIM_ARGS='--hea
 make build APP=<name> && make check
 ```
 
-LVGL, widget and page need the emulator (`make emu`, `make run APP=<name> HCI_PORT=…`; README.md). A physical
+LVGL, widget and page need the emulator (`make emu`, `make run APP=<name> HCI_PORT=…`; README.md). Screenshot every
+screen (crown down `r -80`), mask the shots to the circle and compare them with `apps/storage/shots/`
+(`docs/ui-style.md`, section 8). A physical
 watch only with the owner's explicit yes. Go through `app-guide.md` section 7, the checklist, and say in the PR what
 ran where, with a screenshot.
 

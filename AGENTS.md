@@ -21,11 +21,12 @@ installable app") is their manual; nothing below about the `Api` table, LVGL or 
   and the speaker (`audio_*`, "Audio") need the loader of 2026-11-21; the mic (`mic_*`) and the stock emoji
   (`emoji_read`) loader 6; `-22` on an older one. The simulator models files, audio and mic.
 - `.sdk/wp2-apps/docs/storage-inspection.md`: read-only device storage metadata and bounded scans; requires a loader with storage service v1. Probe with `Storage::open`, not the ABI minor. Installed icons use `Batch::installed_app_icon` with `IconSize`. The desktop simulator has no LVGL; verify icon rendering in QEMU. Optional `Storage::volume(partition_index)` reports a verified mounted volume; probe for support and keep partition reservations as the older-loader fallback. `/NAND2:` recording capacity is separate from app storage. This needs the loader containing the mounted-volume query, not a firmware/stub update.
-- `.sdk/wp2-apps/docs/ui-style.md`: how an app screen should look (native components, the Storage look, row and
-  glyph values); `apps/storage` is its reference app.
-- `apps/vibration-lab` (template, canvas), `apps/ui-gallery` (stock LVGL widgets), `apps/sky-hop` (a game): worked
-  examples. More in `.sdk/wp2-apps/sdk/examples` (`hello` and `herdr-agents` have a widget and a page, `face-clock`
-  is a watch face with AOD).
+- `docs/ui-style.md`: how every screen looks and is built (below, "UI"); the SDK's
+  `.sdk/wp2-apps/docs/ui-style.md` is the same text for the SDK repo.
+- `apps/storage` (the reference look, LVGL), `apps/ui-gallery` (stock LVGL widgets), `apps/vibration-lab` (the
+  `make new` template, canvas), `apps/sky-hop` (a game, canvas): worked examples. More in
+  `.sdk/wp2-apps/sdk/examples` (`hello` and `herdr-agents` have a widget and a page, `face-clock` is a
+  watch face with AOD).
 
 **The SDK moves faster than the pin.** The owner publishes new loaders and stubs often, and the pinned docs only know
 what existed at `WP2_APPS_REV`. Before telling anyone the watch can't do something, look at what is newer:
@@ -36,7 +37,14 @@ git -C .sdk/wp2-apps fetch --quiet origin && git -C .sdk/wp2-apps log --oneline 
 
 If a newer commit has it, say so and move the pin first (skill `sdk-update`).
 
-LVGL apps use the system font and the stock look (`cmf_wp2_app::stock`), never LVGL's defaults or an own palette.
+## UI
+
+**Native components, the Storage look.** Build screens from stock LVGL objects (`cmf_wp2_app::lv` + `stock`:
+`stock::page` with the round scroll bar and the crown, `stock::font` plus `StockFont::F24M`, the `stock` colours)
+in the style of `apps/storage`: full-width 418 px pills, a 44 px glyph built of rounded shapes, a font32M title over
+a grey font24M line. `docs/ui-style.md` has the numbers, the states (on, destructive, cancel) and what to copy from
+where; read it before writing or changing a screen. A canvas (`cmf-wp2-ui` `Surface`) only for screens that are a
+drawing: games, sketching, maps, per-frame animation. Never LVGL's default font or an own palette.
 `app-guide.md`, "Stock components: SDK and ui-gallery", maps each stock component to its SDK call. Rollers: short and
 not infinite (infinite ones draw at 4-6 fps; same section).
 
@@ -44,6 +52,8 @@ Canvas apps (`cmf-wp2-ui`) draw text in `cmf_wp2_ui::font`: Inter Medium 20 px, 
 the app (~10 KiB, any loader, in the simulator too), measured in pixels. The 16 px cell font of `Api::text` and
 `cmf_wp2_ui::text` is for pixel-art looks only. From loader 7 a status bar (the time, GPS bars) sits centred at
 y = 4, about 72 px wide, over every app: keep titles clear of the top ~30 px (`abi-1.4.md`, "Status bar").
+
+## Platform notes
 
 The current SDK also provides `Api::touch_moves`, `TOUCH_MOVE`, `Api::status_bar` and `Api::swipe_back`; probe their return values on older loaders (see `docs/abi-1.4.md`). `accent::Accent::open` probes the optional face-accent service; keep an app palette fallback (see `docs/accent-color.md`). To draw in the user's accent, call `accent::accent_or_stock(api)` once per screen or on `RESUME`: it answers the watch-wide accent setting (Follow face, one of eight colors, or a custom one; loader of 2026-12-18) and falls back to `stock::ACCENT` on any older loader. `Accent::get`/`set`/`set_rgb` read and change the setting (picker apps only; `set_rgb` needs a loader newer than 2026-12-18), `accent::on_accent(rgb)` picks black or white text on an accent fill. WP3 loaders now provide GPS, heart rate and phone media; `Class::Music` remains unsupported there. LVGL bitmap assets can opt into RGB565+alpha using `Batch::set_image_alpha`; use the standard bitmap generator (see `docs/bitmap-assets.md`). These SDK additions do not install a new loader or change firmware.
 

@@ -20,6 +20,8 @@ A review checks:
   nothing loaded from elsewhere. Tokens and passwords go to `fmc.setHeader`, for the host the user typed, never to
   `fmc.set`; the page says that what it saves crosses Bluetooth. Its keys and limits match the watch's parser, and an
   error says what to fix. It was opened in light and dark.
+- **It looks like the watch.** Screens are stock LVGL components in the look of `apps/storage`
+  ([docs/ui-style.md](docs/ui-style.md)); a drawn canvas only where the screen is a drawing (games, sketching, maps).
 - **It was run.** In the emulator or on your own watch; say which in the PR, with a screenshot.
 
 Contributions are MIT-licensed, like the rest of the repository.
