@@ -10,7 +10,7 @@ SDK := .sdk/wp2-apps
 
 # figOS apps (figos/<id>/): built with figOS's tools/wasm (figos_app.h, build.sh, get-wasi-sdk.sh) at this commit of
 # its wp2 branch. Moving it is a PR of its own, as for the SDK.
-FIGOS_REV := 8cb1a57ee5ccb6b91b6f6bcb8cab3e72bec07752
+FIGOS_REV := 3d78fbe047fba47203fa15c740477c4b3ca76510
 FIGOS_GIT := https://github.com/fmctools/figOS
 FIGOS := .sdk/figos
 
