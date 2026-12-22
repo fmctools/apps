@@ -122,7 +122,7 @@ figos/<id>/
   <id>.c        FIG_APP("<id>", "Name", "RRGGBB", "icon"); then the callbacks (figos_app.h)
   store.toml    the listing, as for any app
   store.md      the app page; `## Requirements` says it needs the figOS firmware
-  icon.svg      the store's icon (96x96 viewBox); on the watch figOS draws the manifest's icon
+  icon.svg      the store's icon (96x96 viewBox); on the watch figOS draws FIG_ICON's artwork, else the manifest's icon
 ```
 
 - The id is the folder's name and the store's key: 1–15 lowercase letters, digits, `-` and `_`, and not the name of

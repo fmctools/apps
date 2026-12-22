@@ -9,8 +9,8 @@ WP2_APPS_GIT := https://github.com/cmf-tech-community/cmf-watch-sdk
 SDK := .sdk/wp2-apps
 
 # figOS apps (figos/<id>/): built with figOS's tools/wasm (figos_app.h, build.sh, get-wasi-sdk.sh) at this commit of
-# its wp2 branch. Moving it is a PR of its own, as for the SDK.
-FIGOS_REV := 3d78fbe047fba47203fa15c740477c4b3ca76510
+# its main branch. Moving it is a PR of its own, as for the SDK.
+FIGOS_REV := 84cec7a15d9ca264e559e9c5ad5d2f03729bd1fa
 FIGOS_GIT := https://github.com/fmctools/figOS
 FIGOS := .sdk/figos
 
