@@ -28,8 +28,8 @@ const PERCENT_X: i32 = 26;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum View {
-    /// Both limits (percent, time line) and the line under them.
-    Limits { session: (Option<u8>, Line), weekly: (Option<u8>, Line), status: Line },
+    /// Both limits (percent, time line) and the line under them, in orange when the user has to do something.
+    Limits { session: (Option<u8>, Line), weekly: (Option<u8>, Line), status: Line, alert: bool },
     /// Nothing to show yet: what to do about it.
     Help(&'static str),
 }
@@ -42,7 +42,8 @@ pub fn view(l: &Link, clock: Option<Clock>) -> View {
             State::NoAddress => "Set it up in FMC Companion on your phone",
             State::Ask => "Allow it in FMC Companion on your phone",
             State::Denied => "Turned off in FMC Companion on your phone",
-            State::Refused => "The server refused. Check the token in Settings on your phone",
+            State::Expired => "Sign-in expired. Sign in again in Settings on your phone",
+            State::Refused => "This sign-in can't read usage. Check Settings on your phone",
             State::NotFound => "Nothing at this address. Check it in Settings on your phone",
             State::NotUsage => "No usage there. Check the address in Settings on your phone",
             State::Failed => "Can't load. Trying again soon",
@@ -54,13 +55,15 @@ pub fn view(l: &Link, clock: Option<Clock>) -> View {
         State::NoAddress => "No address",
         State::Ask => "Allow on phone",
         State::Denied => "Off in Companion",
-        State::Refused => "Token refused",
+        State::Expired => "Sign-in expired",
+        State::Refused => "Sign-in refused",
         State::NotFound => "Address not found",
         State::NotUsage => "No usage there",
         State::Failed => "Can't load",
     };
     let status = if note.is_empty() { usage::age(&u, clock) } else { Line::new(format_args!("{note}")) };
-    View::Limits { session: usage::shown(u.five_hour, clock), weekly: usage::shown(u.seven_day, clock), status }
+    let alert = !l.silent() && !matches!(l.state, State::Waiting | State::Ok | State::Failed);
+    View::Limits { session: usage::shown(u.five_hour, clock), weekly: usage::shown(u.seven_day, clock), status, alert }
 }
 
 pub fn fonts(b: &mut Batch) -> Result<(), LvError> {
@@ -132,10 +135,13 @@ pub fn frame(b: &mut Batch, old: Obj, v: &View) -> Result<Obj, LvError> {
     let t = stock::title(b, root, "Claude Usage")?;
     b.align(t, Align::TopMid, 0, stock::TITLE_Y as i16)?;
     match v {
-        View::Limits { session, weekly, status } => {
+        View::Limits { session, weekly, status, alert } => {
             row(b, root, stock::TOP, "Session", session)?;
             row(b, root, stock::TOP + ROW_H + ROW_GAP, "Weekly", weekly)?;
             let l = label(b, root, status.as_str(), true)?;
+            if *alert {
+                b.style(l, Prop::TextColor, 0, RUNNING_OUT)?;
+            }
             b.align(l, Align::TopMid, 0, (stock::TOP + 2 * ROW_H + ROW_GAP + 18) as i16)?;
         }
         View::Help(t) => {
@@ -155,7 +161,7 @@ mod tests {
     use usage::{Usage, Window};
     use wp2_core::lvcmd::{self, Table};
 
-    const STATES: [State; 9] = [State::Waiting, State::Ok, State::NoAddress, State::Ask, State::Denied, State::Refused,
+    const STATES: [State; 10] = [State::Waiting, State::Ok, State::NoAddress, State::Ask, State::Denied, State::Expired, State::Refused,
         State::NotFound, State::NotUsage, State::Failed];
 
     /// Every state after every other one: one batch each, which the loader's own checker takes, and nothing piles up.

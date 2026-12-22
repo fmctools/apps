@@ -1,7 +1,7 @@
 //! The way to the numbers, without `Api`: the address from the app's storage on the phone (`storage.get`), then
 //! `http.get` of it through FMC Companion, every [`PERIOD_MS`] while the app or its page is shown.
 
-use crate::usage::{self, Usage};
+use crate::usage::{self, Clock, Usage};
 use companion_rpc as rpc;
 
 /// The app's storage key on the phone that holds the address (`settings.html`).
@@ -11,14 +11,14 @@ pub const URL_MAX: usize = 123;
 /// The phone's word that the user saved something on the settings page (the companion's docs/miniapp-rpc.md).
 // ponytail: companion_rpc::changed once the crate has it
 const CHANGED: &[u8] = b"R1C";
-/// A gist's raw page is up to 5 minutes old anyway.
+/// Anthropic turns away who asks more often, and a gist's raw page is up to 5 minutes old anyway.
 pub const PERIOD_MS: u32 = 5 * 60_000;
 /// While the phone waits for the user: an address, an "allow".
 const USER_MS: u32 = 10_000;
 /// After an error.
 const RETRY_MS: u32 = 60_000;
-/// The script writes under 200 bytes.
-const BODY_MAX: usize = 512;
+/// The longest body an answer can carry: the head and 31 records.
+const BODY_MAX: usize = 31 * rpc::RECORD_MAX;
 
 /// How the last round ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -31,7 +31,9 @@ pub enum State {
     Ask,
     /// The user said no.
     Denied,
-    /// The server wants a token, or another one: 401, 403.
+    /// The sign-in is over: 401.
+    Expired,
+    /// This sign-in may not read the usage: 403.
     Refused,
     /// Nothing at this address: 404.
     NotFound,
@@ -101,8 +103,15 @@ impl Link {
         self.call.wait(now)
     }
 
-    /// One message from `api.recv`; `true` when it brought new numbers.
-    pub fn reply(&mut self, m: &[u8], now: u32) -> bool {
+    /// Shown again: ask now, unless the last numbers are still good.
+    pub fn resume(&mut self, now: u32) {
+        if self.state != State::Ok || self.silent() {
+            self.refresh(now);
+        }
+    }
+
+    /// One message from `api.recv`, at `clock`; `true` when it brought new numbers.
+    pub fn reply(&mut self, m: &[u8], now: u32, clock: Option<Clock>) -> bool {
         if m == CHANGED {
             self.refresh(now);
             return false;
@@ -126,13 +135,15 @@ impl Link {
                     }
                     State::NoAddress
                 } else {
-                    self.take_usage()
+                    self.take_usage(clock)
                 }
             }
         };
         self.state = state;
         self.call.after(now, match state {
-            State::Ok => PERIOD_MS,
+            // the last one: the server itself said no, "too many requests" (429) say
+            State::Ok | State::Expired | State::Refused => PERIOD_MS,
+            State::Failed if self.head.is_some() => PERIOD_MS,
             State::NoAddress | State::Ask | State::Denied => USER_MS,
             _ => RETRY_MS,
         });
@@ -175,16 +186,17 @@ impl Link {
         true
     }
 
-    fn take_usage(&mut self) -> State {
+    fn take_usage(&mut self, clock: Option<Clock>) -> State {
         match self.head {
-            Some((_, 200)) => match self.whole().and_then(usage::parse) {
+            Some((_, 200)) => match self.whole().and_then(|b| usage::parse(b, clock)) {
                 Some(u) => {
                     self.usage = Some(u);
                     State::Ok
                 }
                 None => State::NotUsage,
             },
-            Some((_, 401 | 403)) => State::Refused,
+            Some((_, 401)) => State::Expired,
+            Some((_, 403)) => State::Refused,
             Some((_, 404)) => State::NotFound,
             _ => State::Failed,
         }
@@ -230,7 +242,7 @@ mod tests {
         let (id, method, args) = asked(l, now);
         assert_eq!((method, &args[..]), (rpc::method::STORAGE_GET, URL_KEY.as_bytes()));
         for m in stored(id, URL) {
-            assert!(!l.reply(&m, now));
+            assert!(!l.reply(&m, now, None));
         }
         let (id, method, args) = asked(l, now);
         assert_eq!((method, &args[..]), (rpc::method::HTTP_GET, URL));
@@ -245,8 +257,8 @@ mod tests {
         let mut ms = http(id, 200, BODY);
         ms.reverse(); // any order
         let (last, rest) = ms.split_last().unwrap();
-        assert!(rest.iter().all(|m| !l.reply(m, 0)));
-        assert!(l.reply(last, 0));
+        assert!(rest.iter().all(|m| !l.reply(m, 0, None)));
+        assert!(l.reply(last, 0, None));
         assert_eq!((l.state, l.usage.unwrap().five_hour.unwrap().used), (State::Ok, 42));
         // the next one after a while, without asking for the address
         assert!(l.poll(PERIOD_MS - 1).is_none());
@@ -255,25 +267,47 @@ mod tests {
 
     #[test]
     fn every_other_end_keeps_the_last_numbers() {
-        let old = usage::parse(BODY);
-        let ends: [(Vec<Vec<u8>>, State); 7] = [
-            (answer(2, rpc::ASK, &[], &[]), State::Ask),
-            (answer(2, rpc::DENIED, &[], &[]), State::Denied),
-            (answer(2, rpc::UNAVAILABLE, &[], &[]), State::Failed),
-            (http(2, 401, b"no"), State::Refused),
-            (http(2, 404, b"404: Not Found"), State::NotFound),
-            (http(2, 200, b"<html>"), State::NotUsage),
-            (http(2, 200, &[b' '; 2048]), State::NotUsage),
+        let old = usage::parse(BODY, None);
+        let ends: [(Vec<Vec<u8>>, State, u32); 9] = [
+            (answer(2, rpc::ASK, &[], &[]), State::Ask, USER_MS),
+            (answer(2, rpc::DENIED, &[], &[]), State::Denied, USER_MS),
+            (answer(2, rpc::UNAVAILABLE, &[], &[]), State::Failed, RETRY_MS),
+            (http(2, 401, b"no"), State::Expired, PERIOD_MS),
+            (http(2, 403, b"no"), State::Refused, PERIOD_MS),
+            (http(2, 429, b"{}"), State::Failed, PERIOD_MS),
+            (http(2, 404, b"404: Not Found"), State::NotFound, RETRY_MS),
+            (http(2, 200, b"<html>"), State::NotUsage, RETRY_MS),
+            (http(2, 200, &[b' '; BODY_MAX]), State::NotUsage, RETRY_MS),
         ];
-        for (ms, state) in ends {
+        for (ms, state, wait) in ends {
             let mut l = Link::new(old);
             l.refresh(0);
             assert_eq!(to_web(&mut l, 0), 2);
-            assert!(ms.iter().all(|m| !l.reply(m, 0)));
+            assert!(ms.iter().all(|m| !l.reply(m, 0, None)));
             assert_eq!((l.state, l.usage), (state, old));
             // the address is read again before the next try
-            assert_eq!(asked(&mut l, RETRY_MS).1, rpc::method::STORAGE_GET);
+            assert!(l.poll(wait - 1).is_none());
+            assert_eq!(asked(&mut l, wait).1, rpc::method::STORAGE_GET);
         }
+    }
+
+    #[test]
+    fn good_numbers_last_a_while() {
+        let mut l = Link::new(None);
+        l.refresh(0);
+        let id = to_web(&mut l, 0);
+        assert_eq!(http(id, 200, BODY).iter().filter(|m| l.reply(m, 0, None)).count(), 1);
+        l.resume(1_000);
+        assert!(l.poll(PERIOD_MS - 1).is_none());
+        l.resume(PERIOD_MS + 1);
+        let (id, method, _) = asked(&mut l, PERIOD_MS + 1);
+        assert_eq!(method, rpc::method::HTTP_GET);
+        for m in http(id, 401, b"no") {
+            l.reply(&m, PERIOD_MS + 1, None);
+        }
+        // a new token may be there by now
+        l.resume(PERIOD_MS + 2);
+        assert_eq!(asked(&mut l, PERIOD_MS + 2).1, rpc::method::STORAGE_GET);
     }
 
     #[test]
@@ -283,10 +317,10 @@ mod tests {
             l.refresh(0);
             let (id, ..) = asked(&mut l, 0);
             let ms = if v.is_empty() { std::vec![std::vec![b'R', b'1', b'A', id, rpc::OK, 0, 0]] } else { stored(id, v) };
-            assert!(ms.iter().all(|m| !l.reply(m, 0)));
+            assert!(ms.iter().all(|m| !l.reply(m, 0, None)));
             assert_eq!(l.state, State::NoAddress);
             // the settings changed: at once
-            assert!(!l.reply(CHANGED, 5));
+            assert!(!l.reply(CHANGED, 5, None));
             to_web(&mut l, 5);
         }
     }

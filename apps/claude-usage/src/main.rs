@@ -1,9 +1,8 @@
 //! claude-usage: how much of the Claude plan's limits is used, on the wrist and on the page next to the watch face.
 //!
-//! Claude Code hands its limits to the status line on the computer. `claude-usage.sh` there puts them at an address of
-//! the user's (a secret gist), and the watch reads that through FMC Companion's `http.get` (`link.rs`): at start, on
-//! `RESUME` and every 5 minutes while it's shown. The last numbers are kept in storage. A tap on a
-//! limit asks again, BUTTON exits.
+//! The phone asks Anthropic with the user's sign-in, which stays there (`settings.html`), through FMC Companion's
+//! `http.get` (`link.rs`): at start and every 5 minutes while it's shown. Or it reads a gist `claude-usage.sh` fills. The
+//! last numbers are kept in storage. A tap on a limit asks again, BUTTON exits.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
@@ -46,7 +45,11 @@ mod device {
         }
         let mut blob = [0u8; BLOB];
         let n = api.load(&mut blob);
-        let mut link = Link::new(usage::load(&blob[..n.clamp(0, BLOB as i32) as usize]));
+        // 2 KiB of body: not on the 8 KiB stack
+        static mut LINK: Link = Link::new(None);
+        // SAFETY: `main` runs once per load of the image, on one thread, and this is the only reference.
+        let link = unsafe { &mut *core::ptr::addr_of_mut!(LINK) };
+        link.usage = usage::load(&blob[..n.clamp(0, BLOB as i32) as usize]);
         link.refresh(api.now());
         let mut shown = None;
         let mut root = ROOT;
@@ -57,7 +60,7 @@ mod device {
                 if let Some(req) = link.poll(api.now()) {
                     api.send(&req); // -107 with no phone, -11 outbox full: the retry timer asks again
                 }
-                let v = screen::view(&link, clock(api));
+                let v = screen::view(link, clock(api));
                 if shown != Some(v) {
                     match screen::frame(&mut b, root, &v).and_then(|r| b.submit(&lv).map(|_| r)) {
                         Ok(r) => root = r,
@@ -69,10 +72,11 @@ mod device {
             let e = api.event(if paused { u32::MAX } else { link.wait(api.now()).min(TICK_MS) });
             // every turn: the inbox holds 4 messages
             while let Some(r) = api.recv(&mut msg) {
-                if link.reply(r, api.now()) {
+                if link.reply(r, api.now(), clock(api)) {
                     // NAND: only for numbers that differ
                     let new = link.usage.map(|u| usage::save(&u));
-                    if let Some(b) = new.filter(|b| *b != blob) {
+                    // but for `at`: it's new every time
+                    if let Some(b) = new.filter(|b| b[7..] != blob[7..]) {
                         blob = b;
                         api.save(&blob); // on change: the app can end without notice
                     }
@@ -84,7 +88,7 @@ mod device {
                 PAUSE => paused = true,
                 RESUME => {
                     paused = false;
-                    link.refresh(api.now());
+                    link.resume(api.now());
                 }
                 LV if !paused && e.y == CLICKED => link.refresh(api.now()),
                 _ => {}

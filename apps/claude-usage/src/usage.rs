@@ -1,7 +1,8 @@
-//! What the computer publishes and what the screen says about it, without `Api`. The body is the status line's
-//! `rate_limits` with the time it was seen, see `claude-usage.sh`:
+//! What the server answers and what the screen says about it, without `Api`. Two bodies, Anthropic's own (nobody has
+//! promised it stays like this) and the one `claude-usage.sh` puts in a gist, with the time it was seen:
 //!
 //! ```json
+//! {"five_hour":{"utilization":42.0,"resets_at":"2025-12-22T13:40:00.123456+00:00"},"seven_day":{...},...}
 //! {"at":1766400000,"five_hour":{"used_percentage":42.5,"resets_at":1766410800},"seven_day":{...}}
 //! ```
 //!
@@ -51,7 +52,7 @@ pub struct Window {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Usage {
-    /// Unix seconds the computer saw these numbers.
+    /// Unix seconds these numbers are from; 0: not known.
     pub at: u32,
     pub five_hour: Option<Window>,
     pub seven_day: Option<Window>,
@@ -77,11 +78,44 @@ fn number(b: &[u8], key: &str) -> Option<u32> {
 fn window(b: &[u8], key: &str) -> Option<Window> {
     let v = after(b, key)?.strip_prefix(b"{")?;
     let v = &v[..=v.iter().position(|&c| c == b'}')?];
-    Some(Window { used: number(v, "used_percentage")?.min(100) as u8, resets: number(v, "resets_at")? })
+    let used = number(v, "used_percentage").or_else(|| number(v, "utilization"))?.min(100) as u8;
+    let resets = match after(v, "resets_at")? {
+        [b'"', t @ ..] => iso(t)?,
+        [b'n', b'u', b'l', b'l', ..] => 0, // nothing used yet: it's over
+        _ => number(v, "resets_at")?,
+    };
+    Some(Window { used, resets })
 }
 
-pub fn parse(b: &[u8]) -> Option<Usage> {
-    let u = Usage { at: number(b, "at")?, five_hour: window(b, "five_hour"), seven_day: window(b, "seven_day") };
+/// Unix seconds of `2025-12-22T13:40:00.123456+00:00"`, to the nearest minute: the server's seconds wobble around it.
+fn iso(b: &[u8]) -> Option<u32> {
+    let t = &b[..b.iter().position(|&c| c == b'"')?];
+    let n = |at: usize, len: usize| {
+        t.get(at..at + len)?.iter().try_fold(0u32, |a, c| c.is_ascii_digit().then(|| a * 10 + (c - b'0') as u32))
+    };
+    let offset = match t {
+        [.., b'Z'] => 0,
+        [.., s @ (b'+' | b'-'), _, _, b':', _, _] => {
+            let m = (n(t.len() - 5, 2)? * 60 + n(t.len() - 2, 2)?) as i32;
+            if *s == b'-' { -m } else { m }
+        }
+        _ => return None,
+    };
+    let (m, d) = (n(5, 2)?, n(8, 2)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let c = Clock::new(n(0, 4)? as i32, m, d, n(11, 2)?, n(14, 2)?, offset)?;
+    u32::try_from(c.unix + if n(17, 2)? >= 30 { 60 } else { 0 }).ok()
+}
+
+/// The numbers in `b`, seen now unless it says when.
+pub fn parse(b: &[u8], now: Option<Clock>) -> Option<Usage> {
+    let at = match after(b, "at") {
+        Some(_) => number(b, "at")?,
+        None => now.map_or(0, |c| c.unix as u32),
+    };
+    let u = Usage { at, five_hour: window(b, "five_hour"), seven_day: window(b, "seven_day") };
     (u.five_hour.is_some() || u.seven_day.is_some()).then_some(u)
 }
 
@@ -124,7 +158,7 @@ pub fn shown(w: Option<Window>, clock: Option<Clock>) -> (Option<u8>, Line) {
 
 /// How old the numbers are.
 pub fn age(u: &Usage, clock: Option<Clock>) -> Line {
-    let Some(c) = clock else { return Line::new(format_args!("")) };
+    let Some(c) = clock.filter(|_| u.at != 0) else { return Line::new(format_args!("")) };
     match (c.unix - u.at as i64) / 60 {
         ..1 => Line::new(format_args!("Updated just now")), // the computer's clock may be ahead
         m @ 1..60 => Line::new(format_args!("Updated {m}m ago")),
@@ -160,34 +194,50 @@ mod tests {
     use super::*;
 
     const BODY: &[u8] = br#"{"at":1766400000,"five_hour":{"used_percentage":42.9,"resets_at":1766410800},"seven_day":{"used_percentage":18,"resets_at":1766700000}}"#;
+    const API: &[u8] = br#"{"five_hour":{"utilization":42.0,"resets_at":"2025-12-22T13:39:59.943648+00:00"},"seven_day":{"utilization":18.0,"resets_at":"2025-12-25T22:00:00.1+00:00"},"seven_day_opus":null,"limits":[{"group":"session","percent":42}]}"#;
     // 2025-12-22 10:40 UTC, 13:40 at +3
     const NOW: Clock = Clock { unix: 1_766_400_000 };
 
     #[test]
     fn reads_what_the_script_writes() {
-        let u = parse(BODY).unwrap();
+        let u = parse(BODY, None).unwrap();
         assert_eq!(u.at, 1_766_400_000);
         assert_eq!(u.five_hour, Some(Window { used: 42, resets: 1_766_410_800 }));
         assert_eq!(u.seven_day, Some(Window { used: 18, resets: 1_766_700_000 }));
         // spaces and another order, as a formatter leaves it; one window only
-        let u = parse(b"{\n \"seven_day\" : { \"resets_at\": 5, \"used_percentage\": 100.0 },\n \"at\" : 7 }").unwrap();
+        let u = parse(b"{\n \"seven_day\" : { \"resets_at\": 5, \"used_percentage\": 100.0 },\n \"at\" : 7 }", None).unwrap();
         assert_eq!((u.at, u.five_hour, u.seven_day), (7, None, Some(Window { used: 100, resets: 5 })));
+    }
+
+    #[test]
+    fn reads_what_anthropic_answers() {
+        assert_eq!(parse(API, Some(NOW)), Some(Usage { at: 1_766_400_000, ..parse(BODY, None).unwrap() }));
+        assert_eq!(parse(API, None).unwrap().at, 0);
+        assert_eq!(age(&parse(API, None).unwrap(), Some(NOW)).as_str(), "");
+        let fresh = parse(br#"{"five_hour":{"utilization":0.0,"resets_at":null},"seven_day":null}"#, None).unwrap();
+        assert_eq!((fresh.five_hour, fresh.seven_day), (Some(Window { used: 0, resets: 0 }), None));
+        for (t, unix) in [("2025-12-22T10:40:29Z", Some(1_766_400_000)), ("2025-12-22T13:40:00+03:00", Some(1_766_400_000)),
+            ("2025-12-22T05:40:00-05:00", Some(1_766_400_000)), ("2025-12-22T10:40:00", None), ("2025-13-22T10:40:00Z", None),
+            ("1969-12-22T10:40:00Z", None), ("Z", None), ("+00:00", None), ("", None)] {
+            assert_eq!(iso(std::format!("{t}\"").as_bytes()), unix, "{t}");
+        }
+        assert_eq!(iso(b"2025-12-22T10:40:00Z"), None); // cut off
     }
 
     #[test]
     fn anything_else_is_none() {
         for cut in 0..BODY.len() {
             // a cut body gives nothing, or the windows that came whole
-            if let Some(u) = parse(&BODY[..cut]) {
-                assert_eq!(u.five_hour, parse(BODY).unwrap().five_hour);
+            if let Some(u) = parse(&BODY[..cut], None) {
+                assert_eq!(u.five_hour, parse(BODY, None).unwrap().five_hour);
             }
         }
         for b in [&b""[..], b"{}", b"<html>", b"{\"at\":1}", b"{\"at\":1,\"five_hour\":null}",
             b"{\"at\":1,\"five_hour\":{\"used_percentage\":-4,\"resets_at\":1}}",
             b"{\"at\":99999999999,\"five_hour\":{\"used_percentage\":4,\"resets_at\":1}}"] {
-            assert_eq!(parse(b), None);
+            assert_eq!(parse(b, None), None);
         }
-        assert_eq!(parse(b"{\"at\":1,\"five_hour\":{\"used_percentage\":250,\"resets_at\":1}}").unwrap().five_hour.unwrap().used, 100);
+        assert_eq!(parse(b"{\"at\":1,\"five_hour\":{\"used_percentage\":250,\"resets_at\":1}}", None).unwrap().five_hour.unwrap().used, 100);
     }
 
     #[test]
@@ -199,7 +249,7 @@ mod tests {
 
     #[test]
     fn times_and_a_window_that_is_over() {
-        let u = parse(BODY).unwrap();
+        let u = parse(BODY, None).unwrap();
         let of = |w, c| { let (p, l) = shown(w, c); (p, std::string::String::from(l.as_str())) };
         assert_eq!(of(u.five_hour, Some(NOW)), (Some(42), "Resets in 3h 0m".into()));
         assert_eq!(of(u.seven_day, Some(NOW)), (Some(18), "Resets in 3d 11h".into()));
@@ -215,7 +265,7 @@ mod tests {
 
     #[test]
     fn the_cache_comes_back() {
-        let u = parse(BODY).unwrap();
+        let u = parse(BODY, None).unwrap();
         assert_eq!(load(&save(&u)), Some(u));
         let half = Usage { seven_day: None, ..u };
         assert_eq!(load(&save(&half)), Some(half));
