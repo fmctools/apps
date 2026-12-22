@@ -1,0 +1,5 @@
+name = "Dictate"
+summary = "Dictate, browse and continue notes in your phone folder"
+version = "0.4.1"
+author = "CMF Tech Community"
+screenshots = ["shots/home.png", "shots/selected.png", "shots/recording.png", "shots/result.png", "shots/history.png"]
