@@ -19,6 +19,9 @@
 
 #![no_std]
 
+mod audio;
+pub use audio::*;
+
 /// A channel message, either way.
 pub const MSG_MAX: usize = 128;
 /// One reply record.
@@ -58,6 +61,7 @@ pub mod method {
     pub const WEATHER: u8 = 0x30;
     pub const HTTP_GET: u8 = 0x40;
     pub const HTTP_REQUEST: u8 = 0x41;
+    pub const AUDIO_TRANSCRIBE: u8 = 0x42;
     pub const NOTIFICATIONS: u8 = 0x50;
     pub const NOTIFY: u8 = 0x51;
     pub const STORAGE_GET: u8 = 0x60;
@@ -116,7 +120,10 @@ pub struct Text {
 }
 
 impl Text {
-    pub const EMPTY: Text = Text { buf: [0; TEXT_MAX], len: 0 };
+    pub const EMPTY: Text = Text {
+        buf: [0; TEXT_MAX],
+        len: 0,
+    };
 
     /// `b` cut with [`utf8_cut`].
     pub fn new(b: &[u8]) -> Text {
@@ -161,7 +168,10 @@ pub struct Msg {
 impl Msg {
     /// `"R1Q" id method` and the pieces of the args; `None` if they don't fit.
     fn build(id: u8, method: u8, args: &[&[u8]]) -> Option<Msg> {
-        let mut m = Msg { buf: [0; MSG_MAX], len: 5 };
+        let mut m = Msg {
+            buf: [0; MSG_MAX],
+            len: 5,
+        };
         m.buf[..5].copy_from_slice(&[b'R', b'1', b'Q', id, method]);
         for a in args {
             let at = m.len as usize;
@@ -173,7 +183,10 @@ impl Msg {
 
     /// For args that always fit.
     fn small(id: u8, method: u8, args: &[u8]) -> Msg {
-        Msg::build(id, method, &[args]).unwrap_or(Msg { buf: [0; MSG_MAX], len: 0 })
+        Msg::build(id, method, &[args]).unwrap_or(Msg {
+            buf: [0; MSG_MAX],
+            len: 0,
+        })
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -254,12 +267,23 @@ pub fn notify(id: u8, flags: u8, title: &str, body: &str) -> Option<Msg> {
     if title.len() > TEXT_MAX {
         return None;
     }
-    Msg::build(id, method::NOTIFY, &[&[flags, title.len() as u8], title.as_bytes(), body.as_bytes()])
+    Msg::build(
+        id,
+        method::NOTIFY,
+        &[
+            &[flags, title.len() as u8],
+            title.as_bytes(),
+            body.as_bytes(),
+        ],
+    )
 }
 
 /// A `storage.*` key: 1-16 bytes of `A-Z a-z 0-9 . _ -`.
 pub fn storage_key_ok(key: &[u8]) -> bool {
-    (1..=16).contains(&key.len()) && key.iter().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(c))
+    (1..=16).contains(&key.len())
+        && key
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(c))
 }
 
 /// `storage.get`: `OK` with no records for a key with no value, else `length:u16` then the value in chunks.
@@ -326,12 +350,22 @@ pub fn parts(id: u8, method: u8, payload: &[u8]) -> Option<Parts<'_>> {
         return None;
     }
     let total = payload.len().div_ceil(CHUNK_MAX).max(1) as u8;
-    Some(Parts { id, method, payload, index: 0, total })
+    Some(Parts {
+        id,
+        method,
+        payload,
+        index: 0,
+        total,
+    })
 }
 
 /// `method ‖ url_len ‖ url ‖ body` into `out`; its length.
 fn http_payload(out: &mut [u8], method: u8, url: &str, body: &[u8]) -> Option<usize> {
-    if method > http::DELETE || url.len() > 255 || !url.starts_with("https://") || (method == http::GET && !body.is_empty()) {
+    if method > http::DELETE
+        || url.len() > 255
+        || !url.starts_with("https://")
+        || (method == http::GET && !body.is_empty())
+    {
         return None;
     }
     let n = 2 + url.len() + body.len();
@@ -344,13 +378,24 @@ fn http_payload(out: &mut [u8], method: u8, url: &str, body: &[u8]) -> Option<us
 }
 
 /// `http.request`: any [`http`] method with a body; the payload is joined in `out`. Same reply as `http.get`.
-pub fn http_request<'a>(id: u8, method: u8, url: &str, body: &[u8], out: &'a mut [u8; JOINED_MAX]) -> Option<Parts<'a>> {
+pub fn http_request<'a>(
+    id: u8,
+    method: u8,
+    url: &str,
+    body: &[u8],
+    out: &'a mut [u8; JOINED_MAX],
+) -> Option<Parts<'a>> {
     let n = http_payload(out, method, url, body)?;
     parts(id, method::HTTP_REQUEST, &out[..n])
 }
 
 /// `storage.put`: replaces the key's value (up to 1088 − key length bytes) in the app's store on the phone.
-pub fn storage_put<'a>(id: u8, key: &str, value: &[u8], out: &'a mut [u8; JOINED_MAX]) -> Option<Parts<'a>> {
+pub fn storage_put<'a>(
+    id: u8,
+    key: &str,
+    value: &[u8],
+    out: &'a mut [u8; JOINED_MAX],
+) -> Option<Parts<'a>> {
     let k = key.as_bytes();
     let n = 1 + k.len() + value.len();
     if !storage_key_ok(k) || n > JOINED_MAX {
@@ -365,9 +410,20 @@ pub fn storage_put<'a>(id: u8, key: &str, value: &[u8], out: &'a mut [u8; JOINED
 /// What a background job asks the phone, as the request of the same name would.
 #[derive(Clone, Copy, Debug)]
 pub enum Job<'a> {
-    Web { method: u8, url: &'a str, body: &'a [u8] },
-    Weather { days: u8, hours: u8 },
-    Calendar { from_day: i8, days: u8, limit: u8 },
+    Web {
+        method: u8,
+        url: &'a str,
+        body: &'a [u8],
+    },
+    Weather {
+        days: u8,
+        hours: u8,
+    },
+    Calendar {
+        from_day: i8,
+        days: u8,
+        limit: u8,
+    },
 }
 
 /// `job.set` targets: the widget card (web jobs only) and the blob the app reads at start.
@@ -376,7 +432,14 @@ pub const JOB_BLOB: u8 = 1;
 
 /// `job.set`: job `job` (0-3) runs every `minutes` (15-1440) while the app is closed and the phone `PUSH`es its
 /// result into `target`. Needs stub 8 on the watch; an older stub drops the result.
-pub fn job_set<'a>(id: u8, job: u8, minutes: u16, what: Job<'_>, target: u8, out: &'a mut [u8; JOINED_MAX]) -> Option<Parts<'a>> {
+pub fn job_set<'a>(
+    id: u8,
+    job: u8,
+    minutes: u16,
+    what: Job<'_>,
+    target: u8,
+    out: &'a mut [u8; JOINED_MAX],
+) -> Option<Parts<'a>> {
     let web = matches!(what, Job::Web { .. });
     if job > 3 || target > JOB_BLOB || (target == JOB_WIDGET && !web) {
         return None;
@@ -395,7 +458,11 @@ pub fn job_set<'a>(id: u8, job: u8, minutes: u16, what: Job<'_>, target: u8, out
             out[6] = hours.min(24);
             if hours == 0 { 6 } else { 7 }
         }
-        Job::Calendar { from_day, days, limit } => {
+        Job::Calendar {
+            from_day,
+            days,
+            limit,
+        } => {
             out[3] = 2;
             out[5..8].copy_from_slice(&[from_day as u8, days, limit]);
             8
@@ -420,9 +487,13 @@ pub struct Reply<'a> {
 /// A reply, or `None` for anything else on the channel (the app's own messages, requests, short messages).
 pub fn reply(m: &[u8]) -> Option<Reply<'_>> {
     match m {
-        [b'R', b'1', b'A', id, status, index, total, record @ ..] => {
-            Some(Reply { id: *id, status: *status, index: *index, total: *total, record })
-        }
+        [b'R', b'1', b'A', id, status, index, total, record @ ..] => Some(Reply {
+            id: *id,
+            status: *status,
+            index: *index,
+            total: *total,
+            record,
+        }),
         _ => None,
     }
 }
@@ -435,7 +506,12 @@ pub enum Got<'a> {
     /// The whole answer without records: `OK` with an empty result, or an error status.
     Status(u8),
     /// Record `index` of `total` (any order, each once); `last` when every one has come.
-    Record { index: u8, total: u8, record: &'a [u8], last: bool },
+    Record {
+        index: u8,
+        total: u8,
+        record: &'a [u8],
+        last: bool,
+    },
 }
 
 /// First retry when the phone does not answer; it doubles up to the call's longest wait.
@@ -462,7 +538,16 @@ fn reached(now: u32, at: u32) -> bool {
 impl Call {
     /// Nothing scheduled; retries back off up to `longest` ms.
     pub const fn new(longest: u32) -> Call {
-        Call { id: 0, open: false, silent: false, next: None, backoff: RETRY_MS, longest, total: 0, got: 0 }
+        Call {
+            id: 0,
+            open: false,
+            silent: false,
+            next: None,
+            backoff: RETRY_MS,
+            longest,
+            total: 0,
+            got: 0,
+        }
     }
 
     /// Ask at once, with a fresh back-off (start, `RESUME`, something to send).
@@ -504,7 +589,8 @@ impl Call {
 
     /// Ms until [`Call::due`] has something to do, `u32::MAX` for never.
     pub fn wait(&self, now: u32) -> u32 {
-        self.next.map_or(u32::MAX, |at| (at.wrapping_sub(now) as i32).max(0) as u32)
+        self.next
+            .map_or(u32::MAX, |at| (at.wrapping_sub(now) as i32).max(0) as u32)
     }
 
     /// The last request went unanswered; cleared by the next answer.
@@ -520,7 +606,9 @@ impl Call {
     /// One message from `api.recv`. On [`Got::Status`] or the last [`Got::Record`] the call is answered and
     /// nothing is scheduled: [`Call::after`] or [`Call::stop`] next. Answers of more than 32 records are dropped.
     pub fn take<'a>(&mut self, m: &'a [u8]) -> Got<'a> {
-        let Some(r) = reply(m) else { return Got::Nothing };
+        let Some(r) = reply(m) else {
+            return Got::Nothing;
+        };
         if !self.open || r.id != self.id {
             return Got::Nothing;
         }
@@ -529,7 +617,11 @@ impl Call {
             return Got::Status(r.status);
         }
         let bit = 1u32.checked_shl(r.index as u32).unwrap_or(0);
-        if r.index >= r.total || r.total > 32 || (self.got != 0 && r.total != self.total) || self.got & bit != 0 {
+        if r.index >= r.total
+            || r.total > 32
+            || (self.got != 0 && r.total != self.total)
+            || self.got & bit != 0
+        {
             return Got::Nothing;
         }
         self.total = r.total;
@@ -538,7 +630,12 @@ impl Call {
         if last {
             self.answered();
         }
-        Got::Record { index: r.index, total: r.total, record: r.record, last }
+        Got::Record {
+            index: r.index,
+            total: r.total,
+            record: r.record,
+            last,
+        }
     }
 
     fn answered(&mut self) {
@@ -740,7 +837,12 @@ impl Location {
 
     pub fn decode(r: &[u8]) -> Option<Location> {
         let mut r = Rd(r);
-        Some(Location { lat: r.u16()? as i16, lon: r.u16()? as i16, age: r.u16()?, place: Text::new(r.0) })
+        Some(Location {
+            lat: r.u16()? as i16,
+            lon: r.u16()? as i16,
+            age: r.u16()?,
+            place: Text::new(r.0),
+        })
     }
 }
 
@@ -757,9 +859,21 @@ pub struct Hour {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Weather {
     /// `temp` 0.1 °C, `code` WMO, `wind` m/s, `humidity` %, `age` minutes since fetched (≤ 255).
-    Now { temp: i16, code: u8, wind: u8, humidity: u8, age: u8 },
+    Now {
+        temp: i16,
+        code: u8,
+        wind: u8,
+        humidity: u8,
+        age: u8,
+    },
     /// `day` 0 = today, `min`/`max` °C, `precip` probability %.
-    Day { day: i8, min: i8, max: i8, code: u8, precip: u8 },
+    Day {
+        day: i8,
+        min: i8,
+        max: i8,
+        code: u8,
+        precip: u8,
+    },
     /// `n` (≤ 24) consecutive hours from `hour`, the local hour (0-23) that contains now: read them with `hour(i)`.
     Hours { hour: u8, n: u8, data: [u8; 72] },
 }
@@ -768,14 +882,30 @@ impl Weather {
     pub fn decode(r: &[u8]) -> Option<Weather> {
         let mut r = Rd(r);
         match r.u8()? {
-            0 => Some(Weather::Now { temp: r.u16()? as i16, code: r.u8()?, wind: r.u8()?, humidity: r.u8()?, age: r.u8()? }),
-            1 => Some(Weather::Day { day: r.u8()? as i8, min: r.u8()? as i8, max: r.u8()? as i8, code: r.u8()?, precip: r.u8()? }),
+            0 => Some(Weather::Now {
+                temp: r.u16()? as i16,
+                code: r.u8()?,
+                wind: r.u8()?,
+                humidity: r.u8()?,
+                age: r.u8()?,
+            }),
+            1 => Some(Weather::Day {
+                day: r.u8()? as i8,
+                min: r.u8()? as i8,
+                max: r.u8()? as i8,
+                code: r.u8()?,
+                precip: r.u8()?,
+            }),
             2 => {
                 let hour = r.u8()?;
                 let n = (r.0.len() / 3).min(24); // a cut entry is dropped
                 let mut data = [0; 72];
                 data[..n * 3].copy_from_slice(&r.0[..n * 3]);
-                Some(Weather::Hours { hour, n: n as u8, data })
+                Some(Weather::Hours {
+                    hour,
+                    n: n as u8,
+                    data,
+                })
             }
             _ => None,
         }
@@ -786,7 +916,12 @@ impl Weather {
         match self {
             Weather::Hours { n, data, .. } if i < *n as usize => {
                 let e = &data[i * 3..];
-                Some(Hour { temp: e[0] as i8, code: e[1], precip: e[2] & 0x7F, night: e[2] & 0x80 != 0 })
+                Some(Hour {
+                    temp: e[0] as i8,
+                    code: e[1],
+                    precip: e[2] & 0x7F,
+                    night: e[2] & 0x80 != 0,
+                })
             }
             _ => None,
         }
@@ -803,7 +938,10 @@ pub struct HttpHead {
 impl HttpHead {
     pub fn decode(r: &[u8]) -> Option<HttpHead> {
         let mut r = Rd(r);
-        Some(HttpHead { code: r.u16()?, length: r.u16()? })
+        Some(HttpHead {
+            code: r.u16()?,
+            length: r.u16()?,
+        })
     }
 }
 
@@ -828,7 +966,12 @@ pub struct Notification {
 impl Notification {
     pub fn decode(r: &[u8]) -> Option<Notification> {
         let mut r = Rd(r);
-        Some(Notification { age: r.u16()?, flags: r.u8()?, app: r.text()?, text: Text::new(r.0) })
+        Some(Notification {
+            age: r.u16()?,
+            flags: r.u8()?,
+            app: r.text()?,
+            text: Text::new(r.0),
+        })
     }
 }
 
@@ -844,7 +987,10 @@ pub struct Battery {
 impl Battery {
     pub fn decode(r: &[u8]) -> Option<Battery> {
         let mut r = Rd(r);
-        Some(Battery { level: r.u8()?, plugged: r.u8()? & 1 != 0 })
+        Some(Battery {
+            level: r.u8()?,
+            plugged: r.u8()? & 1 != 0,
+        })
     }
 }
 
@@ -899,10 +1045,24 @@ mod tests {
         assert_eq!(c.due(0, &mut ids), Some(1));
         assert_eq!(c.take(&msg(0, OK, 0, 0, &[])), Got::Nothing); // older id
         assert_eq!(c.take(b"hi"), Got::Nothing);
-        assert!(matches!(c.take(&msg(1, OK, 1, 2, &[7, 0])), Got::Record { index: 1, last: false, .. }));
+        assert!(matches!(
+            c.take(&msg(1, OK, 1, 2, &[7, 0])),
+            Got::Record {
+                index: 1,
+                last: false,
+                ..
+            }
+        ));
         assert_eq!(c.take(&msg(1, OK, 1, 2, &[7, 0])), Got::Nothing); // a repeat
         assert_eq!(c.take(&msg(1, OK, 2, 2, &[7, 0])), Got::Nothing); // index past total
-        assert!(matches!(c.take(&msg(1, OK, 0, 2, &[7, 0])), Got::Record { index: 0, last: true, .. }));
+        assert!(matches!(
+            c.take(&msg(1, OK, 0, 2, &[7, 0])),
+            Got::Record {
+                index: 0,
+                last: true,
+                ..
+            }
+        ));
         assert!(!c.open() && c.wait(5) == u32::MAX);
         assert_eq!(c.take(&msg(1, OK, 0, 0, &[])), Got::Nothing); // answered already
     }
@@ -938,10 +1098,32 @@ mod tests {
         assert!(http_request(1, http::GET, "https://e.com", b"x", &mut out).is_none());
         assert!(http_request(1, 5, "https://e.com", b"", &mut out).is_none());
         assert!(http_request(1, http::GET, "http://e.com", b"", &mut out).is_none());
-        assert!(storage_put(1, "k", &[0; JOINED_MAX - 2], &mut out).is_some_and(|p| p.total() == 9));
+        assert!(
+            storage_put(1, "k", &[0; JOINED_MAX - 2], &mut out).is_some_and(|p| p.total() == 9)
+        );
         assert!(storage_put(1, "k", &[0; JOINED_MAX - 1], &mut out).is_none());
-        assert!(job_set(1, 0, 30, Job::Weather { days: 3, hours: 0 }, JOB_WIDGET, &mut out).is_none());
-        assert!(job_set(1, 4, 30, Job::Weather { days: 3, hours: 0 }, JOB_BLOB, &mut out).is_none());
+        assert!(
+            job_set(
+                1,
+                0,
+                30,
+                Job::Weather { days: 3, hours: 0 },
+                JOB_WIDGET,
+                &mut out
+            )
+            .is_none()
+        );
+        assert!(
+            job_set(
+                1,
+                4,
+                30,
+                Job::Weather { days: 3, hours: 0 },
+                JOB_BLOB,
+                &mut out
+            )
+            .is_none()
+        );
     }
 
     #[test]
