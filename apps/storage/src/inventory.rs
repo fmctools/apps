@@ -14,6 +14,8 @@ pub struct File {
     pub size: u32,
     pub category: Category,
 }
+/// Slots of the watch with the most of them; `Capabilities::app_slots` says how many this one has.
+pub const APP_SLOTS: usize = 24;
 pub const EMPTY_FILE: File = File {
     path: [0; 96],
     size: 0,
@@ -51,7 +53,7 @@ const EMPTY_APP: App = App {
 pub struct Inventory {
     pub files: [File; 96],
     pub count: usize,
-    pub apps: [App; 16],
+    pub apps: [App; APP_SLOTS],
     pub recording: Result<cmf_wp2_app::storage::Volume, i32>,
     pub ready: bool,
     pub partial: bool,
@@ -62,7 +64,7 @@ impl Inventory {
         Self {
             files: [EMPTY_FILE; 96],
             count: 0,
-            apps: [EMPTY_APP; 16],
+            apps: [EMPTY_APP; APP_SLOTS],
             recording: Err(-95),
             ready: false,
             partial: false,
@@ -100,10 +102,10 @@ impl Inventory {
     pub fn load_apps(&mut self, s: &Storage<'_>) {
         let slots = match s.capabilities() {
             Ok(c) => {
-                if c.app_slots > 16 {
+                if c.app_slots as usize > APP_SLOTS {
                     self.partial = true;
                 }
-                c.app_slots.min(16)
+                c.app_slots.min(APP_SLOTS as u8)
             }
             Err(e) => {
                 self.error = e;
@@ -171,12 +173,12 @@ pub fn classify(path: &str) -> Category {
                 return Category::Loader;
             }
             let b = name.as_bytes();
-            let slot = match b.first().copied() {
-                Some(c @ b'0'..=b'9') => Some(c - b'0'),
-                Some(c @ b'A'..=b'F') => Some(c - b'A' + 10),
-                Some(c @ b'a'..=b'f') => Some(c - b'a' + 10),
-                _ => None,
-            };
+            // the SDK's slot file names: L is the loader, M the old emoji pack
+            let slot = b.first().and_then(|c| {
+                b"0123456789ABCDEFGHIJKNOP"
+                    .iter()
+                    .position(|n| *n == c.to_ascii_uppercase())
+            });
             if b.len() == 5
                 && b[1] == b'.'
                 && slot.is_some()
@@ -184,7 +186,7 @@ pub fn classify(path: &str) -> Category {
                     .iter()
                     .any(|e| b[2..].eq_ignore_ascii_case(*e))
             {
-                return Category::App(slot.unwrap());
+                return Category::App(slot.unwrap() as u8);
             }
         }
     }
@@ -208,7 +210,12 @@ mod tests {
         assert_eq!(classify("/NAND:/0.pkg"), Category::Other);
         assert_eq!(classify("/NAND:/wp2apps/8.pkg"), Category::App(8));
         assert_eq!(classify("/NAND:/wp2apps/F.psh"), Category::App(15));
-        assert_eq!(classify("/NAND:/wp2apps/G.pkg"), Category::Other);
+        assert_eq!(classify("/NAND:/wp2apps/G.pkg"), Category::App(16));
+        assert_eq!(classify("/NAND:/wp2apps/k.dat"), Category::App(20));
+        assert_eq!(classify("/NAND:/wp2apps/N.pkg"), Category::App(21));
+        assert_eq!(classify("/NAND:/wp2apps/P.pkg"), Category::App(23));
+        assert_eq!(classify("/NAND:/wp2apps/M.pkg"), Category::Other);
+        assert_eq!(classify("/NAND:/wp2apps/Q.pkg"), Category::Other);
         assert_eq!(classify("/NAND:/wp2apps/0.tmp"), Category::Other);
         assert_eq!(classify("/NAND:/wp2apps/L.PKG"), Category::Loader);
     }

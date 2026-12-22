@@ -1,6 +1,6 @@
 //! Native LVGL list, stock fonts, curved stock scrollbar. Cards are reserved for actions.
 use crate::{
-    inventory::{Category, Inventory},
+    inventory::{APP_SLOTS, Category, Inventory},
     model::{self, Rect, Text},
 };
 use cmf_wp2_app::{
@@ -15,11 +15,16 @@ const SECONDARY: i32 = 0x8c51; // sampled WP3 #8E8B8E
 // Semantic chart colors; surfaces and text retain the native watch theme.
 const CHART_COLORS: [i32; 5] = [0xda67, 0xe4c6, 0xf649, 0xbe18, 0x2966];
 pub const BACK: u16 = 250;
+/// The row of the app in slot 0; one action per slot up to `APP_END`.
+pub const APP: u16 = 208;
+pub const APP_END: u16 = APP + APP_SLOTS as u16;
 pub const REFRESH: u16 = 251;
+/// Rows on one screen of the Apps list: 24 between Home and an app's page are over the loader's 192 objects.
+const APPS_PER_PAGE: usize = 12;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Page {
     Home,
-    Apps,
+    Apps(u8),
     Faces(u8),
     Other(u8),
     System,
@@ -60,6 +65,10 @@ impl Screen {
             .iter()
             .find(|(o, _)| o.0 == e.x as u16)
             .map_or(0, |(_, a)| *a)
+    }
+    #[cfg(test)]
+    pub fn has(&self, action: u16) -> bool {
+        self.buttons[..self.n].iter().any(|(_, a)| *a == action)
     }
     pub fn visible(&self, b: &mut Batch, on: bool) -> Result<(), LvError> {
         for o in [self.root, self.bar] {
@@ -328,7 +337,7 @@ fn navigation(
     action: u16,
     kind: Icon,
 ) -> Result<(), LvError> {
-    let app_row = matches!(s.page, Page::Apps);
+    let app_row = matches!(s.page, Page::Apps(_));
     let height = 128;
     let text_x = if app_row { 132 } else { 96 };
     let o = block(b, s.root, height)?;
@@ -462,7 +471,7 @@ fn row(
             4..=6 => Icon::Chip,
             8 => Icon::Usage,
             9 => Icon::Music,
-            16..=31 => {
+            APP..APP_END => {
                 if name == "Storage" {
                     Icon::Drive
                 } else {
@@ -637,7 +646,7 @@ pub fn render(
             "App storage"
         }
         Page::Home => "Storage",
-        Page::Apps => "Apps",
+        Page::Apps(_) => "Apps",
         Page::Faces(_) => "Watch faces",
         Page::Other(_) => "Other files",
         Page::System => "System storage",
@@ -837,12 +846,23 @@ pub fn render(
                 true,
             )?;
         }
-        Page::Apps => {
+        Page::Apps(offset) => {
             let mut found = false;
-            for i in 0..16 {
+            let mut ordinal = 0usize;
+            let mut more = false;
+            for i in 0..APP_SLOTS as u8 {
                 let total = inv.app_total(i);
                 let a = inv.apps[i as usize];
                 if a.valid || total > 0 {
+                    let at = ordinal;
+                    ordinal += 1;
+                    if at < offset as usize * APPS_PER_PAGE {
+                        continue;
+                    }
+                    if at >= (offset as usize + 1) * APPS_PER_PAGE {
+                        more = true;
+                        continue;
+                    }
                     found = true;
                     let mut name = Text::new();
                     if a.valid {
@@ -856,7 +876,7 @@ pub fn render(
                         &mut s,
                         name.as_str(),
                         Text::bytes(total).as_str(),
-                        16 + i as u16,
+                        APP + i as u16,
                         if a.icon {
                             Icon::Installed(i)
                         } else {
@@ -864,6 +884,12 @@ pub fn render(
                         },
                     )?;
                 }
+            }
+            if offset > 0 {
+                row(b, lv, &mut s, "Previous apps", "", 201, true)?;
+            }
+            if more {
+                row(b, lv, &mut s, "More apps", "", 200, true)?;
             }
             if !found {
                 note(

@@ -237,7 +237,7 @@ mod device {
                 }
                 let mut replace = false;
                 let page = match action {
-                    1 => Some(Page::Apps),
+                    1 => Some(Page::Apps(0)),
                     2 => Some(Page::Faces(0)),
                     3 => Some(Page::Other(0)),
                     4 => Some(Page::System),
@@ -245,7 +245,7 @@ mod device {
                     6 => Some(Page::Nor),
                     8 => Some(Page::Accounting),
                     9 => Some(Page::Recordings),
-                    16..=31 => Some(Page::App((action - 16) as u8)),
+                    ui::APP..ui::APP_END => Some(Page::App((action - ui::APP) as u8)),
                     32..=127 => Some(Page::File((action - 32) as u8)),
                     128..=157 => Some(Page::Partition((action - 128) as u8)),
                     158 => {
@@ -272,6 +272,7 @@ mod device {
                         replace = true;
                         let delta = if action == 200 { 1 } else { -1 };
                         match views[depth].as_ref().unwrap().page {
+                            Page::Apps(i) => Some(Page::Apps((i as i16 + delta).max(0) as u8)),
                             Page::Faces(i) => Some(Page::Faces((i as i16 + delta).max(0) as u8)),
                             Page::Other(i) => Some(Page::Other((i as i16 + delta).max(0) as u8)),
                             Page::RecordAreas(i, page) => Some(Page::RecordAreas(

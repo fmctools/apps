@@ -94,7 +94,7 @@ fn all_screens_and_nested_full_catalog_fit_loader_budgets() {
     let mut inv = Inventory::new();
     inv.ready = true;
     inv.partial = true;
-    for slot in 0..16 {
+    for slot in 0..inv.apps.len() {
         let mut name = [0; 24];
         name[..3].copy_from_slice(b"App");
         inv.apps[slot] = App {
@@ -111,8 +111,11 @@ fn all_screens_and_nested_full_catalog_fit_loader_budgets() {
         inv.files[i] = File {
             path,
             size: 4096,
-            category: if i < 16 {
+            // an app keeps up to four files: package, data, widget, start blob
+            category: if i < inv.apps.len() {
                 Category::App(i as u8)
+            } else if i < inv.apps.len() + 3 {
+                Category::App(23)
             } else {
                 Category::Face
             },
@@ -144,7 +147,8 @@ fn all_screens_and_nested_full_catalog_fit_loader_budgets() {
             a.icon = !missing_icons;
         }
         for page in [
-            Page::Apps,
+            Page::Apps(0),
+            Page::Apps(1),
             Page::Faces(0),
             Page::Faces(8),
             Page::Other(0),
@@ -154,13 +158,37 @@ fn all_screens_and_nested_full_catalog_fit_loader_budgets() {
             Page::Accounting,
         ] {
             let view = ui::render(&mut b, &lv, page, &parts, Some(fs), &inv, false, false).unwrap();
+            // 24 apps: 12 rows and "More apps", then 12 and "Previous apps"
+            let rows = (ui::APP..ui::APP_END).filter(|a| view.has(*a)).count();
+            match page {
+                Page::Apps(0) => {
+                    assert_eq!((rows, view.has(200), view.has(201)), (12, true, false))
+                }
+                Page::Apps(_) => {
+                    assert_eq!((rows, view.has(200), view.has(201)), (12, false, true))
+                }
+                _ => assert_eq!(rows, 0),
+            }
             view.visible(&mut b, false).unwrap();
             b.submit(&lv).unwrap();
-            for child in [Page::App(15), Page::File(2), Page::Partition(0)] {
-                let detail =
-                    ui::render(&mut b, &lv, child, &parts, Some(fs), &inv, false, false).unwrap();
-                b.del(detail.root).unwrap();
-                b.submit(&lv).unwrap();
+            // what opens from here; an app's page keeps the list and Home under it, and a file opens over all three
+            let chains: &[&[Page]] = if matches!(page, Page::Apps(_)) {
+                &[&[Page::App(23), Page::File(2)]]
+            } else {
+                &[&[Page::File(2)], &[Page::Partition(0)]]
+            };
+            for chain in chains {
+                let open: Vec<_> = chain
+                    .iter()
+                    .map(|child| {
+                        ui::render(&mut b, &lv, *child, &parts, Some(fs), &inv, false, false)
+                            .unwrap()
+                    })
+                    .collect();
+                for detail in open.iter().rev() {
+                    b.del(detail.root).unwrap();
+                    b.submit(&lv).unwrap();
+                }
             }
             b.del(view.root).unwrap();
             b.submit(&lv).unwrap();

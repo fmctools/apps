@@ -65,7 +65,7 @@ nothing to show without one watch's calls declares it: `app_features!(flags, cmf
 `MODEL_WP3`); the store, FMC Companion, `wp2apps install` and the loader then keep it off the other watch. Don't
 tag an app that merely loses a feature. SDK `docs/abi-1.4.md`, "Watch models". On the Watch 3 Pro every installed
 app also gets its own row at the top of the stock app list (stub 21), and the watch takes 24 apps instead of 16
-(stub 26 with its loader; the Watch Pro 2 stays at 16). Neither needs app code.
+(stub 26 with its loader; the Watch Pro 2 from stub 29). Neither needs app code.
 
 Motion: `Api::accelerometer(true)` on both watches, `Api::gyroscope(true)` on the Watch 3 Pro only, then `MOTION`
 events and `Api::motion()` (SDK `docs/abi-1.4.md`, "Motion"; the loader with motion, not yet in the simulator).
