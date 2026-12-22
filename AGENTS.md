@@ -138,8 +138,8 @@ Step-by-step recipes in `.claude/skills/` (plain Markdown, any agent can follow 
 2. No prebuilt `.wp2app`, `.bin`, ELF or firmware in commits; no personal data (MAC, serial, pairing secret, keys,
    GPS tracks, notification text). Placeholder MAC: `AA:BB:CC:DD:EE:FF`.
 3. Nothing from cmf-watch-utils (AGPL-3.0) is copied here; this repository is MIT.
-4. One app per PR. Every change to an app raises `version` in its `store.toml`, or CI fails. An SDK bump is a PR
-   of its own.
+4. One app per PR. Every change to an app raises `version` in its `store.toml`, or CI fails (a change to
+   `settings.html` alone doesn't). An SDK bump is a PR of its own.
 5. The app stays inside the `Api` table: nothing keeps the motor, the screen or a sensor on after it exits.
 
 ## Apps that talk to a phone
@@ -175,6 +175,7 @@ apps' requests for phone services (below). Its Apps tab lists the apps on the wa
 asked for.
 
 What a watch app can count on from the companion: [docs/companion.md](docs/companion.md). That covers the Apps tab,
+an app's settings page on the phone (`apps/<name>/settings.html`: what can't be typed on the watch),
 one BLE link with several sessions, iOS background limits (about 10 s per wake), why there are no web modules, and
 building your own companion.
 

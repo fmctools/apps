@@ -96,6 +96,8 @@ Only through a pull request that raises the app's `version`:
 1. **Pull request.** CI fails if an app's files changed but its `version` didn't go up from `main` (a version never
    goes down; a new app can start anywhere). It builds and tests every app the PR touches and attaches the packages
    to the run as the `store-apps` artifact; try yours before asking for a review.
+   A change to `settings.html` alone needs no new version and builds nothing: FMC Companion reads that page from
+   `main` ([docs/companion.md](docs/companion.md)).
 2. **Merge to `main`.** CI publishes every app whose `version` is above the store's (or that the store hasn't got),
    so one a failed run missed goes out with the next merge. Nothing else publishes: not a rebuild, not an SDK bump,
    not a `store.md` edit without a new version.

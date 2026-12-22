@@ -86,11 +86,14 @@ def build_number(text):
 
 
 def touched(base):
-    """Files changed since BASE, or None when BASE can't be diffed (a new branch, a force push)."""
+    """Files changed since BASE, or None when BASE can't be diffed (a new branch, a force push). Without the apps'
+    settings.html: FMC Companion reads it from main, it's in neither the package nor the listing, so it needs no new
+    version and no build."""
     if set(base) == {"0"}:  # a new branch pushes 0000…
         return None
     diff = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=ROOT, capture_output=True, text=True)
-    return None if diff.returncode else diff.stdout.split()
+    return None if diff.returncode else [f for f in diff.stdout.split()
+                                         if not re.fullmatch(r"apps/[^/]+/settings\.html", f)]
 
 
 def store_toml_at(base, name):

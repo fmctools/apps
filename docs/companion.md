@@ -47,6 +47,59 @@ The companion has an Apps tab on iOS and Android. It lists the apps on the watch
 something but are gone from the watch now. Each app's page has a switch for every service it asked for. When an app
 asks for something new, the phone shows a notification and the request waits on that page.
 
+## A settings page
+
+What can't be typed on the watch (a server's address, a token, a list) can have a page on the phone:
+`apps/<name>/settings.html`, one HTML file with its CSS and JS inside. With one there, the app's page in FMC Companion
+has a Settings row that opens it. No file, no row. Examples: [`before-i-go`](../apps/before-i-go/settings.html) (a
+list), [`ha-remote`](../apps/ha-remote/settings.html) (an address and a token),
+[`wallet`](../apps/wallet/settings.html) (several keys). figOS apps can't have one.
+
+The page reaches the phone only through `fmc`. Every call returns a Promise:
+
+| Call | What it does |
+|---|---|
+| `fmc.get(key)` | the stored text, or `null`. The same store the watch reads with `storage.get` |
+| `fmc.set(key, value)` | saves it; `""` deletes the key. A key is 1-16 of `A-Za-z0-9._-`, a value 1-512 bytes of UTF-8, no control characters but `\n` (a list, one item a line) |
+| `fmc.setHeader(host, name, value)` | a header for the app's requests to that host; `""` removes it. The host has no scheme, port or path |
+| `fmc.headers(host)` | the names of the headers set for that host. Nothing reads a value back |
+
+A refused call throws an Error whose message is `invalid`, `token` (a token given to `set`) or `full`. Turn it into a
+sentence that says what to do.
+
+- **A secret goes to `setHeader`, never to `set`.** Everything in the store goes to the watch over Bluetooth, and anyone
+  nearby can read it there. Say so on the page. A header stays on the phone, in the Keychain or SecureStore.
+- **The user still has to allow the host.** After `setHeader` it's on the app's page with a switch; tell them to go back
+  and turn it on.
+- **Check what the watch checks.** Take the limits from the app's own parser, and say what's wrong before saving. The
+  watch still treats the value as untrusted: a link or an older page can have written it.
+- **Don't save over what you couldn't read.** Keep Save disabled until `get` has answered.
+- It runs only while it's on the screen: no background work, no requests.
+- No network (`default-src 'none'`, images from `data:` only), no links or navigation, no `localStorage`, no `alert`
+  or `confirm`.
+- It starts from `color-scheme: light dark` and the system font at 17 px. Keep both, and look at it in light and dark, on
+  iOS and Android.
+
+The companion reads the file from `main` on GitHub, so a merge publishes it, with no build and no store release. That's
+why a change to `settings.html` alone needs no new `version`. When the page and the watch app change together, people
+can have the new page and the old app: keep it working for both.
+
+To try one in a browser, put this ahead of it in a copy, with `<!doctype html>` first:
+
+```html
+<meta name="viewport" content="width=device-width">
+<style>:root { color-scheme: light dark; font: 17px system-ui }</style>
+<script>
+  const kept = {}, heads = {}
+  window.fmc = {
+    get: async k => kept[k] ?? null,
+    set: async (k, v) => { v ? kept[k] = v : delete kept[k] },
+    headers: async h => Object.keys(heads[h] ?? {}),
+    setHeader: async (h, n, v) => { heads[h] = { ...heads[h], [n]: v }; if (!v) delete heads[h][n] },
+  }
+</script>
+```
+
 ## One link, several sessions
 
 There's one BLE link, the one Nothing X holds, but more than one client can use it. Android shares the LE link between
@@ -75,6 +128,9 @@ That's why every method answers within 8 s. Your app should show its cached copy
 
 ## Why not web modules
 
+This is about services. A settings page (above) is a web page, but it's needed only while it's on the screen, adds no
+service, and reaches only its own app's values.
+
 The idea came up to do it like KernelSU: each app ships config plus a web UI, and the companion is a JS bridge to a
 web renderer. It doesn't fit here.
 
@@ -83,7 +139,8 @@ the weather with the phone in a pocket, nothing is there to answer. That's the h
 next to it.
 
 Then there's the App Store. Downloading third-party JS that changes what the app does runs into guideline 2.5.2.
-KernelSU never goes through review. The companion does.
+KernelSU never goes through review. The companion does. A settings page is downloaded too, and App Review hasn't seen
+one yet.
 
 Permissions are the third problem. Each watch app gets its own grant for calendar, location or notifications, and
 native code checks the OS permission before any service runs. A JS bridge would have to expose all of that again and
