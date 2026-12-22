@@ -1,0 +1,5 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Tilt Maze"
+summary = "Tilt the watch to roll the ball through a round maze"
+version = "0.1.0"
+author = "The figOS Authors"

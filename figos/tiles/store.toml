@@ -1,0 +1,5 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "2048"
+summary = "Slide the tiles, merge the same numbers, reach 2048"
+version = "0.1.0"
+author = "The figOS Authors"
