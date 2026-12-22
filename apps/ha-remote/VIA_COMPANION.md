@@ -8,15 +8,19 @@ feeds `proto::Model` the same frames the screens were built for.
 1. **Home Assistant:** the entities for the watch get the label `watch` (at most 10); `watch_fav` on up to five puts
    them on the page and the widget card. Names come from the entity names, sections from their areas.
 2. **FMC Companion:** the app's page (Watch, Apps, Home Assistant) has a Settings row, which opens
-   [settings.html](settings.html): the address and the token. The address is checked as the watch takes it (`https://`
+   [settings.html](settings.html): the address, Sign in, and the token by hand. The address is checked as the watch takes it (`https://`
    only, at most `URL_MAX`, 200) and saved under `ha.url` without its path, so a pasted dashboard link works. A link
    sets the address too (`fmc://set?app=ha-remote&key=ha.url&value=...`).
-3. **The token** is a long-lived access token of an **admin** user (templates need admin). The page hands it to
-   `fmc.setHeader` as `Authorization: Bearer ...` for the address's host. Companion keeps it in the Keychain
+3. **Sign in** is `fmc.login` at the address's `/auth/authorize` and `/auth/token`, as `https://fmc.tools/`: Home
+   Assistant reads that page's `<link rel="redirect_uri" href="fmc://auth">`, so it needs internet for the sign-in
+   itself. The user has to be an **admin** (templates need it); the page checks with a template and says so.
+   Companion renews the access token (30 minutes) on its own; Home Assistant ends a sign-in unused for 90 days.
+   **By hand** it's a long-lived access token of an admin. The page hands it to `fmc.setHeader` as `Authorization: Bearer ...` for the address's host. Companion keeps it in the Keychain
    (SecureStore on Android); it never goes to the watch, the page can't read it back, and Companion refuses one typed
    into a setting or put in a link.
-4. **Allow the host:** once the token is saved, the host is on the app's page with a switch. Until it's on, the watch
-   says Allow on phone.
+4. **Allow the host:** the page asks when it signs in or checks the token. Until the user allows it, there or on the
+   app's page, the watch says Allow on phone. The watch app hears that something changed (`Bridge::changed`) and reads
+   the address again.
 
 ## What goes over Bluetooth
 

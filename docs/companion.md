@@ -52,7 +52,7 @@ asks for something new, the phone shows a notification and the request waits on 
 What can't be typed on the watch (a server's address, a token, a list) can have a page on the phone:
 `apps/<name>/settings.html`, one HTML file with its CSS and JS inside. With one there, the app's page in FMC Companion
 has a Settings row that opens it. No file, no row. Examples: [`before-i-go`](../apps/before-i-go/settings.html) (a
-list), [`ha-remote`](../apps/ha-remote/settings.html) (an address and a token),
+list), [`ha-remote`](../apps/ha-remote/settings.html) (an address and a sign-in),
 [`wallet`](../apps/wallet/settings.html) (several keys). figOS apps can't have one.
 
 The page reaches the phone only through `fmc`. Every call returns a Promise:
@@ -62,20 +62,28 @@ The page reaches the phone only through `fmc`. Every call returns a Promise:
 | `fmc.get(key)` | the stored text, or `null`. The same store the watch reads with `storage.get` |
 | `fmc.set(key, value)` | saves it; `""` deletes the key. A key is 1-16 of `A-Za-z0-9._-`, a value 1-512 bytes of UTF-8, no control characters but `\n` (a list, one item a line) |
 | `fmc.setHeader(host, name, value)` | a header for the app's requests to that host; `""` removes it. The host has no scheme, port or path |
-| `fmc.headers(host)` | the names of the headers set for that host. Nothing reads a value back |
+| `fmc.headers(host)` | the names of the headers set for that host, `Authorization` for a sign-in too. Nothing reads a value back |
+| `fmc.request(method, url, body)` | a web request from the phone with that host's headers and sign-in: `{status, body}`, at most 256 KiB of text. For a check after Save, or a list to pick from |
+| `fmc.login(host, {authorize, token, client, scope})` | the service's own sign-in in a browser window (OAuth 2 with PKCE); the app's requests to that host then carry the token |
+| `fmc.logout(host)` | forgets the sign-in |
 
-A refused call throws an Error whose message is `invalid`, `token` (a token given to `set`) or `full`. Turn it into a
-sentence that says what to do.
+`request`, `login` and `logout` came later than the rest: test `if (fmc.login)` and keep a page that works without.
+How a sign-in works, and what the service has to know, is in the companion's `docs/apps.md`, "Signing in".
+
+A refused call throws an Error whose message is `invalid`, `token` (a token given to `set`), `full`, `denied`
+(the user said no) or `failed` (no answer). Turn it into a sentence that says what to do.
 
 - **A secret goes to `setHeader`, never to `set`.** Everything in the store goes to the watch over Bluetooth, and anyone
   nearby can read it there. Say so on the page. A header stays on the phone, in the Keychain or SecureStore.
-- **The user still has to allow the host.** After `setHeader` it's on the app's page with a switch; tell them to go back
+- **The user still has to allow the host.** `request` and `login` ask for it. After `setHeader` alone it's on the app's page with a switch; tell them to go back
   and turn it on.
 - **Check what the watch checks.** Take the limits from the app's own parser, and say what's wrong before saving. The
   watch still treats the value as untrusted: a link or an older page can have written it.
 - **Don't save over what you couldn't read.** Keep Save disabled until `get` has answered.
-- It runs only while it's on the screen: no background work, no requests.
-- No network (`default-src 'none'`, images from `data:` only), no links or navigation, no `localStorage`, no `alert`
+- **The watch hears about it.** After a change the running app gets `companion_rpc::changed`: read the settings again
+  then, as [`ha-remote`](../apps/ha-remote/src/bridge.rs) does.
+- It runs only while it's on the screen: no background work.
+- No network of its own (`default-src 'none'`, images from `data:` only), no links or navigation, no `localStorage`, no `alert`
   or `confirm`.
 - It starts from `color-scheme: light dark` and the system font at 17 px. Keep both, and look at it in light and dark, on
   iOS and Android.

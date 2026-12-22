@@ -10,6 +10,7 @@
 //! request  "R1" 'Q' id method args                    watch -> phone, one message of 1-128 bytes
 //! part     "R1" 'Q' id method index total chunk       a multi-part request (http.request, storage.put, job.set)
 //! reply    "R1" 'A' id status index total record      phone -> watch, `total` messages, one record each
+//! changed  "R1" 'C'                                   phone -> watch, on its own: read the settings again
 //! ```
 //!
 //! An app sends a request with `api.send(&msg)`, feeds every message `api.recv` gives it to [`Call::take`] and
@@ -425,6 +426,12 @@ pub fn reply(m: &[u8]) -> Option<Reply<'_>> {
         }
         _ => None,
     }
+}
+
+/// The phone's word that the user changed this app's settings on their phone: read them again. It comes only to a
+/// running app; one that starts or resumes reads them anyway.
+pub fn changed(m: &[u8]) -> bool {
+    m == b"R1C"
 }
 
 /// What a message meant for a [`Call`].
