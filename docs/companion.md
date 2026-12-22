@@ -53,7 +53,8 @@ What can't be typed on the watch (a server's address, a token, a list) can have 
 `apps/<name>/settings.html`, one HTML file with its CSS and JS inside. With one there, the app's page in FMC Companion
 has a Settings row that opens it. No file, no row. Examples: [`before-i-go`](../apps/before-i-go/settings.html) (a
 list), [`fall-alert`](../apps/fall-alert/settings.html) (an address and a token),
-[`wallet`](../apps/wallet/settings.html) (several keys). figOS apps can't have one.
+[`wallet`](../apps/wallet/settings.html) (several keys). A figOS app's is
+`figos/<id>/settings.html` ([`agenda`](../figos/agenda/settings.html), how many days).
 
 The page reaches the phone only through `fmc`. Every call returns a Promise:
 

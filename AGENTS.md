@@ -183,7 +183,7 @@ apps' requests for phone services (below). Its Apps tab lists the apps on the wa
 asked for.
 
 What a watch app can count on from the companion: [docs/companion.md](docs/companion.md). That covers the Apps tab,
-an app's settings page on the phone (`apps/<name>/settings.html`: what can't be typed on the watch),
+an app's settings page on the phone (`apps/<name>/settings.html`, `figos/<id>/settings.html`: what can't be typed on the watch),
 one BLE link with several sessions, iOS background limits (about 10 s per wake), why there are no web modules, and
 building your own companion.
 

@@ -87,7 +87,7 @@ def touched(base):
         return None
     diff = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=ROOT, capture_output=True, text=True)
     return None if diff.returncode else [f for f in diff.stdout.split()
-                                         if not re.fullmatch(r"apps/[^/]+/settings\.html", f)]
+                                         if not re.fullmatch(r"(apps|figos)/[^/]+/settings\.html", f)]
 
 
 def store_toml_at(base, name):
