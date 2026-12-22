@@ -105,6 +105,14 @@ impl Sync {
         if self.state == State::Busy { self.call.wait(now) } else { u32::MAX }
     }
 
+    /// One pass of the app's loop: the request to send now, and the ms to wait for the next event. 0 when this
+    /// pass ended the sync (the phone stayed silent), so the loop shows the end at once instead of waiting forever.
+    pub fn step(&mut self, now: u32) -> (Option<rpc::Msg>, u32) {
+        let was = self.state;
+        let request = self.due(now);
+        (request, if self.state == was { self.wait(now) } else { 0 })
+    }
+
     /// The request to send now, if one is due; a fourth unanswered one stops the sync.
     pub fn due(&mut self, now: u32) -> Option<rpc::Msg> {
         if self.state != State::Busy {
@@ -271,6 +279,30 @@ mod tests {
             assert!(t < 60_000);
         }
         assert_eq!(s.state, State::NoPhone);
+    }
+
+    #[test]
+    fn a_silent_phone_ends_in_phone_not_found_at_once() {
+        // the app's loop: each pass sleeps the wait it was given, the phone never answers
+        let mut s = Sync::new();
+        s.start(0);
+        let (mut t, mut sent) = (0u32, 0);
+        loop {
+            let (request, wait) = s.step(t);
+            sent += usize::from(request.is_some());
+            if s.state != State::Busy {
+                assert_eq!(wait, 0, "the end shows without waiting for another event");
+                break;
+            }
+            assert!(wait < u32::MAX);
+            t += wait;
+            assert!(t < 60_000, "still syncing after a minute");
+        }
+        assert_eq!(s.state, State::NoPhone);
+        assert_eq!(sent, 3);
+        let (request, wait) = s.step(t);
+        assert!(request.is_none());
+        assert_eq!(wait, u32::MAX);
     }
 
     #[test]

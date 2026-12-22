@@ -165,10 +165,11 @@ mod device {
         let mut paused = false;
         loop {
             let now = api.now();
-            if let Some(q) = app.sync.due(now) {
+            let was = app.sync.state;
+            let (request, mut wait) = app.sync.step(now);
+            if let Some(q) = request {
                 api.send(&q);
             }
-            let mut wait = app.sync.wait(now);
             if app.awake {
                 let left = AWAKE_MS.saturating_sub(now.wrapping_sub(app.drawn));
                 if left == 0 {
@@ -179,7 +180,6 @@ mod device {
             }
             let event = api.event(wait);
             let mut redraw = false;
-            let was = app.sync.state;
             while let Some(m) = api.recv(&mut message) {
                 if m == CHANGED {
                     app.sync.start(api.now());
