@@ -1,0 +1,91 @@
+<title>Claude Usage</title>
+<style>
+  body { margin: 16px }
+  form, label { display: grid; gap: 16px }
+  label { gap: 6px; font-size: 15px }
+  input, button { font: inherit; box-sizing: border-box; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  button { border: 0; background: #0068d6; color: #fff }
+  button:disabled { opacity: .5 }
+  details[open] summary { margin-bottom: 12px }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+</style>
+<form id="form" novalidate>
+  <label>Address
+    <input id="url" type="url" placeholder="https://gist.github.com/..." autocapitalize="off" autocorrect="off" spellcheck="false">
+  </label>
+  <p>Your computer puts the numbers there: <b>claude-usage.sh setup</b> prints the address. The app's page on fmc.tools
+    says where to get the script.</p>
+  <details>
+    <summary>My address needs a token</summary>
+    <label>Access token
+      <input id="token" type="password" autocomplete="off">
+    </label>
+  </details>
+  <button id="save" disabled>Save</button>
+  <output id="note"></output>
+  <p>Anyone who has the address of a gist can read it: two percentages and three times. The address goes to the watch
+    over Bluetooth, where someone nearby could read it. A token stays on your phone.</p>
+</form>
+<script>
+  // The watch's rules are in src/link.rs: https://, at most URL_MAX bytes.
+  const URL_MAX = 123
+  const WHY = {
+    invalid: "Your phone can't store this. Check the address and the token.",
+    full: "This app's storage on the phone is full.",
+    denied: "Not allowed. You can allow requests to this address on the app's page.",
+    failed: "No answer from this address. Check it.",
+  }
+
+  // A gist's own page is HTML: the watch reads the raw file, by the id alone, so your GitHub name isn't in the address.
+  const address = text => {
+    const gist = text.match(/^(?:https:\/\/)?gist\.github(?:usercontent)?\.com\/(?:[^/]+\/)?([0-9a-f]{20,})(?![0-9a-z])/i)
+    if (gist) return new URL("https://gist.githubusercontent.com/raw/" + gist[1])
+    let u
+    try { u = new URL(text) } catch { throw new Error("This isn't an address. It starts with https://") }
+    if (u.protocol != "https:") throw new Error("The address must start with https://")
+    if (u.username || u.password) throw new Error("Take the name and password out of the address, and use the token instead.")
+    if (u.href.length > URL_MAX) throw new Error(`The address is too long: at most ${URL_MAX} characters.`)
+    return u
+  }
+
+  const check = async u => {
+    if (!fmc.request) return `Saved. Now go back, allow requests to ${u.hostname}, and open Claude Usage on the watch.`
+    const r = await fmc.request("GET", u.href)
+    if (r.status == 401 || r.status == 403) return "Saved, but the server refused. Check the token."
+    if (r.status != 200) return `Saved, but the server answered ${r.status}. Check the address.`
+    let d
+    try { d = JSON.parse(r.body) } catch { return "Saved, but there's no usage at this address." }
+    const parts = [["5 hours", d?.five_hour], ["week", d?.seven_day]].filter(([, w]) => w).map(([n, w]) => `${n} ${w.used_percentage}%`)
+    return parts.length ? `Saved: ${parts.join(", ")}.` : "Saved. No numbers yet: they come with Claude Code's next answer on your computer."
+  }
+
+  const load = async () => {
+    const saved = await fmc.get("usage.url") ?? ""
+    url.value = saved
+    save.disabled = false
+    let host = ""
+    try { host = new URL(saved).hostname } catch {}
+    const names = host ? await fmc.headers(host).catch(() => []) : []
+    token.placeholder = names.some(n => n.toLowerCase() == "authorization") ? "Saved" : ""
+  }
+
+  form.onsubmit = async e => {
+    e.preventDefault()
+    save.disabled = true
+    try {
+      const secret = token.value.trim().replace(/^bearer\s+/i, "")
+      const text = url.value.trim()
+      if (!text && secret) throw new Error("Enter the address the token is for.")
+      if (!/^[!-~]*$/.test(secret) || secret.length > 4000) throw new Error("This isn't a token. Copy it again.")
+      const u = text && address(text)
+      await fmc.set("usage.url", u ? u.href : "")
+      if (secret) await fmc.setHeader(u.hostname, "Authorization", "Bearer " + secret)
+      token.value = ""
+      await load()
+      note.textContent = "Checking..."
+      note.textContent = u ? await check(u) : "Address removed."
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+    save.disabled = false
+  }
+  load().catch(e => note.textContent = WHY[e.message] ?? e.message)
+</script>

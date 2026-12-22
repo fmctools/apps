@@ -162,6 +162,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "claude-usage"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "companion-rpc",
+ "wp2-core",
+]
+
+[[package]]
 name = "cmac"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
