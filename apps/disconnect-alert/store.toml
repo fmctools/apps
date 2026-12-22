@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Disconnect Alert"
+summary = "Buzzes and notifies your watch when your phone disconnects, so you never leave it behind"
+version = "0.1.0"
+author = "naka8"
+screenshots = ["shots/on.png", "shots/off.png"]

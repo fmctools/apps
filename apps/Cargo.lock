@@ -335,6 +335,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "disconnect-alert"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "wp2-core",
+]
+
+[[package]]
 name = "document-store"
 version = "0.3.0"
 source = "git+https://github.com/lavafrai/fmc-reader.git?tag=v1.0.0#befb703cc3c9069cdc9625ab4248b45239086360"
