@@ -52,7 +52,7 @@ asks for something new, the phone shows a notification and the request waits on 
 What can't be typed on the watch (a server's address, a token, a list) can have a page on the phone:
 `apps/<name>/settings.html`, one HTML file with its CSS and JS inside. With one there, the app's page in FMC Companion
 has a Settings row that opens it. No file, no row. Examples: [`before-i-go`](../apps/before-i-go/settings.html) (a
-list), [`ha-remote`](../apps/ha-remote/settings.html) (an address and a token),
+list), [`fall-alert`](../apps/fall-alert/settings.html) (an address and a token),
 [`wallet`](../apps/wallet/settings.html) (several keys). figOS apps can't have one.
 
 The page reaches the phone only through `fmc`. Every call returns a Promise:

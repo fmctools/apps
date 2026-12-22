@@ -7,16 +7,12 @@ feeds `proto::Model` the same frames the screens were built for.
 
 1. **Home Assistant:** the entities for the watch get the label `watch` (at most 10); `watch_fav` on up to five puts
    them on the page and the widget card. Names come from the entity names, sections from their areas.
-2. **FMC Companion:** the app's page (Watch, Apps, Home Assistant) has a Settings row, which opens
-   [settings.html](settings.html): the address and the token. The address is checked as the watch takes it (`https://`
-   only, at most `URL_MAX`, 200) and saved under `ha.url` without its path, so a pasted dashboard link works. A link
-   sets the address too (`fmc://set?app=ha-remote&key=ha.url&value=...`).
-3. **The token** is a long-lived access token of an **admin** user (templates need admin). The page hands it to
-   `fmc.setHeader` as `Authorization: Bearer ...` for the address's host. Companion keeps it in the Keychain
-   (SecureStore on Android); it never goes to the watch, the page can't read it back, and Companion refuses one typed
-   into a setting or put in a link.
-4. **Allow the host:** once the token is saved, the host is on the app's page with a switch. Until it's on, the watch
-   says Allow on phone.
+2. **FMC Companion:** the app's page (Watch, Apps, Home Assistant) has a Home Assistant section: the address
+   (`https://` only, checked as the watch takes it, saved under `ha.url`), the switch that allows requests to its
+   host, the token, and Test. A link does the same for the address (`fmc://set?app=ha-remote&key=ha.url&value=...`).
+3. **The token** is a long-lived access token of an **admin** user (templates need admin). Companion keeps it in the
+   Keychain as `Authorization: Bearer ...` for the address's host; it never goes to the watch, and Companion refuses
+   one typed into a setting or put in a link.
 
 ## What goes over Bluetooth
 
