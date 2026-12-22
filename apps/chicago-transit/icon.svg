@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <!-- A train seen from the front over a band of the eight L line colors. Not the CTA's logo. -->
+  <circle cx="48" cy="48" r="48" fill="#1E2328"/>
+  <rect x="27" y="16" width="42" height="48" rx="12" fill="#FFFFFF"/>
+  <rect x="33" y="23" width="30" height="16" rx="4" fill="#1E2328"/>
+  <circle cx="37" cy="52" r="4" fill="#1E2328"/>
+  <circle cx="59" cy="52" r="4" fill="#1E2328"/>
+  <g transform="translate(16 70)">
+    <rect x="0" y="0" width="8" height="6" fill="#C60C30"/>
+    <rect x="8" y="0" width="8" height="6" fill="#00A1DE"/>
+    <rect x="16" y="0" width="8" height="6" fill="#62361B"/>
+    <rect x="24" y="0" width="8" height="6" fill="#009B3A"/>
+    <rect x="32" y="0" width="8" height="6" fill="#F9461C"/>
+    <rect x="40" y="0" width="8" height="6" fill="#522398"/>
+    <rect x="48" y="0" width="8" height="6" fill="#E27EA6"/>
+    <rect x="56" y="0" width="8" height="6" fill="#F9E300"/>
+  </g>
+</svg>

@@ -1,0 +1,232 @@
+<title>Chicago Transit</title>
+<style>
+  body { margin: 16px }
+  form, #stops, fieldset, label, section { display: grid; gap: 16px }
+  section { gap: 12px }
+  h2 { margin: 8px 0 0; font-size: 20px }
+  fieldset { gap: 12px; margin: 0; padding: 12px; border: 1px solid #8888; border-radius: 16px; min-width: 0 }
+  legend { padding: 0 4px; font-weight: 600 }
+  label { gap: 6px; font-size: 15px }
+  input, select, button { font: inherit; box-sizing: border-box; width: 100%; min-height: 46px; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  select { appearance: none; color: FieldText; background: Field no-repeat right 14px center url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E") }
+  button { border: 0; background: #0068d6; color: #fff }
+  button[type=button] { background: #8883; color: inherit }
+  button:disabled { opacity: .5 }
+  .row { display: flex; gap: 12px }
+  .lines { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px }
+  .lines label { display: flex; align-items: center; gap: 10px; font-size: 17px }
+  .lines input { width: 22px; min-height: 22px; margin: 0 }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+  output { font-weight: 600 }
+</style>
+<form id="form" novalidate>
+  <section>
+    <h2>Your stops</h2>
+    <div id="stops"></div>
+    <div class="row">
+      <button id="addTrain" type="button" disabled>Add an L station</button>
+      <button id="addBus" type="button" disabled>Add a bus stop</button>
+    </div>
+    <p>Up to 6. The watch shows them in this order. Walk time is how long it takes you to get to the stop: the watch
+      buzzes when it's time to leave. Leave it at 0 for no buzz.</p>
+  </section>
+
+  <section>
+    <h2>Service alerts</h2>
+    <div class="lines" id="lines"></div>
+    <label>Bus routes
+      <input id="buses" placeholder="22, 77, X9" autocapitalize="characters" autocorrect="off" spellcheck="false">
+    </label>
+    <p>Up to 8 routes in all. Pick none and the watch follows the routes of your stops. It buzzes when one of them
+      runs into trouble.</p>
+  </section>
+
+  <section>
+    <h2>Keys</h2>
+    <label>Train Tracker key
+      <input id="trainKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </label>
+    <label>Bus Tracker key
+      <input id="busKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </label>
+    <p>Arrival times need two free keys from the Chicago Transit Authority, one for trains and one for buses. Ask for
+      them on transitchicago.com, under Developer Center. They come by email.</p>
+    <p>Your phone keeps the keys and never sends them to the watch. Your stops and routes go to the watch over
+      Bluetooth.</p>
+  </section>
+
+  <button id="save" disabled>Save</button>
+  <output id="note"></output>
+  <p>Then go back to this app's page in FMC Companion and allow requests to lapi.transitchicago.com (trains),
+    www.ctabustracker.com (buses) and www.transitchicago.com (alerts).</p>
+</form>
+
+<template id="train">
+  <fieldset>
+    <legend>L station</legend>
+    <label>Station <select name="station"></select></label>
+    <label>Direction <select name="platform"></select></label>
+    <label>Walk time, minutes <input name="walk" type="number" inputmode="numeric" min="0" max="30" value="0"></label>
+    <div class="row">
+      <button type="button" name="up">Move up</button>
+      <button type="button" name="remove">Remove</button>
+    </div>
+  </fieldset>
+</template>
+<template id="bus">
+  <fieldset>
+    <legend>Bus stop</legend>
+    <label>Stop number <input name="stop" inputmode="numeric" placeholder="1820"></label>
+    <label>Only this route (optional) <input name="route" placeholder="22" autocapitalize="characters" autocorrect="off" spellcheck="false"></label>
+    <label>Walk time, minutes <input name="walk" type="number" inputmode="numeric" min="0" max="30" value="0"></label>
+    <div class="row">
+      <button type="button" name="up">Move up</button>
+      <button type="button" name="remove">Remove</button>
+    </div>
+    <p>The stop number is on the sign at the stop, and in Bus Tracker.</p>
+  </fieldset>
+</template>
+
+<script>
+  // Made by data/make.py from data/l-stations.csv and data/l-platforms.csv: [id, name, lines] and
+  // [platform, station, direction].
+  /* data */
+  const STATIONS = [[40010,"Austin","Blue"],[40020,"Harlem/Lake","G"],[40030,"Pulaski","G"],[40040,"Quincy/Wells","Brn Org P Pink"],[40050,"Davis","P"],[40060,"Belmont","Blue"],[40070,"Jackson","Blue"],[40080,"Sheridan","Red"],[40090,"Damen","Brn"],[40100,"Morse","Red"],[40120,"35th/Archer","Org"],[40130,"51st","G"],[40140,"Dempster-Skokie","Y"],[40150,"Pulaski","Pink"],[40160,"LaSalle/Van Buren","Brn Org P Pink"],[40170,"Ashland","G Pink"],[40180,"Oak Park","Blue"],[40190,"Sox-35th","Red"],[40210,"Damen","Pink"],[40220,"Western","Blue"],[40230,"Cumberland","Blue"],[40240,"79th","Red"],[40250,"Kedzie-Homan","Blue"],[40260,"State/Lake","Brn G Org P Pink"],[40270,"Main","P"],[40280,"Central","G"],[40290,"Ashland/63rd","G"],[40300,"Indiana","G"],[40310,"Western","Org"],[40320,"Division","Blue"],[40330,"Grand","Red"],[40340,"Berwyn","Red"],[40350,"UIC-Halsted","Blue"],[40360,"Southport","Brn"],[40370,"Washington","Blue"],[40380,"Clark/Lake","Blue Brn G Org P Pink"],[40390,"Forest Park","Blue"],[40400,"Noyes","P"],[40420,"Cicero","Pink"],[40430,"Clinton","Blue"],[40440,"California","Pink"],[40450,"95th/Dan Ryan","Red"],[40460,"Merchandise Mart","Brn P"],[40470,"Racine","Blue"],[40480,"Cicero","G"],[40490,"Grand","Blue"],[40510,"Garfield","G"],[40520,"Foster","P"],[40530,"Diversey","Brn P"],[40540,"Wilson","Red P"],[40550,"Irving Park","Blue"],[40560,"Jackson","Red"],[40570,"California","Blue"],[40580,"54th/Cermak","Pink"],[40590,"Damen","Blue"],[40600,"Kostner","Pink"],[40610,"Ridgeland","G"],[40630,"Clark/Division","Red"],[40650,"North/Clybourn","Red"],[40660,"Armitage","Brn P"],[40670,"Western","Blue"],[40680,"Adams/Wabash","Brn G Org P Pink"],[40690,"Dempster","P"],[40700,"Laramie","G"],[40710,"Chicago","Brn P"],[40720,"Cottage Grove","G"],[40730,"Washington/Wells","Brn Org P Pink"],[40740,"Western","Pink"],[40750,"Harlem","Blue"],[40760,"Granville","Red"],[40770,"Lawrence","Red"],[40780,"Central Park","Pink"],[40790,"Monroe","Blue"],[40800,"Sedgwick","Brn P"],[40810,"Illinois Medical District","Blue"],[40820,"Rosemont","Blue"],[40830,"18th","Pink"],[40840,"South Boulevard","P"],[40850,"Harold Washington Library-State/Van Buren","Brn Org P Pink"],[40870,"Francisco","Brn"],[40880,"Thorndale","Red"],[40890,"O'Hare","Blue"],[40900,"Howard","Red P Y"],[40910,"63rd","Red"],[40920,"Pulaski","Blue"],[40930,"Midway","Org"],[40940,"Halsted","G"],[40960,"Pulaski","Org"],[40970,"Cicero","Blue"],[40980,"Harlem","Blue"],[40990,"69th","Red"],[41000,"Cermak-Chinatown","Red"],[41010,"Rockwell","Brn"],[41020,"Logan Square","Blue"],[41030,"Polk","Pink"],[41040,"Kedzie","Pink"],[41050,"Linden","P"],[41060,"Ashland","Org"],[41070,"Kedzie","G"],[41080,"47th","G"],[41090,"Monroe","Red"],[41120,"35th-Bronzeville-IIT","G"],[41130,"Halsted","Org"],[41140,"King Drive","G"],[41150,"Kedzie","Org"],[41160,"Clinton","G Pink"],[41170,"Garfield","Red"],[41180,"Kedzie","Brn"],[41190,"Jarvis","Red"],[41200,"Argyle","Red"],[41210,"Wellington","Brn P"],[41220,"Fullerton","Red Brn P"],[41230,"47th","Red"],[41240,"Addison","Blue"],[41250,"Central","P"],[41260,"Austin","G"],[41270,"43rd","G"],[41280,"Jefferson Park","Blue"],[41290,"Kimball","Brn"],[41300,"Loyola","Red"],[41310,"Paulina","Brn"],[41320,"Belmont","Red Brn P"],[41330,"Montrose","Blue"],[41340,"LaSalle","Blue"],[41350,"Oak Park","G"],[41360,"California","G"],[41380,"Bryn Mawr","Red"],[41400,"Roosevelt","Red G Org"],[41410,"Chicago","Blue"],[41420,"Addison","Red"],[41430,"87th","Red"],[41440,"Addison","Brn"],[41450,"Chicago","Red"],[41460,"Irving Park","Brn"],[41480,"Western","Brn"],[41490,"Harrison","Red"],[41500,"Montrose","Brn"],[41510,"Morgan","G Pink"],[41660,"Lake","Red"],[41670,"Conservatory","G"],[41680,"Oakton-Skokie","Y"],[41690,"Cermak-McCormick Place","G"],[41700,"Washington/Wabash","Brn G Org P Pink"],[41710,"Damen","G"]]
+  const PLATFORMS = [[30001,40010,"O'Hare-bound"],[30002,40010,"Forest Pk-bound"],[30003,40020,"63rd-bound"],[30004,40020,"Terminal arrival"],[30005,40030,"63rd-bound"],[30006,40030,"Harlem-bound"],[30007,40040,"Inner Loop"],[30008,40040,"Outer Loop"],[30009,40480,"Harlem-bound"],[30010,40050,"Linden-bound"],[30011,40050,"Howard-Loop-bound"],[30012,40060,"O'Hare-bound"],[30013,40060,"Forest Pk-bound"],[30014,40070,"O'Hare-bound"],[30015,40070,"Forest Pk-bound"],[30016,40080,"Howard-bound"],[30017,40080,"95th-bound"],[30018,40090,"Kimball-bound"],[30019,40090,"Loop-bound"],[30020,40100,"Howard-bound"],[30021,40100,"95th-bound"],[30022,40120,"Loop-bound"],[30023,40120,"Midway-bound"],[30024,40130,"Harlem-bound"],[30025,40130,"63rd-bound"],[30026,40140,"Arrival"],[30027,40140,"Howard-bound"],[30028,40150,"Loop-bound"],[30029,40150,"54th/Cermak-bound"],[30030,40160,"Outer Loop"],[30031,40160,"Inner Loop"],[30032,40170,"Loop-63rd-bound"],[30033,40170,"Harlem-54th/Cermak-bound"],[30034,40180,"O'Hare-bound"],[30035,40180,"Forest Pk-bound"],[30036,40190,"Howard-bound"],[30037,40190,"95th-bound"],[30040,40210,"Loop-bound"],[30041,40210,"54th/Cermak-bound"],[30042,40220,"O'Hare-bound"],[30043,40220,"Forest Pk-bound"],[30044,40230,"O'Hare-bound"],[30045,40230,"Forest Pk-bound"],[30046,40240,"Howard-bound"],[30047,40240,"95th-bound"],[30048,40250,"O'Hare-bound"],[30049,40250,"Forest Pk-bound"],[30050,40260,"Inner Loop"],[30051,40260,"Outer Loop"],[30052,40270,"Linden-bound"],[30053,40270,"Howard-Loop-bound"],[30054,40280,"63rd-bound"],[30055,40280,"Harlem-bound"],[30056,40290,"Harlem-bound"],[30057,40290,"Terminal arrival"],[30058,40300,"Harlem-bound"],[30059,40300,"63rd-bound"],[30060,40310,"Loop-bound"],[30061,40310,"Midway-bound"],[30062,40320,"O'Hare-bound"],[30063,40320,"Forest Pk-bound"],[30064,40330,"Howard-bound"],[30065,40330,"95th-bound"],[30066,40340,"Howard-bound"],[30067,40340,"95th-bound"],[30068,40350,"O'Hare-bound"],[30069,40350,"Forest Pk-bound"],[30070,40360,"Kimball-bound"],[30071,40360,"Loop-bound"],[30072,40370,"O'Hare-bound"],[30073,40370,"Forest Pk-bound"],[30074,40380,"Inner Loop"],[30075,40380,"Outer Loop"],[30076,40390,"O'Hare-bound"],[30077,40390,"Terminal arrival"],[30078,40400,"Linden-bound"],[30079,40400,"Howard-Loop-bound"],[30080,41400,"Loop-Harlem-bound"],[30081,41400,"Midway-63rd-bound"],[30082,40420,"Loop-bound"],[30083,40420,"54th/Cermak-bound"],[30084,40430,"O'Hare-bound"],[30085,40430,"Forest Pk-bound"],[30086,40440,"Loop-bound"],[30087,40440,"54th/Cermak-bound"],[30088,40450,"Howard-bound"],[30089,40450,"95th-bound"],[30090,40460,"Kimball-Linden-bound"],[30091,40460,"Loop-bound"],[30092,40470,"O'Hare-bound"],[30093,40470,"Forest Pk-bound"],[30094,40480,"63rd-bound"],[30095,40490,"O'Hare-bound"],[30096,40490,"Forest Pk-bound"],[30099,40510,"Harlem-bound"],[30100,40510,"63rd-bound"],[30101,40520,"Linden-bound"],[30102,40520,"Howard-Loop-bound"],[30103,40530,"Kimball-Linden-bound"],[30104,40530,"Loop-bound"],[30105,40540,"Howard-bound"],[30106,40540,"95th-bound"],[30107,40550,"O'Hare-bound"],[30108,40550,"Forest Pk-bound"],[30109,40560,"Howard-bound"],[30110,40560,"95th-bound"],[30111,40570,"O'Hare-bound"],[30112,40570,"Forest Pk-bound"],[30113,40580,"Loop-bound"],[30114,40580,"Terminal arrival"],[30115,40590,"O'Hare-bound"],[30116,40590,"Forest Pk-bound"],[30117,40600,"Loop-bound"],[30118,40600,"54th/Cermak-bound"],[30119,40610,"63rd-bound"],[30120,40610,"Harlem-bound"],[30121,40630,"Howard-bound"],[30122,40630,"95th-bound"],[30125,40650,"Howard-bound"],[30126,40650,"95th-bound"],[30127,40660,"Kimball-Linden-bound"],[30128,40660,"Loop-bound"],[30129,40670,"O'Hare-bound"],[30130,40670,"Forest Pk-bound"],[30131,40680,"Outer Loop"],[30132,40680,"Inner Loop"],[30133,40690,"Linden-bound"],[30134,40690,"Howard-Loop-bound"],[30135,40700,"63rd-bound"],[30136,40700,"Harlem-bound"],[30137,40710,"Kimball-Linden-bound"],[30138,40710,"Loop-bound"],[30139,40720,"Terminal arrival"],[30140,40720,"Harlem-bound"],[30141,40730,"Inner Loop"],[30142,40730,"Outer Loop"],[30143,40740,"Loop-bound"],[30144,40740,"54th/Cermak-bound"],[30145,40750,"O'Hare-bound"],[30146,40750,"Forest Pk-bound"],[30147,40760,"Howard-bound"],[30148,40760,"95th-bound"],[30149,40770,"Howard-bound"],[30150,40770,"95th-bound"],[30151,40780,"Loop-bound"],[30152,40780,"54th/Cermak-bound"],[30153,40790,"O'Hare-bound"],[30154,40790,"Forest Pk-bound"],[30155,40800,"Kimball-Linden-bound"],[30156,40800,"Loop-bound"],[30157,40810,"O'Hare-bound"],[30158,40810,"Forest Pk-bound"],[30159,40820,"O'Hare-bound"],[30160,40820,"Forest Pk-bound"],[30161,40830,"Loop-bound"],[30162,40830,"54th/Cermak-bound"],[30163,40840,"Linden-bound"],[30164,40840,"Howard-Loop-bound"],[30165,40850,"Outer Loop"],[30166,40850,"Inner Loop"],[30167,40870,"Kimball-bound"],[30168,40870,"Loop-bound"],[30169,40880,"Howard-bound"],[30170,40880,"95th-bound"],[30171,40890,"Terminal arrival"],[30172,40890,"Forest Pk-bound"],[30173,40900,"Terminal arrival"],[30174,40900,"95th-bound"],[30175,40900,"Linden, Skokie-bound"],[30176,40900,"Terminal arrival"],[30177,40910,"Howard-bound"],[30178,40910,"95th-bound"],[30179,40920,"O'Hare-bound"],[30180,40920,"Forest Pk-bound"],[30181,40930,"Loop-bound"],[30182,40930,"Arrival"],[30183,40940,"Harlem-bound"],[30184,40940,"Ashland-bound"],[30185,40960,"Loop-bound"],[30186,40960,"Midway-bound"],[30187,40970,"O'Hare-bound"],[30188,40970,"Forest Pk-bound"],[30189,40980,"O'Hare-bound"],[30190,40980,"Terminal arrival"],[30191,40990,"Howard-bound"],[30192,40990,"95th-bound"],[30193,41000,"Howard-bound"],[30194,41000,"95th-bound"],[30195,41010,"Kimball-bound"],[30196,41010,"Loop-bound"],[30197,41020,"O'Hare-bound"],[30198,41020,"Forest Pk-bound"],[30199,41030,"Loop-bound"],[30200,41030,"54th/Cermak-bound"],[30201,41040,"Loop-bound"],[30202,41040,"54th/Cermak-bound"],[30203,41050,"Linden-bound"],[30204,41050,"Howard-Loop-bound"],[30205,41060,"Loop-bound"],[30206,41060,"Midway-bound"],[30207,41070,"63rd-bound"],[30208,41070,"Harlem-bound"],[30209,41080,"Harlem-bound"],[30210,41080,"63rd-bound"],[30211,41090,"Howard-bound"],[30212,41090,"95th-bound"],[30213,41120,"Harlem-bound"],[30214,41120,"63rd-bound"],[30215,41130,"Loop-bound"],[30216,41130,"Midway-bound"],[30217,41140,"Cottage Grove-bound"],[30218,41140,"Harlem-bound"],[30219,41150,"Loop-bound"],[30220,41150,"Midway-bound"],[30221,41160,"Loop-63rd-bound"],[30222,41160,"Harlem-54th/Cermak-bound"],[30223,41170,"Howard-bound"],[30224,41170,"95th-bound"],[30225,41180,"Kimball-bound"],[30226,41180,"Loop-bound"],[30227,41190,"Howard-bound"],[30228,41190,"95th-bound"],[30229,41200,"Howard-bound"],[30230,41200,"95th-bound"],[30231,41210,"Kimball-Linden-bound"],[30232,41210,"Loop-bound"],[30233,41220,"Howard-bound"],[30234,41220,"95th-bound"],[30235,41220,"Kimball-Linden-bound"],[30236,41220,"Loop-bound"],[30237,41230,"Howard-bound"],[30238,41230,"95th-bound"],[30239,41240,"O'Hare-bound"],[30240,41240,"Forest Pk-bound"],[30241,41250,"Linden-bound"],[30242,41250,"Howard-Loop-bound"],[30243,41260,"63rd-bound"],[30244,41260,"Harlem-bound"],[30245,41270,"Harlem-bound"],[30246,41270,"63rd-bound"],[30247,41280,"O'Hare-bound"],[30248,41280,"Forest Pk-bound"],[30249,41290,"Terminal arrival"],[30250,41290,"Loop-bound"],[30251,41300,"Howard-bound"],[30252,41300,"95th-bound"],[30253,41310,"Kimball-bound"],[30254,41310,"Loop-bound"],[30255,41320,"Howard-bound"],[30256,41320,"95th-bound"],[30257,41320,"Kimball-Linden-bound"],[30258,41320,"Loop-bound"],[30259,41330,"O'Hare-bound"],[30260,41330,"Forest Pk-bound"],[30261,41340,"O'Hare-bound"],[30262,41340,"Forest Pk-bound"],[30263,41350,"63rd-bound"],[30264,41350,"Harlem-bound"],[30265,41360,"63rd-bound"],[30266,41360,"Harlem-bound"],[30267,41380,"Howard-bound"],[30268,41380,"95th-bound"],[30269,41400,"Howard-bound"],[30270,41400,"95th-bound"],[30271,41410,"O'Hare-bound"],[30272,41410,"Forest Pk-bound"],[30273,41420,"Howard-bound"],[30274,41420,"95th-bound"],[30275,41430,"Howard-bound"],[30276,41430,"95th-bound"],[30277,41440,"Kimball-bound"],[30278,41440,"Loop-bound"],[30279,41450,"Howard-bound"],[30280,41450,"95th-bound"],[30281,41460,"Kimball-bound"],[30282,41460,"Loop-bound"],[30283,41480,"Kimball-bound"],[30284,41480,"Loop-bound"],[30285,41490,"Howard-bound"],[30286,41490,"95th-bound"],[30287,41500,"Kimball-bound"],[30288,41500,"Loop-bound"],[30289,41660,"Howard-bound"],[30290,41660,"95th-bound"],[30291,41670,"63rd-bound"],[30292,41670,"Harlem-bound"],[30293,40080,"Howard-Linden-bound"],[30294,40080,"Loop-bound"],[30295,41510,"Loop-63rd-bound"],[30296,41510,"Harlem-54th/Cermak-bound"],[30297,41680,"Dempster-Skokie-bound"],[30298,41680,"Howard-bound"],[30374,40380,"Forest Pk-bound"],[30375,40380,"O'Hare-bound"],[30381,41690,"Harlem-bound"],[30382,41690,"63rd-bound"],[30383,41700,"Outer Loop"],[30384,41700,"Inner Loop"],[30385,40540,"Loop-bound"],[30386,40540,"Linden-bound"],[30387,41710,"63rd-bound"],[30388,41710,"Harlem-bound"]]
+  /* end data */
+</script>
+<script>
+  // The watch's rules are in src/config.rs: "T <station or platform> <walk>" or "B <stop> <walk> [route]" a line,
+  // 6 stops, walk 0-30; alerts are route codes split by commas, 8 at most; a bus route is 1-4 letters or digits.
+  const SAVED = 6, ROUTES = 8, WALK = 30
+  const TRAIN_HOST = "lapi.transitchicago.com", BUS_HOST = "www.ctabustracker.com", KEY = "?key"
+  const LINES = [["Red", "Red"], ["Blue", "Blue"], ["Brn", "Brown"], ["G", "Green"], ["Org", "Orange"],
+    ["P", "Purple"], ["Pink", "Pink"], ["Y", "Yellow"]]
+  const WHY = {
+    invalid: "This version of FMC Companion can't keep these keys. Update it and try again.",
+    token: "That looks like a key. Put it in a key field below.",
+    full: "This app's storage on the phone is full.",
+  }
+  const lineName = code => LINES.find(l => l[0] == code)?.[1] ?? code
+  const byStation = new Map(STATIONS.map(s => [s[0], s]))
+  const stationOf = id => id >= 40000 ? id : PLATFORMS.find(p => p[0] == id)?.[1]
+
+  // Station names repeat (there are five Western stops), so each one names its lines too.
+  const stationLabel = s => `${s[1]} (${s[2].split(" ").map(lineName).join(", ")})`
+  const sorted = [...STATIONS].sort((a, b) => stationLabel(a).localeCompare(stationLabel(b)))
+
+  const option = (value, text) => Object.assign(document.createElement("option"), { value, textContent: text })
+
+  const fill = (set, saved) => {
+    const station = set.querySelector("[name=station]"), platform = set.querySelector("[name=platform]")
+    station.append(option("", "Choose"), ...sorted.map(s => option(s[0], stationLabel(s))))
+    station.options[0].disabled = true
+    const directions = () => {
+      platform.replaceChildren(option(station.value, "Both directions"),
+        ...PLATFORMS.filter(p => p[1] == station.value).map(p => option(p[0], p[2])))
+    }
+    station.onchange = directions
+    const at = saved && stationOf(saved)
+    station.value = at && byStation.has(at) ? at : ""
+    directions()
+    if (saved) platform.value = saved
+  }
+
+  const add = (kind, s) => {
+    if (stops.children.length >= SAVED) return
+    const set = document.getElementById(kind).content.firstElementChild.cloneNode(true)
+    set.dataset.kind = kind
+    if (kind == "train") fill(set, s?.id)
+    else {
+      set.querySelector("[name=stop]").value = s?.id ?? ""
+      set.querySelector("[name=route]").value = s?.route ?? ""
+    }
+    set.querySelector("[name=walk]").value = s?.walk ?? 0
+    set.querySelector("[name=up]").onclick = () => set.previousElementSibling?.before(set)
+    set.querySelector("[name=remove]").onclick = () => { set.remove(); count() }
+    stops.append(set)
+    count()
+  }
+  const count = () => { addTrain.disabled = addBus.disabled = save.disabled || stops.children.length >= SAVED }
+
+  const parseStops = text => text.split("\n").map(l => l.trim().split(/\s+/)).filter(w => /^[TB]$/i.test(w[0]))
+    .map(w => ({ kind: /^t$/i.test(w[0]) ? "train" : "bus", id: +w[1], walk: Math.min(+w[2] || 0, WALK), route: w[3] ?? "" }))
+
+  const walkOf = (set, where) => {
+    const v = set.querySelector("[name=walk]").value.trim()
+    const n = v == "" ? 0 : Number(v)
+    if (!Number.isInteger(n) || n < 0 || n > WALK) throw new Error(`${where}: walk time is 0 to ${WALK} minutes.`)
+    return n
+  }
+
+  const stopsValue = () => [...stops.children].map((set, i) => {
+    const where = `Stop ${i + 1}`
+    if (set.dataset.kind == "train") {
+      const id = set.querySelector("[name=platform]").value
+      if (!id) throw new Error(`${where}: choose a station.`)
+      return `T ${id} ${walkOf(set, where)}`
+    }
+    const id = set.querySelector("[name=stop]").value.trim()
+    if (!/^\d+$/.test(id) || +id < 1 || +id >= 30000) throw new Error(`${where}: the stop number is the number on the sign, such as 1820.`)
+    const route = set.querySelector("[name=route]").value.trim().toUpperCase()
+    if (route && !/^[A-Z0-9]{1,4}$/.test(route)) throw new Error(`${where}: a route is a number such as 22 or X9.`)
+    return `B ${+id} ${walkOf(set, where)}${route ? " " + route : ""}`
+  }).join("\n")
+
+  const routesValue = () => {
+    const picked = [...lines.querySelectorAll("input:checked")].map(i => i.value)
+    const buses = buses_.value.split(/[\s,]+/).filter(Boolean).map(r => r.toUpperCase())
+    const bad = buses.find(r => !/^[A-Z0-9]{1,4}$/.test(r))
+    if (bad) throw new Error(`"${bad}" isn't a bus route. Use route numbers such as 22 or X9.`)
+    const all = [...new Set([...picked, ...buses])]
+    if (all.length > ROUTES) throw new Error(`Pick at most ${ROUTES} routes for alerts. You have ${all.length}.`)
+    return all.join(", ")
+  }
+
+  const keyOf = input => {
+    const v = input.value.trim()
+    if (v && !/^[A-Za-z0-9]{8,64}$/.test(v)) throw new Error("A key is letters and digits only. Copy it from the email again.")
+    return v
+  }
+  const hasKey = async host => (await fmc.headers(host)).includes(KEY)
+
+  const buses_ = document.getElementById("buses")
+  lines.append(...LINES.map(([code, name]) => {
+    const l = document.createElement("label")
+    const box = Object.assign(document.createElement("input"), { type: "checkbox", value: code })
+    l.append(box, `${name} Line`)
+    return l
+  }))
+
+  const load = async () => {
+    const [kept, routes] = await Promise.all([fmc.get("stops"), fmc.get("alerts")])
+    stops.replaceChildren()
+    save.disabled = false
+    for (const s of parseStops(kept ?? "")) add(s.kind, s)
+    count()
+    const words = (routes ?? "").split(/[\s,]+/).filter(Boolean)
+    const codes = new Map(LINES.map(l => [l[0].toLowerCase(), l[0]]))
+    for (const box of lines.querySelectorAll("input")) box.checked = words.some(w => codes.get(w.toLowerCase()) == box.value)
+    buses_.value = words.filter(w => !codes.has(w.toLowerCase())).join(", ")
+    const [t, b] = await Promise.all([hasKey(TRAIN_HOST), hasKey(BUS_HOST)].map(p => p.catch(() => false)))
+    trainKey.placeholder = t ? "Saved" : ""
+    busKey.placeholder = b ? "Saved" : ""
+  }
+
+  addTrain.onclick = () => add("train")
+  addBus.onclick = () => add("bus")
+  form.onsubmit = async e => {
+    e.preventDefault()
+    try {
+      const value = stopsValue(), routes = routesValue(), train = keyOf(trainKey), bus = keyOf(busKey)
+      await fmc.set("stops", value)
+      await fmc.set("alerts", routes)
+      if (train) await fmc.setHeader(TRAIN_HOST, KEY, train)
+      if (bus) await fmc.setHeader(BUS_HOST, KEY, bus)
+      trainKey.value = busKey.value = ""
+      await load()
+      note.textContent = "Saved."
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+  }
+  load().catch(e => note.textContent = WHY[e.message] ?? e.message)
+</script>
