@@ -1,5 +1,5 @@
 # The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
 name = "Orbit"
 summary = "Guard the rim: turn the crown to keep the ball inside the glass"
-version = "0.1.1"
+version = "0.1.2"
 author = "The figOS Authors"
