@@ -1,18 +1,20 @@
 Arrivals for Chicago's L trains and buses on your watch, in minutes.
 
-Save up to six stops: L stations, single platforms or bus stops. Each one gets a row with its next arrivals, such as
-"Due, 4, 9 min". Tap a row to see where each train or bus is headed.
+The app opens on the stop you're at. If one of your saved stops is within a short walk, you get that one; otherwise
+it uses the GPS to show the closest L station or bus stop. Each line and direction gets its own card, like the signs
+on the platform: "Howard, Red, then 11" with the next train's minutes in large type on the right.
 
-Give a stop your walk time and its row counts down to when you should head out ("Leave in 3 min"). The watch buzzes
-once for each train or bus when it's time to go.
+Swipe sideways for your other saved stops (up to six), the stops around you, and the alerts for your lines. You can
+save any stop near you from the watch. A saved stop can be a whole station, one platform ("Loop-bound"), or a bus
+stop.
 
-Near me uses the watch's GPS to find the two closest L stations and the closest bus stops, with their arrivals. You
-can save any of them from the watch.
+Give a stop your walk time and its page shows when to head out ("Leave in 3 min"). The watch buzzes once for each
+train or bus when it's time to go. If one of the stop's lines has delays, the alert shows on that stop's page; tap
+it to read the whole alert.
 
-The alerts screen shows the status of the lines and routes you ride, such as "Normal Service" or "Minor Delays", with
-the alert's headline when there is one. The watch buzzes if a route runs into delays while the app is open.
-
-To keep it one swipe from the watch face, long-press Chicago Transit in Apps and choose Add page.
+Long-press Chicago Transit in Apps to add it as a page next to the watch face, which shows the stop you're at, or as
+a widget card. The card lists the next trains at your first saved stop as clock times, so it stays correct after the
+app closes; it updates each time you open the app.
 
 ## Setup
 
@@ -30,8 +32,8 @@ Alerts work without a key.
 
 - Your keys stay on your phone. The phone adds them to each request, and they never go to the watch.
 - Your saved stops go to the watch over Bluetooth, where someone nearby could read them.
-- Near me reads your position on the watch and never sends it anywhere. To get arrivals, the watch sends the phone
-  the numbers of the stops closest to you, and those numbers do go over Bluetooth. That only happens while Near me
+- The app reads your position on the watch and never sends it anywhere. To get arrivals, the watch sends the phone
+  the numbers of the stops closest to you, and those numbers do go over Bluetooth. The GPS is on only while the app
   is open.
 
 This app isn't made by or affiliated with the Chicago Transit Authority. Data provided by Chicago Transit Authority.

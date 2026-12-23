@@ -45,11 +45,19 @@ fn main() {
     }
     writeln!(rs, "];").unwrap();
     let platforms = rows("l-platforms.csv");
-    writeln!(rs, "/// Each platform's id and its station's index in [`STATIONS`].").unwrap();
-    writeln!(rs, "pub const PLATFORMS: [(u16, u8); {}] = [", platforms.len()).unwrap();
+    // "Austin (O'Hare-bound)": the part in brackets, each written once
+    let direction = |p: &Vec<String>| p[2].rsplit_once('(').map_or("", |(_, d)| d.trim_end_matches(')')).to_string();
+    let mut directions: Vec<String> = platforms.iter().map(direction).collect();
+    directions.sort();
+    directions.dedup();
+    writeln!(rs, "/// Where a platform's trains go: \"Loop-bound\".").unwrap();
+    writeln!(rs, "pub const DIRECTIONS: [&str; {}] = {:?};", directions.len(), directions).unwrap();
+    writeln!(rs, "/// Each platform's id, its station's index in [`STATIONS`], its index in [`DIRECTIONS`].").unwrap();
+    writeln!(rs, "pub const PLATFORMS: [(u16, u8, u8); {}] = [", platforms.len()).unwrap();
     for p in &platforms {
         let i = stations.iter().position(|s| s[0] == p[1]).unwrap();
-        writeln!(rs, "    ({}, {i}),", p[0]).unwrap();
+        let d = directions.iter().position(|d| *d == direction(p)).unwrap();
+        writeln!(rs, "    ({}, {i}, {d}),", p[0]).unwrap();
     }
     writeln!(rs, "];").unwrap();
 

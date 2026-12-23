@@ -243,7 +243,7 @@ fn no_phone_keeps_asking_slower() {
 fn near_the_watch_and_saving_a_stop() {
     let mut a = app();
     let now = start(&mut a, b"T 41320 5", b"Y");
-    a.focus = Focus::Near;
+    a.focus = Focus::Board(Which::Station(0));
     a.near_on(true);
     // Belmont and Sheffield
     a.position(4193970, -8765341, now);

@@ -54,6 +54,11 @@ pub fn station_of(id: u16) -> Option<&'static Station> {
     station(id).or_else(|| PLATFORMS.iter().find(|p| p.0 == id).map(|p| &STATIONS[p.1 as usize]))
 }
 
+/// Where a platform's trains go, "Loop-bound"; `None` for a station (both ways).
+pub fn direction(id: u16) -> Option<&'static str> {
+    PLATFORMS.iter().find(|p| p.0 == id).map(|p| DIRECTIONS[p.2 as usize])
+}
+
 /// Metres between two positions; flat earth is close enough across a city.
 pub fn metres(lat: i32, lon: i32, lat2: i32, lon2: i32) -> u32 {
     // 1e-5 degrees: 111.3 cm north-south, 82.9 cm east-west at Chicago's 41.9 degrees north
@@ -163,6 +168,8 @@ mod tests {
         assert_eq!(PLATFORMS.len(), 302);
         assert_eq!(bus_stop_count(), 10678);
         assert_eq!(station_of(30070).map(|s| s.name), Some("Southport")); // a platform
+        assert_eq!(direction(30258), Some("Loop-bound"));
+        assert_eq!(direction(41320), None);
         assert_eq!(station_of(40360).map(|s| s.name), Some("Southport"));
     }
 
