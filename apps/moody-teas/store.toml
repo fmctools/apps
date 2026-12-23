@@ -1,6 +1,6 @@
 # The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
 name = "Moody Teas"
 summary = "Your Moody Teas member code to scan at the register, a steep timer for every tea, and whether we're at a market today"
-version = "0.3.1"
+version = "0.3.2"
 author = "rolontloss"
 screenshots = ["shots/card.png", "shots/gold.png", "shots/timer.png", "shots/teas.png", "shots/steeping.png", "shots/market.png", "shots/widget-card.png", "shots/widget.png"]

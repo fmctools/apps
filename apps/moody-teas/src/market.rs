@@ -11,6 +11,7 @@
 //! `closes` are minutes of that day, all ones when the phone doesn't know them. `name` is the market's, UTF-8, at
 //! most 32 bytes. Numbers are little-endian. Nothing here is about the member: it is the public market calendar.
 
+use companion_rpc::clock::{self, Hours};
 use crate::card::Name;
 use crate::line::Line;
 
@@ -130,14 +131,9 @@ pub fn when(day: u32) -> Line {
     Line::new().text(WEEKDAYS[(day % 7) as usize]).text(", ").text(MONTHS[(month as usize + 11) % 12]).text(" ").number(of_month)
 }
 
-fn time(line: Line, minute: u16) -> Line {
-    let (hour, minute) = (u32::from(minute) / 60, u32::from(minute) % 60);
-    let line = line.number(if hour % 12 == 0 { 12 } else { hour % 12 }).text(if minute < 10 { ":0" } else { ":" }).number(minute);
-    line.text(if hour < 12 { " AM" } else { " PM" })
-}
-
-/// "10:00 AM to 2:00 PM", or what of it the phone knew.
-pub fn hours(stop: &Stop) -> Option<Line> {
+/// "10:00 AM to 2:00 PM" ("10:00 to 14:00" on a 24 hour clock), or what of it the phone knew.
+pub fn hours(stop: &Stop, clock: Hours) -> Option<Line> {
+    let time = |line: Line, minute: u16| line.text(clock::of_day(clock, i32::from(minute)).as_str());
     match (stop.opens, stop.closes) {
         (Some(opens), Some(closes)) => Some(time(time(Line::new(), opens).text(" to "), closes)),
         (Some(opens), None) => Some(time(Line::new().text("From "), opens)),
@@ -233,11 +229,16 @@ pub mod tests {
         assert_eq!(when(day(2028, 2, 29)).as_str(), "Tue, Feb 29");
         assert_eq!(when(day(2028, 3, 1)).as_str(), "Wed, Mar 1");
         assert_eq!(when(day(2099, 12, 31)).as_str(), "Thu, Dec 31");
-        assert_eq!(hours(&stop(0, "")).unwrap().as_str(), "10:00 AM to 2:00 PM");
-        let odd = |opens, closes| hours(&Stop { opens, closes, ..stop(0, "") });
-        assert_eq!(odd(Some(0), Some(725)).unwrap().as_str(), "12:00 AM to 12:05 PM");
-        assert_eq!(odd(Some(450), None).unwrap().as_str(), "From 7:30 AM");
-        assert_eq!(odd(None, Some(1439)).unwrap().as_str(), "Until 11:59 PM");
-        assert!(odd(None, None).is_none());
+        let (t, tf) = (Hours::Twelve, Hours::TwentyFour);
+        assert_eq!(hours(&stop(0, ""), t).unwrap().as_str(), "10:00 AM to 2:00 PM");
+        assert_eq!(hours(&stop(0, ""), tf).unwrap().as_str(), "10:00 to 14:00");
+        let odd = |opens, closes, clock| hours(&Stop { opens, closes, ..stop(0, "") }, clock);
+        assert_eq!(odd(Some(0), Some(725), t).unwrap().as_str(), "12:00 AM to 12:05 PM");
+        assert_eq!(odd(Some(0), Some(725), tf).unwrap().as_str(), "00:00 to 12:05");
+        assert_eq!(odd(Some(450), None, t).unwrap().as_str(), "From 7:30 AM");
+        assert_eq!(odd(Some(450), None, tf).unwrap().as_str(), "From 07:30");
+        assert_eq!(odd(None, Some(1439), t).unwrap().as_str(), "Until 11:59 PM");
+        assert_eq!(odd(None, Some(1439), tf).unwrap().as_str(), "Until 23:59");
+        assert!(odd(None, None, t).is_none());
     }
 }

@@ -12,6 +12,7 @@
 //! pill and its button, the sage of a "Yes", and the member card itself, which is sage, or gold for a gold card, with
 //! dark type as on the phone's card.
 
+use companion_rpc::clock::Hours;
 use crate::card::Card;
 use crate::line::Line;
 use crate::market::{self, Today};
@@ -486,7 +487,7 @@ impl Screen {
 
     /// Whether Moody Teas is at a market today: yes with the market and its hours, no with the next one, or that
     /// the phone has to say first.
-    pub fn market(&mut self, b: &mut Batch, today: Today) -> Result<(), LvError> {
+    pub fn market(&mut self, b: &mut Batch, today: Today, clock: Hours) -> Result<(), LvError> {
         let parent = self.room(b, MARKET)?;
         let page = plain(b, parent)?;
         self.parts[MARKET] = Some(page);
@@ -501,7 +502,7 @@ impl Screen {
             Today::Yes(stop) => {
                 pill(b, page, answer, (ANSWER_W, ANSWER_H), fill(SAGE), fill(SAGE_INK), FONT_CLOCK, "Yes")?;
                 lines(b, page, (Align::TopMid, FIRST_Y), (330, 64), FONT_SMALL, stock::WHITE, stop.name.as_str())?;
-                if let Some(hours) = market::hours(stop) {
+                if let Some(hours) = market::hours(stop, clock) {
                     line(b, page, (Align::TopMid, SECOND_Y), 340, stock::FONT, stock::WHITE, hours.as_str())?;
                 }
             }
@@ -638,8 +639,10 @@ mod tests {
                     assert_eq!((screen.tap(button.0 as i16), screen.tap(ring.0 as i16)), (Some(Tap::Button), None));
                 }
                 for day in [from - 1, from, from + 2, from + 3] {
-                    screen.market(&mut b, markets.today(day)).unwrap();
-                    send(&mut b).unwrap();
+                    for clock in [Hours::Twelve, Hours::TwentyFour] {
+                        screen.market(&mut b, markets.today(day), clock).unwrap();
+                        send(&mut b).unwrap();
+                    }
                 }
                 for (page, glide) in [(TIMER, true), (MARKET, false), (CARD, false)] {
                     screen.show(&mut b, page, glide).unwrap();

@@ -1,0 +1,46 @@
+<title>Moody Teas</title>
+<style>
+  body { margin: 16px }
+  form { display: grid; gap: 16px }
+  fieldset { display: grid; gap: 12px; margin: 0; padding: 0; border: 0 }
+  legend { padding: 0 0 6px; font-size: 15px }
+  fieldset label { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  input { width: 22px; height: 22px; margin: 0 }
+  button { font: inherit; width: 100%; padding: 12px; border-radius: 12px; border: 0; background: #0068d6; color: #fff }
+  button:disabled { opacity: .5 }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+</style>
+<form id="form">
+  <fieldset>
+    <legend>Times of day</legend>
+    <label><input type="radio" name="clock" value="12">12-hour, like 1:30 PM</label>
+    <label><input type="radio" name="clock" value="24">24-hour, like 13:30</label>
+  </fieldset>
+  <button id="save" disabled>Save</button>
+  <output id="note"></output>
+  <p>Moody Teas reads this when it opens. The choice goes to the watch over Bluetooth.</p>
+</form>
+<script>
+  // The watch's rules are in companion-rpc's clock.rs: key "clock", "12" or "24". Nothing stored means 12-hour.
+  const DEFAULT = "12"
+  const WHY = {
+    invalid: "Your phone couldn't store this choice.",
+    full: "This app's storage on the phone is full.",
+  }
+
+  const load = async () => {
+    const kept = await fmc.get("clock")
+    form.clock.value = kept === "12" || kept === "24" ? kept : DEFAULT
+    save.disabled = false
+  }
+
+  form.onsubmit = async e => {
+    e.preventDefault()
+    try {
+      await fmc.set("clock", form.clock.value)
+      await load()
+      note.textContent = "Saved."
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+  }
+  load().catch(e => note.textContent = WHY[e.message] ?? e.message)
+</script>

@@ -42,6 +42,9 @@ The phone gives the watch the market days for the week ahead whenever it updates
 from those with its own clock. If the phone has not updated it for more than a week, the page asks you to open Moody
 Teas on your phone.
 
+Market hours show as 12-hour (10:00 AM to 2:00 PM). For 24-hour (10:00 to 14:00), open the app's settings in FMC
+Companion and pick 24-hour. Without FMC Companion the hours stay 12-hour.
+
 ## Next to the watch face
 
 On firmware with widget cards and app pages, a long press on Moody Teas in the app list offers "Add widget" and

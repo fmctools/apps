@@ -34,6 +34,7 @@ mod device {
     use cmf_wp2_app::lv::{Batch, Lv, LvError};
     use cmf_wp2_app::{Api, BUTTON, Column, LV, MSG_MAX, PAGE, PAUSE, RESUME, WIDGET, stock};
     use cmf_wp2_ui::haptic::{ALERT, DOUBLE, Motor};
+    use companion_rpc::clock::{Fetch, Hours};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -86,6 +87,10 @@ mod device {
         offer: Offer,
         /// The part the finger went down on, until it lifts or something comes between.
         pressed: Option<i16>,
+        /// 12 or 24 hours for the market hours, from the app's settings in FMC Companion. The Moody Teas phone app's
+        /// own messages (`MT1`) are a separate stream on the same channel.
+        clock: Fetch,
+        ids: u8,
     }
 
     impl App {
@@ -152,7 +157,8 @@ mod device {
                 return;
             }
             let today = self.kept.markets.as_ref().map_or(Today::Unknown, |markets| markets.today(self.clock() / 86_400));
-            let _ = self.screen.market(&mut self.batch, today).and_then(|()| self.batch.submit(&self.lv));
+            let clock = self.kept.clock.unwrap_or(Hours::Twelve);
+            let _ = self.screen.market(&mut self.batch, today, clock).and_then(|()| self.batch.submit(&self.lv));
         }
 
         /// Everything, as the app opens: the card first, or the timer when a tea is steeping.
@@ -226,6 +232,9 @@ mod device {
         /// A message from the phone: a card or market days that changed are kept and drawn. Another member's card
         /// is asked about on the card's page, which comes up for it.
         fn message(&mut self, m: &[u8]) {
+            if m.starts_with(b"R1A") {
+                return self.clock_answer(m);
+            }
             let (card, markets, waiting) = (self.kept.card, self.kept.markets, self.offer.card);
             if let Some(answer) = card::take(&mut self.kept.card, &mut self.kept.markets, &mut self.offer, m) {
                 self.api.send(answer);
@@ -244,6 +253,25 @@ mod device {
                     self.draw_market();
                 }
                 self.fresh();
+            }
+        }
+
+        /// FMC Companion's answer about the clock: a change is kept and the market hours drawn again.
+        fn clock_answer(&mut self, m: &[u8]) {
+            let Some(choice) = self.clock.take(m) else { return };
+            if core::mem::replace(&mut self.kept.clock, choice) == choice {
+                return;
+            }
+            self.save();
+            if !self.paused {
+                self.draw_market();
+            }
+        }
+
+        /// Asks FMC Companion for the clock when due.
+        fn poll(&mut self) {
+            if let Some(req) = self.clock.due(self.api.now(), &mut self.ids) {
+                self.api.send(req.as_bytes());
             }
         }
 
@@ -275,6 +303,7 @@ mod device {
         /// On the screen again: the card may have changed, and the day may have turned.
         fn back(&mut self) {
             self.paused = false;
+            self.clock.start(self.api.now());
             self.hello();
             self.fresh();
             self.draw_market();
@@ -371,7 +400,8 @@ mod device {
         }
         let single = paged.is_none();
         let screen = paged.unwrap_or_else(Screen::single);
-        let mut app = App { api, lv, batch, kept, screen, single, motor: Motor::new(api), touched: 0, awake: false, said: None, asked: false, shown: 0, alerts: 0, alerted: 0, paused: false, stale: false, offer: Offer::default(), pressed: None };
+        let mut app = App { api, lv, batch, kept, screen, single, motor: Motor::new(api), touched: 0, awake: false, said: None, asked: false, shown: 0, alerts: 0, alerted: 0, paused: false, stale: false, offer: Offer::default(), pressed: None, clock: Fetch::new(), ids: 0 };
+        app.clock.start(api.now());
         // a steep that finished while the app was away is shown, not buzzed again
         app.said = app.kept.steep.map(|steep| steep.phase(app.clock()));
         app.alerts = ALERTS;
@@ -394,6 +424,10 @@ mod device {
             }
             if let Some(motor) = app.motor.wait() {
                 wait = wait.min(motor);
+            }
+            if !app.paused {
+                app.poll();
+                wait = wait.min(app.clock.wait(api.now()));
             }
             let event = api.event(wait);
             app.motor.update();
