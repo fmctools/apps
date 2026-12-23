@@ -4,6 +4,9 @@
 //!   `B <stop id> <walk minutes> [route]` for a bus. Walk 0: no "time to leave" buzz.
 //! - `alerts`: the routes whose service alerts to show, separated by commas or spaces (`Red, Brn, 22`). Empty: the
 //!   routes of the saved stops.
+//! - `keys`: which Tracker keys there are, `T <key>` for Train Tracker and `B <key>` for Bus Tracker, a line each.
+//!   `$` for a key FMC Companion keeps itself (`fmc.setSecret`): the watch asks with `key=$key$` and the phone fills
+//!   it in, so the key never crosses the link. Else the key itself, from a companion without `setSecret`.
 //!
 //! Every value is untrusted (a link or an old page may have written it): what doesn't parse is skipped.
 
@@ -13,6 +16,53 @@ use core::fmt::Write;
 
 pub const STOPS_KEY: &str = "stops";
 pub const ALERTS_KEY: &str = "alerts";
+pub const KEYS_KEY: &str = "keys";
+/// The longest Tracker key the page takes.
+pub const KEY_MAX: usize = 64;
+
+/// A Tracker key as the watch has it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Key {
+    #[default]
+    None,
+    /// Kept on the phone: the address says `$key$`.
+    Phone,
+    /// The key itself.
+    Own(Str<KEY_MAX>),
+}
+
+impl Key {
+    /// What goes after `key=`; None without a key.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Key::None => None,
+            Key::Phone => Some("$key$"),
+            Key::Own(k) => Some(k.as_str()),
+        }
+    }
+}
+
+/// The two keys from a `keys` value; a line that doesn't parse is skipped.
+pub fn parse_keys(v: &[u8]) -> (Key, Key) {
+    let (mut train, mut bus) = (Key::None, Key::None);
+    for line in core::str::from_utf8(v).unwrap_or("").lines() {
+        let mut w = line.split_ascii_whitespace();
+        let (Some(kind), Some(k), None) = (w.next(), w.next(), w.next()) else { continue };
+        let key = if k == "$" {
+            Key::Phone
+        } else if (8..=KEY_MAX).contains(&k.len()) && k.bytes().all(|c| c.is_ascii_alphanumeric()) {
+            Key::Own(Str::from(k))
+        } else {
+            continue;
+        };
+        match kind {
+            "T" => train = key,
+            "B" => bus = key,
+            _ => {}
+        }
+    }
+    (train, bus)
+}
 pub const SAVED_MAX: usize = 6;
 pub const ROUTES_MAX: usize = 8;
 /// A value of `fmc.set`.
@@ -123,6 +173,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys() {
+        let (t, b) = parse_keys(b"T $\nB abcdefgh12345678\n");
+        assert_eq!(t, Key::Phone);
+        assert_eq!(b.text(), Some("abcdefgh12345678"));
+        assert_eq!(t.text(), Some("$key$"));
+        assert_eq!(parse_keys(b""), (Key::None, Key::None));
+        // too short, not letters and digits, an extra word, an unknown kind
+        assert_eq!(parse_keys(b"T short\nB a-b-c-d-e-f\nT $ x\nX $"), (Key::None, Key::None));
+    }
 
     #[test]
     fn stops_from_the_page() {

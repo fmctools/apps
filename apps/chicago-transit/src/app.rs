@@ -2,7 +2,7 @@
 //! routes' alerts, which request to send to the phone next, and when to buzz. `main.rs` feeds it the time, the
 //! phone's messages and GPS fixes, and draws [`crate::ui`] from it.
 
-use crate::config::{ALERTS_KEY, Config, ROUTES_MAX, SAVED_MAX, STOPS_KEY, Saved};
+use crate::config::{ALERTS_KEY, Config, KEYS_KEY, Key, ROUTES_MAX, SAVED_MAX, STOPS_KEY, Saved};
 use crate::cta::{self, Arrival, Arrivals, Level, Problem, Route};
 use crate::places;
 use crate::text::Str;
@@ -22,8 +22,6 @@ const SILENT_MS: u32 = 30_000;
 const CHANGED: &[u8] = b"R1C";
 /// The body an answer can carry: the head and 31 records.
 pub const BODY_MAX: usize = 31 * rpc::RECORD_MAX;
-/// The most messages one request takes: a `storage.put` of six saved stops (about 90 bytes) takes one.
-const PARTS: usize = 4;
 /// Stops near the watch: two stations, four bus stops.
 pub const NEAR_STATIONS: usize = 2;
 pub const NEAR_STOPS: usize = 4;
@@ -112,6 +110,7 @@ pub enum Which {
 enum Job {
     Stops,
     Routes,
+    Keys,
     Board(Which),
     Status(u8),
     Headline(u8, bool),
@@ -168,6 +167,9 @@ pub struct App {
     /// The stops' list came from the phone: the saved boards can be asked for.
     pub have_stops: bool,
     have_routes: bool,
+    have_keys: bool,
+    /// Train Tracker's key, then Bus Tracker's.
+    pub keys: (Key, Key),
     config_state: State,
     pub saved: [Board; SAVED_MAX],
     pub near: Near,
@@ -186,7 +188,10 @@ pub struct App {
     body: [u8; BODY_MAX],
     end: usize,
     head: Option<(usize, u16)>,
-    out: [Option<rpc::Msg>; PARTS],
+    /// The message to send now: a part of a multi-part request is made again from its payload when its turn comes.
+    out: Option<rpc::Msg>,
+    /// A multi-part request: (id, method, payload length), the payload at the start of `body` until all parts are out.
+    multi: Option<(u8, u8, u16)>,
     n_out: u8,
     sent_out: u8,
     buzzed: [(u8, u32); 8],
@@ -210,7 +215,6 @@ impl App {
             head_due: None,
             planned_next: false,
         };
-        const NO_MSG: Option<rpc::Msg> = None;
         App {
             config: Config {
                 saved: [Saved { bus: false, id: 0, walk: 0, route: Str::new() }; SAVED_MAX],
@@ -220,6 +224,8 @@ impl App {
             },
             have_stops: false,
             have_routes: false,
+            have_keys: false,
+            keys: (Key::None, Key::None),
             config_state: State::Waiting,
             saved: [B; SAVED_MAX],
             near: Near { on: false, at: None, stations: [(0, 0); 2], n_stations: 0, stops: [(0, 0); 4], n_stops: 0, boards: [B; 6] },
@@ -236,10 +242,12 @@ impl App {
             body: [0; BODY_MAX],
             end: 0,
             head: None,
-            out: [NO_MSG; PARTS],
+            out: None,
+            multi: None,
             n_out: 0,
             sent_out: 0,
-            buzzed: [(0, 0); 8],
+            // no stop has index 0xFF: an empty slot matches nothing
+            buzzed: [(0xFF, 0); 8],
             n_buzzed: 0,
         }
     }
@@ -365,6 +373,7 @@ impl App {
     pub fn reload(&mut self, now: u32) {
         self.have_stops = false;
         self.have_routes = false;
+        self.have_keys = false;
         self.refresh(now);
     }
 
@@ -491,15 +500,10 @@ impl App {
             }
             let Some((a, lead)) = self.leave(i, now) else { continue };
             let key = (i as u8, a.vehicle);
-            if lead <= 0 && !self.buzzed[..self.n_buzzed as usize].contains(&key) {
-                let n = self.n_buzzed as usize;
-                if n == self.buzzed.len() {
-                    self.buzzed.copy_within(1.., 0);
-                    self.buzzed[n - 1] = key;
-                } else {
-                    self.buzzed[n] = key;
-                    self.n_buzzed += 1;
-                }
+            if lead <= 0 && !self.buzzed.contains(&key) {
+                // a ring: the oldest goes first
+                self.buzzed[self.n_buzzed as usize % self.buzzed.len()] = key;
+                self.n_buzzed = self.n_buzzed.wrapping_add(1);
                 self.buzz = true;
                 self.changed = true;
             }
@@ -527,6 +531,9 @@ impl App {
         }
         if !self.have_routes {
             return Some((Job::Routes, now));
+        }
+        if !self.have_keys {
+            return Some((Job::Keys, now));
         }
         // first what's shown, when due
         let shown: Option<(Job, u32)> = match self.focus {
@@ -575,6 +582,16 @@ impl App {
                 if !reached(now, at) {
                     return None;
                 }
+                if let Job::Board(w) = j {
+                    if self.key_of(w) == Key::None {
+                        // nothing to ask with: the settings page has no key for it yet
+                        let b = self.board_mut(w);
+                        b.state = State::NoKey;
+                        b.due = now.wrapping_add(USER_MS);
+                        self.changed = true;
+                        return None;
+                    }
+                }
                 self.job = Some(j);
                 self.call.now(now);
             }
@@ -582,7 +599,13 @@ impl App {
             (self.end, self.head) = (0, None);
             self.build(id, self.job?);
         }
-        self.out.get(self.sent_out as usize).filter(|_| self.n_out > self.sent_out)?.as_ref().map(|m| m.as_bytes())
+        if self.n_out <= self.sent_out {
+            return None;
+        }
+        if let Some((id, method, n)) = self.multi {
+            self.out = rpc::parts(id, method, &self.body[..n as usize])?.nth(self.sent_out as usize);
+        }
+        self.out.as_ref().map(|m| m.as_bytes())
     }
 
     /// The message [`App::poll`] gave went out.
@@ -590,48 +613,71 @@ impl App {
         self.sent_out = (self.sent_out + 1).min(self.n_out);
     }
 
+    /// The key for a board's host: Train Tracker's or Bus Tracker's.
+    fn key_of(&self, w: Which) -> Key {
+        let bus = match w {
+            Which::Saved(i) => self.config.saved[i as usize].bus,
+            Which::Station(_) => false,
+            Which::Stop(_) => true,
+        };
+        if bus { self.keys.1 } else { self.keys.0 }
+    }
+
     fn build(&mut self, id: u8, job: Job) {
-        let url;
-        let msg: Option<rpc::Msg> = match job {
-            Job::Stops => rpc::storage_get(id, STOPS_KEY),
-            Job::Routes => rpc::storage_get(id, ALERTS_KEY),
-            Job::Status(i) => {
-                url = cta::status_url(&self.alerts[i as usize].route);
-                rpc::http_get(id, url.as_str())
+        let url = match job {
+            Job::Stops | Job::Routes | Job::Keys => {
+                let key = match job {
+                    Job::Stops => STOPS_KEY,
+                    Job::Routes => ALERTS_KEY,
+                    _ => KEYS_KEY,
+                };
+                self.one(rpc::storage_get(id, key));
+                return;
             }
-            Job::Headline(i, unplanned) => {
-                url = cta::alerts_url(&self.alerts[i as usize].route, unplanned);
-                rpc::http_get(id, url.as_str())
-            }
+            Job::Status(i) => cta::status_url(&self.alerts[i as usize].route),
+            Job::Headline(i, unplanned) => cta::alerts_url(&self.alerts[i as usize].route, unplanned),
             Job::Board(w) => {
                 let size = self.board(w).size;
-                url = match w {
+                let key = self.key_of(w);
+                let key = key.text().unwrap_or("");
+                match w {
                     Which::Saved(i) => {
                         let s = self.config.saved[i as usize];
-                        if s.bus { cta::bus_url(&[s.id], s.route.as_str(), size) } else { cta::train_url(s.id, size) }
+                        if s.bus { cta::bus_url(&[s.id], s.route.as_str(), size, key) } else { cta::train_url(s.id, size, key) }
                     }
-                    Which::Station(i) => cta::train_url(places::STATIONS[self.near.stations[i as usize].0 as usize].id, size),
-                    Which::Stop(i) => cta::bus_url(&[self.near.stops[i as usize].0], "", size),
-                };
-                rpc::http_get(id, url.as_str())
+                    Which::Station(i) => cta::train_url(places::STATIONS[self.near.stations[i as usize].0 as usize].id, size, key),
+                    Which::Stop(i) => cta::bus_url(&[self.near.stops[i as usize].0], "", size, key),
+                }
             }
             Job::Save => {
                 let value = self.save_value;
                 // the body's buffer joins the parts: nothing comes into it until they're all out
                 let joined: &mut [u8; rpc::JOINED_MAX] = (&mut self.body[..rpc::JOINED_MAX]).try_into().unwrap();
-                let parts = rpc::storage_put(id, STOPS_KEY, value.as_str().as_bytes(), joined);
-                self.n_out = 0;
-                self.sent_out = 0;
-                for (i, m) in parts.into_iter().flatten().take(PARTS).enumerate() {
-                    self.out[i] = Some(m);
-                    self.n_out = i as u8 + 1;
-                }
+                let parts = rpc::storage_put(id, STOPS_KEY, value.as_str().as_bytes(), joined).map(|p| p.total());
+                self.several(id, rpc::method::STORAGE_PUT, 1 + STOPS_KEY.len() + value.len(), parts);
                 return;
             }
         };
-        self.sent_out = 0;
-        self.n_out = msg.is_some() as u8;
-        self.out[0] = msg;
+        if url.len() <= cta::URL_MAX {
+            self.one(rpc::http_get(id, url.as_str()));
+        } else {
+            // the key itself makes the address too long for one message
+            let joined: &mut [u8; rpc::JOINED_MAX] = (&mut self.body[..rpc::JOINED_MAX]).try_into().unwrap();
+            let parts = rpc::http_request(id, rpc::http::GET, url.as_str(), &[], joined).map(|p| p.total());
+            self.several(id, rpc::method::HTTP_REQUEST, 2 + url.len(), parts);
+        }
+    }
+
+    /// A request of one message.
+    fn one(&mut self, m: Option<rpc::Msg>) {
+        (self.out, self.multi, self.sent_out) = (m, None, 0);
+        self.n_out = self.out.is_some() as u8;
+    }
+
+    /// A multi-part request whose payload the builder joined at the start of `body`; `total` its parts.
+    fn several(&mut self, id: u8, method: u8, n: usize, total: Option<u8>) {
+        (self.out, self.multi, self.sent_out) = (None, Some((id, method, n as u16)), 0);
+        self.n_out = total.unwrap_or(0);
     }
 
     /// One message from `api.recv`.
@@ -662,7 +708,7 @@ impl App {
     /// Record 0 is the head, the body follows in chunks of [`rpc::RECORD_MAX`], in any order.
     fn put(&mut self, job: Job, index: u8, record: &[u8]) {
         if index == 0 {
-            self.head = if matches!(job, Job::Stops | Job::Routes) {
+            self.head = if matches!(job, Job::Stops | Job::Routes | Job::Keys) {
                 rpc::storage_length(record).map(|n| (n as usize, 200))
             } else {
                 rpc::HttpHead::decode(record).map(|h| (h.length as usize, h.code))
@@ -706,6 +752,17 @@ impl App {
                     let v = self.save_value;
                     self.set_stops(v.as_str().as_bytes(), now);
                     self.sync_alerts(now);
+                }
+            }
+            Job::Keys => {
+                let v: &[u8] = if status.is_none() || status == Some(rpc::OK) { self.whole().map_or(b"", |(b, _)| b) } else { b"" };
+                self.keys = crate::config::parse_keys(v);
+                self.have_keys = true;
+                // boards that had no key ask again now
+                for b in self.saved.iter_mut().chain(self.near.boards.iter_mut()) {
+                    if b.state == State::NoKey {
+                        b.due = now;
+                    }
                 }
             }
             Job::Stops | Job::Routes => {

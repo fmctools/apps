@@ -51,8 +51,8 @@
     </label>
     <p>Arrival times need two free keys from the Chicago Transit Authority, one for trains and one for buses. Ask for
       them on transitchicago.com, under Developer Center. They come by email.</p>
-    <p>Your phone keeps the keys and never sends them to the watch. Your stops and routes go to the watch over
-      Bluetooth.</p>
+    <p id="keyNote">Your phone keeps the keys and never sends them to the watch. Your stops and routes go to the watch
+      over Bluetooth.</p>
   </section>
 
   <button id="save" disabled>Save</button>
@@ -99,11 +99,15 @@
   // The watch's rules are in src/config.rs: "T <station or platform> <walk>" or "B <stop> <walk> [route]" a line,
   // 6 stops, walk 0-30; alerts are route codes split by commas, 8 at most; a bus route is 1-4 letters or digits.
   const SAVED = 6, ROUTES = 8, WALK = 30
-  const TRAIN_HOST = "lapi.transitchicago.com", BUS_HOST = "www.ctabustracker.com", KEY = "?key"
+  // A companion with setSecret keeps a key itself and fills in the watch's key=$key$; the `keys` line for it is
+  // "T $". An older one can't: the key then goes in `keys` and the watch sends it (src/config.rs).
+  const TRAIN_HOST = "lapi.transitchicago.com", BUS_HOST = "www.ctabustracker.com", KEY = "key"
+  const HOSTS = { T: TRAIN_HOST, B: BUS_HOST }
+  const onPhone = typeof fmc.setSecret == "function"
   const LINES = [["Red", "Red"], ["Blue", "Blue"], ["Brn", "Brown"], ["G", "Green"], ["Org", "Orange"],
     ["P", "Purple"], ["Pink", "Pink"], ["Y", "Yellow"]]
   const WHY = {
-    invalid: "This version of FMC Companion can't keep these keys. Update it and try again.",
+    invalid: "FMC Companion didn't take that. Update it and try again.",
     token: "That looks like a key. Put it in a key field below.",
     full: "This app's storage on the phone is full.",
   }
@@ -188,7 +192,20 @@
     if (v && !/^[A-Za-z0-9]{8,64}$/.test(v)) throw new Error("A key is letters and digits only. Copy it from the email again.")
     return v
   }
-  const hasKey = async host => (await fmc.headers(host)).includes(KEY)
+  // {T: key or "$", B: …} from the `keys` value
+  const parseKeys = text => Object.fromEntries((text ?? "").split("\n").map(l => l.trim().split(/\s+/))
+    .filter(w => w.length == 2 && (w[0] == "T" || w[0] == "B")).map(w => [w[0], w[1]]))
+  // Saves the keys: on the phone when the companion can, else in `keys` for the watch. A key the watch had from an
+  // older companion moves to the phone here too.
+  const putKeys = async kept => {
+    if (onPhone) for (const kind of ["T", "B"]) {
+      if (kept[kind] && kept[kind] != "$") {
+        await fmc.setSecret(HOSTS[kind], KEY, kept[kind])
+        kept[kind] = "$"
+      }
+    }
+    await fmc.set("keys", ["T", "B"].filter(k => kept[k]).map(k => `${k} ${kept[k]}`).join("\n"))
+  }
 
   const buses_ = document.getElementById("buses")
   lines.append(...LINES.map(([code, name]) => {
@@ -208,9 +225,12 @@
     const codes = new Map(LINES.map(l => [l[0].toLowerCase(), l[0]]))
     for (const box of lines.querySelectorAll("input")) box.checked = words.some(w => codes.get(w.toLowerCase()) == box.value)
     buses_.value = words.filter(w => !codes.has(w.toLowerCase())).join(", ")
-    const [t, b] = await Promise.all([hasKey(TRAIN_HOST), hasKey(BUS_HOST)].map(p => p.catch(() => false)))
-    trainKey.placeholder = t ? "Saved" : ""
-    busKey.placeholder = b ? "Saved" : ""
+    const keys = parseKeys(await fmc.get("keys"))
+    if (onPhone && Object.values(keys).some(k => k != "$")) await putKeys(keys)
+    trainKey.placeholder = keys.T ? "Saved" : ""
+    busKey.placeholder = keys.B ? "Saved" : ""
+    if (!onPhone) keyNote.textContent = "This version of FMC Companion can't keep the keys on your phone, so they " +
+      "go to the watch over Bluetooth. Update FMC Companion and open these settings again to move them to your phone."
   }
 
   addTrain.onclick = () => add("train")
@@ -221,8 +241,10 @@
       const value = stopsValue(), routes = routesValue(), train = keyOf(trainKey), bus = keyOf(busKey)
       await fmc.set("stops", value)
       await fmc.set("alerts", routes)
-      if (train) await fmc.setHeader(TRAIN_HOST, KEY, train)
-      if (bus) await fmc.setHeader(BUS_HOST, KEY, bus)
+      const kept = parseKeys(await fmc.get("keys"))
+      if (train) kept.T = train
+      if (bus) kept.B = bus
+      await putKeys(kept)
       trainKey.value = busKey.value = ""
       await load()
       note.textContent = "Saved."
