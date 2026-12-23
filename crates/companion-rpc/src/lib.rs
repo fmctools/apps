@@ -19,6 +19,8 @@
 
 #![no_std]
 
+pub mod clock;
+
 /// A channel message, either way.
 pub const MSG_MAX: usize = 128;
 /// One reply record.

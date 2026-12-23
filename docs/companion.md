@@ -85,6 +85,10 @@ The companion reads the file from `main` on GitHub, so a merge publishes it, wit
 why a change to `settings.html` alone needs no new `version`. When the page and the watch app change together, people
 can have the new page and the old app: keep it working for both.
 
+**A time of day.** The watch has no 12 or 24 hour setting an app can read. An app that shows times of day keeps the
+choice under the key `clock` (`12` or `24`) and reads it with `companion_rpc::clock` (`Fetch`, then `time`, `hour` or
+`of_day` to format). Its page offers the two as radio buttons. No value means the format the app always had.
+
 To try one in a browser, put this ahead of it in a copy, with `<!doctype html>` first:
 
 ```html
