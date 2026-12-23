@@ -16,6 +16,9 @@ The log stays on the watch, the last 600 entries; when it is full the oldest goe
 come from the watch clock.
 The screen stays on for 15 seconds after each tap or turn.
 
+Times show as 12-hour (9:05 AM). For 24-hour (09:05), open Baby Log's settings in FMC Companion on your phone and
+pick 24-hour. Without FMC Companion the app works the same and stays 12-hour.
+
 Press the crown to leave.
 
 ## Requirements

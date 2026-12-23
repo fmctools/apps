@@ -148,7 +148,7 @@ fn entry(s: &mut impl Surface, m: &Model, n: usize, today: u32) {
     let Some(e) = m.newest(n) else { return };
     big::centre(s, C, KIND_Y, KINDS[usize::from(e.kind)], 2, WHITE.rgb565());
     let mut at = Line::<32>::new();
-    when(e.start, today, &mut at);
+    when(e.start, today, m.hours(), &mut at);
     font::centre(s, C, WHEN_Y, at.as_str(), WHITE.rgb565());
     if e.kind == SLEEP {
         let mut detail = Line::<32>::new();

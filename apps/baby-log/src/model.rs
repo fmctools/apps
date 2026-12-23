@@ -1,6 +1,8 @@
 //! The log: feeds, diapers and sleeps with their times, newest last, and the screens to log, count, look back and
 //! clear. Times are local minutes since 2000 (`clock::stamp`).
 
+use companion_rpc::clock::Hours;
+
 pub const FEED: u8 = 0;
 pub const DIAPER: u8 = 1;
 pub const SLEEP: u8 = 2;
@@ -13,9 +15,10 @@ pub const HISTORY: usize = 30;
 
 const ENTRY_LEN: usize = 6;
 /// The saved blob: magic, the count (2 B), then each entry: start with the kind in the top two bits (4 B) and, for a
-/// sleep, how long it lasted in minutes (2 B, `ASLEEP` while it goes on).
+/// sleep, how long it lasted in minutes (2 B, `ASLEEP` while it goes on). Then, once the phone answered, the clock
+/// (1 B, `Hours::to_byte`).
 const MAGIC: &[u8; 2] = b"B1";
-pub const BLOB_MAX: usize = 4 + CAP * ENTRY_LEN;
+pub const BLOB_MAX: usize = 4 + CAP * ENTRY_LEN + 1;
 const ASLEEP: u16 = 0xFFFF;
 const START_MASK: u32 = (1 << 30) - 1;
 
@@ -111,11 +114,18 @@ pub struct Model {
     pub page: Page,
     /// The clear screen asks "Delete everything" or "Keep it".
     pub confirming: bool,
+    /// 12 or 24 hours, as chosen on the phone; `None` until it was (12 hours).
+    pub clock: Option<Hours>,
 }
 
 impl Model {
     pub const fn new() -> Model {
-        Model { entries: [Entry::NONE; CAP], len: 0, undo: None, page: Page::Log, confirming: false }
+        Model { entries: [Entry::NONE; CAP], len: 0, undo: None, page: Page::Log, confirming: false, clock: None }
+    }
+
+    /// How times of day are written: 12 hours unless 24 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::Twelve)
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -283,7 +293,15 @@ impl Model {
         for (i, e) in self.entries().iter().enumerate() {
             e.encode(&mut out[4 + i * ENTRY_LEN..4 + (i + 1) * ENTRY_LEN]);
         }
-        4 + self.len * ENTRY_LEN
+        let n = 4 + self.len * ENTRY_LEN;
+        // the clock chosen on the phone, after the log: a blob without it is a log of the same length
+        match self.clock {
+            Some(h) => {
+                out[n] = h.to_byte();
+                n + 1
+            }
+            None => n,
+        }
     }
 
     /// A saved blob; one that does not parse leaves the log as it is, a bad entry is skipped.
@@ -294,9 +312,11 @@ impl Model {
         }
         let n = usize::from(u16::from_le_bytes([b[0], b[1]]));
         let body = &b[2..];
-        if n > CAP || body.len() != n * ENTRY_LEN {
+        if n > CAP || !(n * ENTRY_LEN..=n * ENTRY_LEN + 1).contains(&body.len()) {
             return;
         }
+        let (body, rest) = body.split_at(n * ENTRY_LEN);
+        self.clock = rest.first().and_then(|&b| Hours::from_byte(b));
         self.len = 0;
         for chunk in body.chunks_exact(ENTRY_LEN) {
             if let Some(e) = Entry::decode(chunk) {
@@ -477,7 +497,7 @@ mod tests {
         m.tap(row(SLEEP), NOON + 700);
         let mut out = [0u8; BLOB_MAX];
         let n = m.save(&mut out);
-        assert_eq!(n, BLOB_MAX);
+        assert_eq!(n, BLOB_MAX - 1, "no clock byte until the phone answered");
         assert!(BLOB_MAX <= 4096);
         let mut back = Model::new();
         back.load(&out[..n]);
@@ -500,5 +520,23 @@ mod tests {
         assert_eq!(m.entries().len(), 1);
         m.load(b"B1\x00\x00");
         assert!(m.entries().is_empty());
+    }
+
+    #[test]
+    fn keeps_the_clock_after_the_log_and_reads_old_blobs() {
+        let mut m = Model::new();
+        m.tap(row(FEED), NOON);
+        assert_eq!(m.hours(), Hours::Twelve);
+        let mut out = [0u8; BLOB_MAX];
+        let old = m.save(&mut out);
+        m.clock = Some(Hours::TwentyFour);
+        let n = m.save(&mut out);
+        assert_eq!(n, old + 1);
+        let mut back = Model::new();
+        back.load(&out[..n]);
+        assert_eq!((back.clock, back.entries()), (Some(Hours::TwentyFour), m.entries()));
+        let mut back = Model::new();
+        back.load(&out[..old]);
+        assert_eq!((back.clock, back.entries().len()), (None, 1), "a blob from before the choice");
     }
 }

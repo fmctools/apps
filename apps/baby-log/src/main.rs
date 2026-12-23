@@ -22,7 +22,8 @@ mod device {
     use crate::model::{BLOB_MAX, Model, Tap};
     use crate::press::Press;
     use crate::view::{frame, hit};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
+    use companion_rpc::clock::Fetch;
     use cmf_wp2_ui::haptic::{DONE, DOUBLE, Motor, TICK};
 
     cmf_wp2_app::entry!(main);
@@ -35,6 +36,7 @@ mod device {
 
     static mut MODEL: Model = Model::new();
     static mut BLOB: [u8; BLOB_MAX] = [0; BLOB_MAX];
+    static mut CLOCK: Fetch = Fetch::new();
 
     /// Local minutes since 2000; 0 without a clock.
     fn now(api: &Api) -> u32 {
@@ -56,7 +58,12 @@ mod device {
 
     fn main(api: &'static Api) -> i32 {
         // SAFETY: one app thread; both are only used here
-        let (m, blob) = unsafe { (&mut *core::ptr::addr_of_mut!(MODEL), &mut *core::ptr::addr_of_mut!(BLOB)) };
+        let (m, blob, clock) = unsafe {
+            (&mut *core::ptr::addr_of_mut!(MODEL), &mut *core::ptr::addr_of_mut!(BLOB), &mut *core::ptr::addr_of_mut!(CLOCK))
+        };
+        // 12 or 24 hours, from the app's settings on the phone; without an answer the last one (or 12) stays
+        let mut ids = 0u8;
+        clock.start(api.now());
         let n = api.load(blob);
         if n > 0 {
             m.load(&blob[..n as usize]);
@@ -73,9 +80,15 @@ mod device {
         loop {
             motor.update();
             let t = api.now();
+            if !paused {
+                if let Some(req) = clock.due(t, &mut ids) {
+                    api.send(req.as_bytes());
+                }
+            }
             let tick = TICK_MS.saturating_sub(t.wrapping_sub(drawn));
             let awake = awake_from.map_or(u32::MAX, |from| AWAKE_MS.saturating_sub(t.wrapping_sub(from)));
-            let wait = if paused { u32::MAX } else { tick.min(awake).min(motor.wait().unwrap_or(u32::MAX)) };
+            let wait =
+                if paused { u32::MAX } else { tick.min(awake).min(motor.wait().unwrap_or(u32::MAX)).min(clock.wait(t)) };
             let Some(e) = api.event(wait) else {
                 let t = api.now();
                 if awake_from.is_some_and(|from| t.wrapping_sub(from) >= AWAKE_MS) {
@@ -101,7 +114,25 @@ mod device {
                     paused = true;
                     continue;
                 }
-                RESUME => paused = false,
+                RESUME => {
+                    paused = false;
+                    clock.start(api.now());
+                }
+                MESSAGE => {
+                    let mut buf = [0u8; MSG_MAX];
+                    let mut changed = false;
+                    while let Some(msg) = api.recv(&mut buf) {
+                        if let Some(choice) = clock.take(msg) {
+                            changed |= core::mem::replace(&mut m.clock, choice) != choice;
+                        }
+                    }
+                    if !changed {
+                        continue;
+                    }
+                    save(api, m, blob);
+                    draw(api, m);
+                    continue;
+                }
                 TOUCH_DOWN if !paused => {
                     press.down(i32::from(e.x), i32::from(e.y));
                     continue;
