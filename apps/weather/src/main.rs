@@ -184,6 +184,7 @@ mod device {
                 PAUSE => paused = true,
                 RESUME => {
                     paused = false;
+                    app.model.ask_clock(api.now());
                     if app.model.now.is_none() || app.model.stale_min(wall(api)) > FRESH_MIN {
                         app.model.ask_now(api.now());
                     }

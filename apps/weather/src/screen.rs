@@ -327,8 +327,9 @@ fn hours_content(b: &mut Batch, flush: &mut Flush, page: Obj, m: &Model, wall: i
         room(b, flush)?;
         let y = ROWS_Y + k as i32 * HOUR_H;
         let mut l = Line::new();
-        let _ = if is_now { l.write_str("Now") } else { write!(l, "{hod:02}") };
-        let t = label(b, page, l.as_str(), 80, -110, y + 8, 1)?;
+        let _ = if is_now { l.write_str("Now") } else { l.write_str(m.hour_text(hod).as_str()) };
+        // left-aligned from x = 83 as before; wide enough for "12 AM" without wrapping
+        let t = label(b, page, l.as_str(), 112, -94, y + 8, 1)?;
         if !is_now {
             b.style(t, Prop::TextColor, 0, GREY)?;
         }

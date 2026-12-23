@@ -794,3 +794,31 @@ fn no_weather_with_no_location_says_open_the_companion() {
     m.reply(&msg(w, rpc::UNAVAILABLE, 0, 0, &[]), 20, WALL);
     assert_eq!(crate::screen::message(&m), "No weather right now");
 }
+
+#[test]
+fn the_clock_comes_from_the_phone_and_stays_in_the_blob() {
+    let mut m = answered(&week());
+    assert_eq!(m.hours(), Hours::TwentyFour);
+    assert_eq!(m.hour_text(9).as_str(), "09");
+    assert_eq!(m.columns(WALL).is_some(), true);
+    m.opened(1000);
+    let q = sent(&mut m, 1000);
+    let c = q.iter().find(|q| q[4] == 0x60 && &q[5..] == b"clock").expect("asks for the clock");
+    m.reply(&msg(c[3], 0, 0, 2, &2u16.to_le_bytes()), 1100, WALL);
+    assert_eq!(m.reply(&msg(c[3], 0, 1, 2, b"12"), 1100, WALL), Got::Saved);
+    assert_eq!(m.clock, Some(Hours::Twelve));
+    assert_eq!(m.hour_text(0).as_str(), "12 AM");
+    assert_eq!(m.hour_text(13).as_str(), "1 PM");
+    let mut blob = [0u8; BLOB_MAX];
+    let n = m.save(&mut blob);
+    let mut back = Model::new();
+    assert!(back.load(&blob[..n]));
+    assert_eq!(back.clock, Some(Hours::Twelve));
+    assert_eq!(back.fahrenheit, m.fahrenheit);
+    // nothing on the phone any more: the app's own 24 hours
+    m.ask_clock(2000);
+    let q = sent(&mut m, 2000);
+    let c = q.iter().find(|q| q[4] == 0x60).unwrap();
+    assert_eq!(m.reply(&msg(c[3], 0, 0, 0, &[]), 2100, WALL), Got::Saved);
+    assert_eq!(m.hour_text(9).as_str(), "09");
+}

@@ -7,6 +7,7 @@
 
 use cmf_wp2_app::{Column, columns_record};
 use companion_rpc as rpc;
+use companion_rpc::clock::{self, Hours};
 use core::fmt::Write;
 
 /// After a temperature in text: nothing. The watch's fonts have no degree sign (it draws as a blank the width of
@@ -33,6 +34,9 @@ pub const BLOB_MAX: usize = 2 + 1 + 4 + 1 + rpc::TEXT_MAX + 8 + HOURS * 3 + 1 + 
 /// The unit byte: Fahrenheit, and a choice the phone hasn't stored yet.
 const UNIT_F: u8 = 1;
 const UNIT_UNSENT: u8 = 2;
+/// And the clock chosen on the phone (`clock`): neither bit = not chosen, 24 hours.
+const CLOCK_12: u8 = 4;
+const CLOCK_24: u8 = 8;
 /// The key in the app's store on the phone that FMC Companion reads to draw the hourly card in the same unit:
 /// one byte, 1 for Fahrenheit, 0 or no value for Celsius.
 pub const UNIT_KEY: &[u8] = b"unit";
@@ -118,6 +122,8 @@ pub struct Model {
     pub status: Status,
     /// Temperatures in °F instead of °C.
     pub fahrenheit: bool,
+    /// 12 or 24 hours, as chosen on the phone; `None` until it was.
+    pub clock: Option<Hours>,
     /// The phone hasn't stored [`Model::fahrenheit`] yet: sent at the next start until it has.
     unit_unsent: bool,
     pub now: Option<Now>,
@@ -137,6 +143,7 @@ pub struct Model {
     weather: rpc::Call,
     location: rpc::Call,
     unit: rpc::Call,
+    hours: clock::Fetch,
     ids: u8,
 }
 
@@ -299,6 +306,7 @@ impl Model {
         Model {
             status: Status::Waiting,
             fahrenheit: false,
+            clock: None,
             unit_unsent: false,
             now: None,
             no_hours: false,
@@ -312,6 +320,7 @@ impl Model {
             weather: rpc::Call::new(60_000),
             location: rpc::Call::new(60_000),
             unit: rpc::Call::new(60_000),
+            hours: clock::Fetch::new(),
             ids: 0,
         }
     }
@@ -331,9 +340,15 @@ impl Model {
     /// a phone whose store was reset cannot draw the card in the other unit.
     pub fn opened(&mut self, now: u32) {
         self.ask_now(now);
+        self.ask_clock(now);
         if !self.unit.open() {
             self.unit.now(now);
         }
+    }
+
+    /// Ask the phone for 12 or 24 hours (start, `RESUME`: it may have changed on the phone meanwhile).
+    pub fn ask_clock(&mut self, now: u32) {
+        self.hours.start(now);
     }
 
     /// Celsius to Fahrenheit and back; the phone is told so its hourly card follows. Store the model next.
@@ -341,6 +356,21 @@ impl Model {
         self.fahrenheit = !self.fahrenheit;
         self.unit_unsent = true;
         self.unit.now(now);
+    }
+
+    /// How times of day are written: 24 hours unless 12 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::TwentyFour)
+    }
+
+    /// The hour `hod` on a row of the hours page: "09" or "9 AM".
+    pub fn hour_text(&self, hod: u8) -> Line {
+        let mut l = Line::new();
+        let _ = match self.hours() {
+            Hours::TwentyFour => write!(l, "{hod:02}"),
+            Hours::Twelve => l.write_str(clock::hour(Hours::Twelve, hod).as_str()),
+        };
+        l
     }
 
     /// Whole degrees in the unit shown, of 0.1 °C.
@@ -365,6 +395,9 @@ impl Model {
             put[1 + UNIT_KEY.len()] = self.fahrenheit as u8;
             return rpc::parts(id, rpc::method::STORAGE_PUT, &put).and_then(|mut p| p.next());
         }
+        if let Some(m) = self.hours.due(now, &mut self.ids) {
+            return Some(m);
+        }
         let id = self.weather.due(now, &mut self.ids)?;
         self.pending = EMPTY;
         Some(rpc::weather(id, DAYS as u8, if self.with_hours { ASK_HOURS } else { 0 }))
@@ -372,7 +405,7 @@ impl Model {
 
     /// Ms until [`Model::poll`] has something to do.
     pub fn wait(&self, now: u32) -> u32 {
-        self.weather.wait(now).min(self.location.wait(now)).min(self.unit.wait(now))
+        self.weather.wait(now).min(self.location.wait(now)).min(self.unit.wait(now)).min(self.hours.wait(now))
     }
 
     /// The phone left the last weather request unanswered.
@@ -382,6 +415,13 @@ impl Model {
 
     /// One message from the phone, at `now` ms and `wall` minutes.
     pub fn reply(&mut self, m: &[u8], now: u32, wall: i32) -> Got {
+        if let Some(choice) = self.hours.take(m) {
+            if choice == self.clock {
+                return Got::Nothing;
+            }
+            self.clock = choice;
+            return if self.data.now.is_some() { Got::Saved } else { Got::Changed };
+        }
         match self.location.take(m) {
             rpc::Got::Nothing => {}
             rpc::Got::Status(rpc::ASK) => {
@@ -607,7 +647,7 @@ impl Model {
                 continue;
             }
             let (h, (caption, pic, value)) = (self.data.hours[i as usize], &mut cols[n]);
-            let _ = write!(caption, "{:02}:00", hour_label(self.data.hour0, i as u8));
+            let _ = caption.write_str(clock::hour(self.hours(), hour_label(self.data.hour0, i as u8)).as_str());
             *pic = widget_icon(h.code, h.night);
             let _ = write!(value, "{}°", self.temp(h.temp));
             n += 1;
@@ -634,7 +674,12 @@ impl Model {
             k += b.len();
         };
         put(MAGIC);
-        put(&[if self.fahrenheit { UNIT_F } else { 0 } | if self.unit_unsent { UNIT_UNSENT } else { 0 }]);
+        let hours = match self.clock {
+            Some(Hours::Twelve) => CLOCK_12,
+            Some(Hours::TwentyFour) => CLOCK_24,
+            None => 0,
+        };
+        put(&[if self.fahrenheit { UNIT_F } else { 0 } | if self.unit_unsent { UNIT_UNSENT } else { 0 } | hours]);
         put(&self.at.to_le_bytes());
         put(&[place.len() as u8]);
         put(place);
@@ -656,6 +701,11 @@ impl Model {
         let Some((unit, at, place, data)) = Self::parse(b) else { return false };
         (self.at, self.place, self.data, self.now) = (at, place, data, data.now);
         (self.fahrenheit, self.unit_unsent) = (unit & UNIT_F != 0, unit & UNIT_UNSENT != 0);
+        self.clock = match unit & (CLOCK_12 | CLOCK_24) {
+            CLOCK_12 => Some(Hours::Twelve),
+            CLOCK_24 => Some(Hours::TwentyFour),
+            _ => None,
+        };
         self.no_hours = false; // not known until the phone answers
         true
     }

@@ -15,6 +15,9 @@ it opens at once without the phone and says how old the weather is.
 Temperatures are in °C. To show °F, scroll to the end of the Days page and tap **Units**; tap it again for °C. The
 watch keeps the choice, and the card by the hour follows it too.
 
+Hours show as 24-hour (09, 13). For 12-hour (9 AM, 1 PM), open Weather's settings in FMC Companion and pick
+12-hour.
+
 The first time, the watch says "Allow Weather in FMC Companion on your phone": open FMC Companion, Apps, Weather, and
 allow it (the phone then asks for your location). To name the place, the watch asks the phone for its position,
 rounded to about 10 km; it keeps only the place's name and the weather. If the phone has no location yet, the watch
