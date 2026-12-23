@@ -147,18 +147,19 @@ mod device {
             }
             let old = self.view.root();
             let (m, w, today) = (&*self.model, wall(self.api).unwrap_or(0), self.today);
+            let hours = m.hours();
             let r = screen::leave(&mut self.b, old).and_then(|_| match want {
                 Want::Month(m) => {
                     screen::month_view(&mut self.b, &mut flush, m, self.today, &self.marks).map(View::Month)
                 }
                 Want::Widget(d) => {
                     let t = self.today.unwrap_or(d);
-                    screen::widget_view(&mut self.b, &mut flush, t, d, &self.marks, events(m, w, today, d)).map(View::Widget)
+                    screen::widget_view(&mut self.b, &mut flush, t, d, &self.marks, events(m, w, today, d), hours).map(View::Widget)
                 }
-                Want::Day(d) => screen::day_view(&mut self.b, &mut flush, d, events(m, w, today, d)).map(View::Day),
+                Want::Day(d) => screen::day_view(&mut self.b, &mut flush, d, events(m, w, today, d), hours).map(View::Day),
                 Want::Event(d, n, page) => match events(m, w, today, d).nth(n) {
-                    Some(e) => screen::event_view(&mut self.b, &mut flush, d, e, page).map(View::Event),
-                    None => screen::day_view(&mut self.b, &mut flush, d, events(m, w, today, d)).map(View::Day),
+                    Some(e) => screen::event_view(&mut self.b, &mut flush, d, e, page, hours).map(View::Event),
+                    None => screen::day_view(&mut self.b, &mut flush, d, events(m, w, today, d), hours).map(View::Day),
                 },
             });
             let r = match r {
@@ -238,11 +239,13 @@ mod device {
         fn message(&mut self, m: &[u8]) {
             let w = wall(self.api).unwrap_or(self.model.fetched.unwrap_or(0));
             let got = self.model.reply(m, self.api.now(), w);
-            if got == Got::Events {
+            if got == Got::Events || got == Got::Clock {
                 let blob = unsafe { &mut *core::ptr::addr_of_mut!(STORE) };
                 let n = self.model.save(blob);
                 self.api.save(&blob[..n]); // on change: the app can end without notice
-                set(SYNCS, get(SYNCS) + 1);
+                if got == Got::Events {
+                    set(SYNCS, get(SYNCS) + 1);
+                }
             }
             if got != Got::Nothing {
                 self.remark();
@@ -268,6 +271,7 @@ mod device {
             model.load(&blob[..n as usize]);
         }
         model.ask_now(api.now());
+        model.ask_clock(api.now());
         let today = today(api);
         let placeholder = View::Month(MonthView {
             root: cmf_wp2_app::lv::ROOT,
@@ -309,6 +313,7 @@ mod device {
                 RESUME => {
                     paused = false;
                     app.model.ask_now(api.now());
+                    app.model.ask_clock(api.now());
                     app.tick();
                 }
                 MESSAGE => {

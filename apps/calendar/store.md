@@ -8,6 +8,10 @@ week (tap a day of the week for its events, the crown scrolls them), or **Add wi
 The events come from your phone: the watch asks when you open the app and every 5 minutes while it runs, and keeps the
 last answer. The phone sends the next 7 days, so days further on have no dots.
 
+Event times show as 24-hour (09:30–10:00). For 12-hour (9:30–10:00 AM), open Calendar's settings in FMC
+Companion and pick 12-hour.
+
+
 Titles stay on the phone by default and the watch shows "busy". To see them, turn on "Show text on the watch" for
 Calendar in FMC Companion: anyone near enough to the watch's Bluetooth could read them too.
 

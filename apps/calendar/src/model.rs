@@ -1,6 +1,7 @@
 //! What the app knows and when it asks: the last answer, the cache, polling with retry and back-off. No `Api`: `now` is `api.now()` ms, `wall` the watch's local time in minutes
 //! since 1970-01-01 (see [`wall_min`]).
 
+use companion_rpc::clock::{self, Hours};
 use companion_rpc::{self as rpc, Call, Event};
 
 /// Events asked for (the week from today, at most this many; the RPC sends 32 at most).
@@ -9,9 +10,10 @@ pub const MAX: usize = 32;
 pub const PERIOD_MS: u32 = 300_000;
 /// While the phone asks the user: look again soon, the grant may come any moment.
 pub const ASK_AGAIN_MS: u32 = 10_000;
-/// The cache blob: magic, fetched (i32 wall minute), count, then `len ‖ record` per event.
+/// The cache blob: magic, fetched (i32 wall minute), count, then `len ‖ record` per event, then one byte for the
+/// clock once one was chosen on the phone (12 or 24; older blobs end before it).
 const MAGIC: &[u8; 2] = b"C1";
-pub const BLOB_MAX: usize = 7 + MAX * (1 + Event::RECORD_MAX);
+pub const BLOB_MAX: usize = 7 + MAX * (1 + Event::RECORD_MAX) + 1;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Status {
@@ -30,6 +32,8 @@ pub enum Got {
     Changed,
     /// New events: save the cache.
     Events,
+    /// Another clock chosen on the phone: save and redraw.
+    Clock,
 }
 
 pub struct Model {
@@ -38,7 +42,10 @@ pub struct Model {
     /// When `events` came, wall minutes; `None` = nothing ever came.
     pub fetched: Option<i32>,
     pub status: Status,
+    /// 12 or 24 hours, as chosen on the phone; `None` until it was.
+    pub clock: Option<Hours>,
     call: Call,
+    hours: clock::Fetch,
     ids: u8,
     pending: [Event; MAX],
     /// The records of the open answer that decoded.
@@ -68,7 +75,9 @@ impl Model {
             n: 0,
             fetched: None,
             status: Status::Waiting,
+            clock: None,
             call: Call::new(PERIOD_MS),
+            hours: clock::Fetch::new(),
             ids: 0,
             pending: [EMPTY; MAX],
             ok: 0,
@@ -77,14 +86,24 @@ impl Model {
 
     /// A request to send now, if one is due (the first one, or a retry that backs off while the phone is silent).
     pub fn poll(&mut self, now: u32) -> Option<rpc::Msg> {
-        let id = self.call.due(now, &mut self.ids)?;
+        let Some(id) = self.call.due(now, &mut self.ids) else { return self.hours.due(now, &mut self.ids) };
         self.ok = 0;
         Some(rpc::calendar_events(id, 0, crate::marks::DAYS as u8, MAX as u8))
     }
 
     /// Ms until [`Model::poll`] has something to do.
     pub fn wait(&self, now: u32) -> u32 {
-        self.call.wait(now)
+        self.call.wait(now).min(self.hours.wait(now))
+    }
+
+    /// Ask the phone for 12 or 24 hours (start, `RESUME`: it may have changed on the phone meanwhile).
+    pub fn ask_clock(&mut self, now: u32) {
+        self.hours.start(now);
+    }
+
+    /// How times of day are written: 24 hours unless 12 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::TwentyFour)
     }
 
     /// Ask at once (start, RESUME), with a fresh back-off.
@@ -94,6 +113,13 @@ impl Model {
 
     /// One message from the channel. Replies to anything but the latest request are dropped.
     pub fn reply(&mut self, m: &[u8], now: u32, wall: i32) -> Got {
+        if let Some(choice) = self.hours.take(m) {
+            if choice == self.clock {
+                return Got::Nothing;
+            }
+            self.clock = choice;
+            return Got::Clock;
+        }
         match self.call.take(m) {
             rpc::Got::Nothing => Got::Nothing,
             rpc::Got::Status(s) => {
@@ -147,6 +173,10 @@ impl Model {
             out[at] = len as u8;
             at += 1 + len;
         }
+        if let Some(h) = self.clock {
+            out[at] = h.to_byte();
+            at += 1;
+        }
         at
     }
 
@@ -165,6 +195,7 @@ impl Model {
         self.n = b[6] as usize;
         self.events[..self.n].copy_from_slice(&self.pending[..self.n]);
         self.fetched = Some(i32::from_le_bytes([b[2], b[3], b[4], b[5]]));
+        self.clock = b.get(at).copied().and_then(Hours::from_byte);
     }
 
     /// Event `i` relative to today 00:00 at `wall`: (day, start minute, end minute). The phone's `day` counts from
@@ -204,6 +235,35 @@ mod tests {
         let mut m = vec![b'R', b'1', b'A', id, status, index, total];
         m.extend(record);
         m
+    }
+
+    #[test]
+    fn the_clock_comes_from_the_phone_and_stays_in_the_cache() {
+        let mut m = Model::new();
+        m.ask_now(0);
+        let q = m.poll(0).unwrap();
+        m.reply(&msg(q[3], 0, 0, 1, &rec(0, 570, 30, 0, "")), 10, WALL);
+        assert_eq!(m.hours(), Hours::TwentyFour);
+        m.ask_clock(20);
+        let q = m.poll(20).unwrap();
+        assert_eq!(&q[4..], b"\x60clock");
+        assert_eq!(m.reply(&msg(q[3], 0, 0, 2, &2u16.to_le_bytes()), 30, WALL), Got::Nothing);
+        assert_eq!(m.reply(&msg(q[3], 0, 1, 2, b"12"), 30, WALL), Got::Clock);
+        assert_eq!(m.hours(), Hours::Twelve);
+        let mut blob = [0u8; BLOB_MAX];
+        let n = m.save(&mut blob);
+        let mut back = Model::new();
+        back.load(&blob[..n]);
+        assert_eq!((back.n, back.clock), (1, Some(Hours::Twelve)));
+        // a blob from before the choice: the default
+        let mut old = Model::new();
+        old.load(&blob[..n - 1]);
+        assert_eq!((old.n, old.clock), (1, None));
+        // nothing stored on the phone any more
+        m.ask_clock(40);
+        let q = m.poll(40).unwrap();
+        assert_eq!(m.reply(&msg(q[3], 0, 0, 0, &[]), 50, WALL), Got::Clock);
+        assert_eq!(m.hours(), Hours::TwentyFour);
     }
 
     #[test]
