@@ -6,6 +6,7 @@
 //! every list) every few minutes, and `reminders.complete` for each ticked reminder, oldest first, until the phone
 //! answers. `now` is `api.now()` ms; `wall` the watch's local time in minutes since 1970-01-01 ([`wall_min`]).
 
+use companion_rpc::clock::{self, Hours};
 use companion_rpc::{self as rpc, Call, Reminder, ReminderList};
 use core::fmt::Write;
 
@@ -23,12 +24,13 @@ pub const LATER_MS: u32 = 30_000;
 pub const DONE_MAX: usize = 8;
 /// The cache blob: magic, fetched (i32 wall minute), count, `len ‖ record` per reminder of every list, the done
 /// queue; then whether the phone has lists (0 not known, 1 yes, 2 no), their count and `len ‖ record` per list. A
-/// blob of before the lists ends after the done queue.
+/// blob of before the lists ends after the done queue. Then one byte for the clock once one was chosen on the phone
+/// (12 or 24); a blob of before the choice ends before it.
 const MAGIC: &[u8; 2] = b"M1";
 /// `fetched` in the blob when only the lists came.
 const NEVER: i32 = i32::MIN;
 pub const BLOB_MAX: usize =
-    7 + MAX * (1 + Reminder::RECORD_MAX) + 1 + DONE_MAX * 4 + 2 + LISTS_MAX * (1 + ReminderList::RECORD_MAX);
+    7 + MAX * (1 + Reminder::RECORD_MAX) + 1 + DONE_MAX * 4 + 2 + LISTS_MAX * (1 + ReminderList::RECORD_MAX) + 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
@@ -167,6 +169,9 @@ pub struct Model {
     /// `Some(false)`: a companion without `reminders.lists`, so one list of all; `None` until the phone says.
     pub has_lists: Option<bool>,
     pub status: Status,
+    /// 12 or 24 hours, as chosen on the phone; `None` until it was.
+    pub clock: Option<Hours>,
+    hours: clock::Fetch,
     done: [u32; DONE_MAX],
     done_n: usize,
     list_call: Call,
@@ -200,6 +205,8 @@ impl Model {
             lists_n: 0,
             has_lists: None,
             status: Status::Waiting,
+            clock: None,
+            hours: clock::Fetch::new(),
             done: [0; DONE_MAX],
             done_n: 0,
             list_call: Call::new(PERIOD_MS),
@@ -256,7 +263,7 @@ impl Model {
             self.lists_ok = 0;
             return Some(rpc::reminders_lists(id));
         }
-        let id = self.list_call.due(now, &mut self.ids)?;
+        let Some(id) = self.list_call.due(now, &mut self.ids) else { return self.hours.due(now, &mut self.ids) };
         self.ok = 0;
         self.asked = self.open;
         Some(match self.open {
@@ -267,7 +274,17 @@ impl Model {
 
     /// Ms until [`Model::poll`] has something to do.
     pub fn wait(&self, now: u32) -> u32 {
-        self.list_call.wait(now).min(self.lists_call.wait(now)).min(self.done_call.wait(now))
+        self.list_call.wait(now).min(self.lists_call.wait(now)).min(self.done_call.wait(now)).min(self.hours.wait(now))
+    }
+
+    /// Ask the phone for 12 or 24 hours (start, `RESUME`: it may have changed on the phone meanwhile).
+    pub fn ask_clock(&mut self, now: u32) {
+        self.hours.start(now);
+    }
+
+    /// How times of day are written: 24 hours unless 12 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::TwentyFour)
     }
 
     /// The phone left the last request for reminders unanswered.
@@ -297,6 +314,13 @@ impl Model {
 
     /// One message from the channel.
     pub fn reply(&mut self, m: &[u8], now: u32, wall: i32) -> Got {
+        if let Some(choice) = self.hours.take(m) {
+            if choice == self.clock {
+                return Got::Nothing;
+            }
+            self.clock = choice;
+            return Got::Saved;
+        }
         match self.done_call.take(m) {
             // `reminders.complete` has no records: a reply with one is not the phone's
             rpc::Got::Nothing | rpc::Got::Record { .. } => {}
@@ -431,6 +455,10 @@ impl Model {
             out[at] = len as u8;
             at += 1 + len;
         }
+        if let Some(h) = self.clock {
+            out[at] = h.to_byte();
+            at += 1;
+        }
         at
     }
 
@@ -464,6 +492,7 @@ impl Model {
             }
             (has, ln) = (h, n as usize);
         }
+        self.clock = b.get(at).copied().and_then(Hours::from_byte);
         for (k, c) in ids.chunks(4).enumerate() {
             self.done[k] = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
         }
@@ -525,9 +554,9 @@ pub fn day_label(d: i32, wall: i32, out: &mut Line) {
     };
 }
 
-/// "18:05".
-pub fn time_label(minute: u16, out: &mut Line) {
-    let _ = write!(out, "{:02}:{:02}", minute / 60 % 24, minute % 60);
+/// "18:05", or "6:05 PM" on a 12 hour clock.
+pub fn time_label(minute: u16, hours: Hours, out: &mut Line) {
+    let _ = out.write_str(clock::of_day(hours, minute as i32).as_str());
 }
 
 /// The header of a section.
@@ -547,7 +576,7 @@ pub fn section_label(w: When, wall: i32) -> Line {
 }
 
 /// The grey (or red) line under a reminder's title: its time; for an overdue one its day too.
-pub fn detail(m: &Rows, i: usize, wall: i32) -> Line {
+pub fn detail(m: &Rows, i: usize, wall: i32, hours: Hours) -> Line {
     let r = &m.list[i];
     let mut out = Line::new();
     if m.when(i, wall) == When::Overdue {
@@ -557,7 +586,7 @@ pub fn detail(m: &Rows, i: usize, wall: i32) -> Line {
         }
     }
     if r.timed() {
-        time_label(r.minute, &mut out);
+        time_label(r.minute, hours, &mut out);
     }
     out
 }
@@ -574,7 +603,7 @@ pub fn list_name(l: &ReminderList) -> &str {
 
 /// The card left of the watch face, from every list's reminders: how many are due today (overdue too), then the next
 /// one.
-pub fn card_value(m: &Rows, wall: i32) -> Line {
+pub fn card_value(m: &Rows, wall: i32, hours: Hours) -> Line {
     let mut out = Line::new();
     let (order, n) = m.order(wall);
     let _ = match (m.fetched, n, m.due_now(wall)) {
@@ -592,7 +621,7 @@ pub fn card_value(m: &Rows, wall: i32) -> Line {
             let _ = out.write_str("Reminder");
             if r.timed() && matches!(m.when(i, wall), When::Today | When::Overdue) {
                 let _ = out.write_str(" ");
-                time_label(r.minute, &mut out);
+                time_label(r.minute, hours, &mut out);
             }
         } else {
             // the card cuts it at 39 bytes with "…"
@@ -612,6 +641,7 @@ mod tests {
 
     // 2026-11-19 (Thursday) 10:00
     const WALL: i32 = 20_776 * 1440 + 600;
+    const TF: Hours = Hours::TwentyFour;
 
     fn rec(id: u32, day: Option<i8>, minute: Option<u16>, title: &str) -> Vec<u8> {
         let flags = day.is_some() as u8 | (minute.is_some() as u8) << 1 | (title.is_empty() as u8) << 2;
@@ -686,13 +716,13 @@ mod tests {
         let when: Vec<When> = order[..n].iter().map(|&i| m.all.when(i as usize, WALL)).collect();
         assert_eq!(when, [When::Overdue, When::Overdue, When::Today, When::Today, When::Later(1), When::Later(6), When::NoDate]);
         assert_eq!(m.all.due_now(WALL), 4);
-        assert_eq!(detail(&m.all, 0, WALL).as_str(), "Tue 17 Nov");
-        assert_eq!(detail(&m.all, 2, WALL).as_str(), "Today 09:00");
-        assert_eq!(detail(&m.all, 3, WALL).as_str(), "18:00");
-        assert_eq!(detail(&m.all, 1, WALL).as_str(), "");
+        assert_eq!(detail(&m.all, 0, WALL, TF).as_str(), "Tue 17 Nov");
+        assert_eq!(detail(&m.all, 2, WALL, TF).as_str(), "Today 09:00");
+        assert_eq!(detail(&m.all, 3, WALL, TF).as_str(), "18:00");
+        assert_eq!(detail(&m.all, 1, WALL, TF).as_str(), "");
         assert_eq!(section_label(When::Later(1), WALL).as_str(), "Tomorrow");
         assert_eq!(title(&m.all.list[2]), "Reminder");
-        assert_eq!(card_value(&m.all, WALL).as_str(), "4 due today\nPay rent");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "4 due today\nPay rent");
         // a day later from the cache: everything one day closer, today's 18:00 one now overdue
         let next = WALL + 1440;
         assert_eq!(m.all.when(4, next), When::Today);
@@ -701,18 +731,45 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_comes_from_the_phone_and_stays_in_the_cache() {
+        let mut m = answered(&[rec(9, Some(0), Some(1080), ""), rec(5, Some(-1), Some(545), "")]);
+        assert_eq!(m.hours(), Hours::TwentyFour);
+        m.ask_clock(10);
+        let q = m.poll(10).unwrap();
+        assert_eq!(&q[4..], b"\x60clock");
+        assert_eq!(m.reply(&msg(q[3], 0, 0, 2, &2u16.to_le_bytes()), 20, WALL), Got::Nothing);
+        assert_eq!(m.reply(&msg(q[3], 0, 1, 2, b"12"), 20, WALL), Got::Saved);
+        let h = m.hours();
+        assert_eq!(h, Hours::Twelve);
+        assert_eq!(card_value(&m.all, WALL, h).as_str(), "2 due today\nReminder 9:05 AM");
+        let mut blob = [0u8; BLOB_MAX];
+        let n = m.save(&mut blob);
+        let mut back = Model::new();
+        back.load(&blob[..n]);
+        assert_eq!((back.all.n, back.clock), (2, Some(Hours::Twelve)));
+        let mut old = Model::new();
+        old.load(&blob[..n - 1]);
+        assert_eq!((old.all.n, old.clock), (2, None));
+        // nothing stored on the phone any more
+        m.ask_clock(30);
+        let q = m.poll(30).unwrap();
+        assert_eq!(m.reply(&msg(q[3], 0, 0, 0, &[]), 40, WALL), Got::Saved);
+        assert_eq!(m.hours(), Hours::TwentyFour);
+    }
+
+    #[test]
     fn card_states() {
         let mut m = Model::new();
-        assert_eq!(card_value(&m.all, WALL).as_str(), "Open to sync");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "Open to sync");
         m.ask_now(0);
         m.poll(0);
         m.poll(0);
         assert_eq!(m.reply(&msg(2, rpc::OK, 0, 0, &[]), 0, WALL), Got::Saved);
-        assert_eq!(card_value(&m.all, WALL).as_str(), "All done");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "All done");
         let m = answered(&[rec(9, Some(0), Some(1080), "")]);
-        assert_eq!(card_value(&m.all, WALL).as_str(), "1 due today\nReminder 18:00");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "1 due today\nReminder 18:00");
         let m = answered(&[rec(9, Some(2), None, "Taxes")]);
-        assert_eq!(card_value(&m.all, WALL).as_str(), "Nothing due today\nTaxes");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "Nothing due today\nTaxes");
     }
 
     #[test]

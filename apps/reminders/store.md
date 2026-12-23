@@ -9,6 +9,10 @@ today and the next one.
 The watch asks the phone when you open the app and every 3 minutes while it's open, and keeps the last list, so it
 opens at once without the phone. A reminder ticked off while the phone is away is sent when it's back.
 
+Times show as 24-hour (18:00). For 12-hour (6:00 PM), open Reminders' settings in FMC Companion and pick
+12-hour.
+
+
 Titles and list names stay on the phone by default and the watch shows "Reminder", "List" and the time. To see them,
 turn on "Show text on the watch" for Reminders in FMC Companion: anyone near enough to the watch's Bluetooth could
 read them too.

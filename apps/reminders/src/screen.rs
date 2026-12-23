@@ -242,7 +242,7 @@ pub fn list_view(b: &mut Batch, flush: &mut Flush, m: &Model, wall: i32) -> Resu
             y += HEAD_H;
         }
         let rem = &rows.list[i];
-        let detail = model::detail(rows, i, wall);
+        let detail = model::detail(rows, i, wall, m.hours());
         let h = if detail.as_str().is_empty() { ROW_1 } else { ROW_2 };
         let c = row(b, r, h, y)?;
         v.rows[k] = c;
@@ -311,7 +311,7 @@ pub fn confirm_view(b: &mut Batch, flush: &mut Flush, m: &Model, i: usize, wall:
     if rem.title.is_empty() {
         b.style(t, Prop::TextColor, 0, GREY)?;
     }
-    let mut when = model::detail(rows, i, wall);
+    let mut when = model::detail(rows, i, wall, m.hours());
     if when.as_str().is_empty() {
         if let Some(d) = rows.day(i, wall) {
             model::day_label(d, wall, &mut when);

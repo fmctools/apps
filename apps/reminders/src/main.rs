@@ -147,7 +147,7 @@ mod device {
 
         /// The card, when its text changes.
         fn card(&mut self) {
-            let v = model::card_value(&self.model.all, wall(self.api));
+            let v = model::card_value(&self.model.all, wall(self.api), self.model.hours());
             if v.as_str() != self.card.as_str() {
                 self.api.widget("Reminders", v.as_str());
                 self.card = v;
@@ -222,6 +222,7 @@ mod device {
             model.load(&blob[..n as usize]);
         }
         model.ask_now(api.now());
+        model.ask_clock(api.now());
         let placeholder = View::List(ListView { root: ROOT, rows: [ROOT; model::MAX], index: [0; model::MAX], n: 0 });
         let mut app = App { api, lv, b, model, view: placeholder, shown: (0, 0), card: Line::new(), buzz_off: None };
         api.own_back(true); // the right swipe goes one screen back, not out (no-op before ABI 1.3)
@@ -259,6 +260,7 @@ mod device {
                 RESUME => {
                     paused = false;
                     app.model.ask_now(api.now());
+                    app.model.ask_clock(api.now());
                     app.tick();
                 }
                 MESSAGE => {
