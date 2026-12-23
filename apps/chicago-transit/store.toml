@@ -1,6 +1,6 @@
 # The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
 name = "Chicago Transit"
-summary = "Next L trains and buses at your stops, stops near you, line alerts, and a buzz when it's time to leave"
+summary = "Next L trains and buses at the stop you're at, your saved stops, line alerts, and a buzz when it's time to leave"
 version = "0.1.0"
 author = "rolontloss"
-screenshots = ["shots/home.png", "shots/stop.png", "shots/near-me.png", "shots/near-buses.png", "shots/alerts.png", "shots/alert.png"]
+screenshots = ["shots/stop.png", "shots/stop-alert.png", "shots/bus.png", "shots/platform.png", "shots/near-you.png", "shots/alert.png"]

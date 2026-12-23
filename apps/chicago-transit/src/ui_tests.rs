@@ -2,7 +2,8 @@
 //! place for a change of text.
 
 use crate::app::App;
-use crate::ui::{self, Action, Gps, Kind, Screen, Spec, View};
+use crate::app::Which;
+use crate::ui::{self, Action, Gps, Kind, Page, Picked, Screen, Spec};
 use cmf_wp2_app::{Api, Event, Time, lv::*, stock};
 use std::cell::RefCell;
 use wp2_core::lvcmd::{self, Table};
@@ -115,7 +116,7 @@ fn full_app() -> Box<App> {
     };
     answer(&mut a, &|id, _| stored(id, b"T 41320 5\nB 1820 4 22\nT 30070 0\nB 1874 2\nT 40380 3\nB 99 1"));
     answer(&mut a, &|id, _| stored(id, b"Red,Brn,22,Y,Blue,G,Org,Pink"));
-    a.focus = crate::app::Focus::Near;
+    a.focus = crate::app::Focus::Board(Which::Station(0));
     a.near_on(true);
     a.position(4193970, -8765341, 0);
     while a.poll(0).is_some() {
@@ -135,98 +136,155 @@ fn full_app() -> Box<App> {
     a
 }
 
-#[test]
-fn every_screen_fits_the_loader() {
-    STATE.with(|s| *s.borrow_mut() = (Table::new(), 0, 0, 0));
-    let api = api();
-    let lv = api.lv().unwrap();
-    let mut b = Batch::new().unwrap();
-    ui::fonts(&mut b).unwrap();
-    b.submit(&lv).unwrap();
-    let app = full_app();
-    let mut screen = Box::new(Screen::new());
-    let mut spec = Box::new(Spec::new());
-    let views = [
-        View::Home,
-        View::Saved(0),
-        View::Saved(1),
-        View::Saved(5),
-        View::Near,
-        View::NearStation(0),
-        View::NearStop(0),
-        View::Alerts,
-        View::Alert(0),
-        View::Alert(3),
-    ];
-    for v in views {
-        for gps in [Gps::On, Gps::Off] {
-            ui::spec(&app, v, gps, 0, &mut spec);
-            screen.clear(&mut b, &lv).unwrap();
-            screen.show(&mut b, &lv, &spec, stock::ACCENT).unwrap();
+const PICKED: Picked = Picked { near: Which::Station(0), alert: None };
+
+/// Draws the pages around `at` as the app does.
+fn draw(b: &mut Batch, lv: &Lv, app: &App, screen: &mut Screen, spec: &mut Spec, at: usize, gps: Gps, picked: Picked, now: u32) {
+    let (pages, n) = ui::pages(app);
+    let pages = &pages[..n];
+    if !screen.layout(b, lv, pages, at).unwrap() {
+        screen.go(b, lv, at).unwrap();
+    }
+    screen.time(b, lv, "04:08").unwrap();
+    let (shown, at) = screen.shown(pages, at);
+    screen.keep_near(b, lv, at).unwrap();
+    for (i, p) in shown.iter().enumerate() {
+        if let Some(p) = p {
+            ui::spec(app, *p, gps, picked, now, spec);
+            screen.show(b, lv, i, spec, stock::ACCENT).unwrap();
         }
     }
-    // an empty app too: notes instead of rows
-    let empty = Box::new(App::new());
-    for v in [View::Home, View::Saved(0), View::Near, View::Alerts, View::Alert(0)] {
-        ui::spec(&empty, v, Gps::On, 0, &mut spec);
+}
+
+fn live() -> usize {
+    STATE.with(|s| (1..=192).filter(|&i| s.borrow().0.class(i).is_some()).count())
+}
+
+fn start_lv() -> (Lv, Batch) {
+    STATE.with(|s| *s.borrow_mut() = (Table::new(), 0, 0, 0));
+    let lv = Box::leak(Box::new(api())).lv().unwrap();
+    let mut b = Batch::with_buf(Box::leak(Box::new([0; BUF])));
+    ui::fonts(&mut b).unwrap();
+    b.submit(&lv).unwrap();
+    ui::theme(&mut b).unwrap();
+    b.submit(&lv).unwrap();
+    (lv, b)
+}
+
+#[test]
+fn every_page_fits_the_loader() {
+    let (lv, mut b) = start_lv();
+    let app = full_app();
+    let mut spec = Box::new(Spec::new());
+    let (_, n) = ui::pages(&app);
+    assert_eq!(n, 8, "Near you, six stops, Alerts");
+    for clock in [true, false] {
+        let mut screen = Box::new(Screen::new());
+        screen.setup(false, clock);
+        // swipe through every page and back, with every alert open
+        for at in (0..n).chain((0..n).rev()) {
+            for gps in [Gps::On, Gps::Off] {
+                for alert in [None, Some(0), Some(3)] {
+                    draw(&mut b, &lv, &app, &mut screen, &mut spec, at, gps, Picked { alert, ..PICKED }, 0);
+                }
+            }
+        }
+        // each nearby stop picked
+        for near in [Which::Station(1), Which::Stop(0), Which::Stop(3)] {
+            screen.reset_page(&mut b, &lv, 0).unwrap();
+            draw(&mut b, &lv, &app, &mut screen, &mut spec, 0, Gps::On, Picked { near, ..PICKED }, 0);
+        }
         screen.clear(&mut b, &lv).unwrap();
-        screen.show(&mut b, &lv, &spec, stock::ACCENT).unwrap();
+    }
+    // next to the face: one page, no pager
+    let mut screen = Box::new(Screen::new());
+    screen.setup(true, true);
+    for at in 0..n {
+        draw(&mut b, &lv, &app, &mut screen, &mut spec, at, Gps::On, PICKED, 0);
+    }
+    screen.clear(&mut b, &lv).unwrap();
+    // an empty app too: cards that say why
+    let empty = Box::new(App::new());
+    let mut screen = Box::new(Screen::new());
+    screen.setup(false, true);
+    for at in 0..2 {
+        draw(&mut b, &lv, &empty, &mut screen, &mut spec, at, Gps::On, PICKED, 0);
     }
     let peak = STATE.with(|s| s.borrow().2);
     assert!(peak <= 192, "{peak} objects");
 }
 
 #[test]
-fn the_home_screen_says_what_matters() {
+fn a_stop_shows_its_lines_soonest_first() {
     let app = full_app();
     let mut spec = Box::new(Spec::new());
-    ui::spec(&app, View::Home, Gps::On, 0, &mut spec);
-    let rows = spec.rows();
-    assert_eq!(spec.title.as_str(), "Chicago Transit");
-    assert_eq!(rows.len(), 8);
-    assert_eq!(rows[0].title.as_str(), "Belmont");
+    ui::spec(&app, Page::Saved(0), Gps::On, PICKED, 0, &mut spec);
+    let r = spec.rows();
+    assert_eq!((r[0].kind, r[0].title.as_str(), r[0].line.as_str()), (Kind::Header, "Belmont", "5 min walk"));
     // walk 5: the Loop train in 242 s is too soon, the 95th one in 482 s: leave in 182 s
-    assert_eq!(rows[0].line.as_str(), "Leave in 4 min");
-    assert_eq!(rows[1].title.as_str(), "Clark & Belmont");
-    assert_eq!(rows[2].line.as_str(), "Due, 4, 8 min");
-    assert_eq!(rows[6].title.as_str(), "Near me");
-    assert_eq!(rows[7].line.as_str(), "8 routes have alerts");
-    assert!(rows[7].accent);
-    // the leave row turns into the accent "Leave now" once it's time
-    ui::spec(&app, View::Home, Gps::On, 190_000, &mut spec);
-    assert_eq!((spec.rows()[0].line.as_str(), spec.rows()[0].accent), ("Leave now", true));
-    assert!(spec.rows().iter().all(|r| r.kind == Kind::Note || r.action != Action::None));
+    assert_eq!((r[1].kind, r[1].title.as_str()), (Kind::Card, "Leave in 4 min"));
+    let lines: Vec<_> = r.iter().filter(|r| r.kind == Kind::Line && !r.right.is_empty()).collect();
+    assert!(!lines.is_empty() && lines.len() <= 4);
+    for l in &lines {
+        assert!(l.right.as_str() == "Due" || l.right.as_str().parse::<u32>().is_ok(), "{:?}", l.right);
+    }
+    // one card per line and direction
+    let mut seen: Vec<(&str, &str)> = lines.iter().map(|l| (l.title.as_str(), l.line.as_str().split(',').next().unwrap())).collect();
+    let all = seen.len();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), all);
+    // the alerts of its lines follow, and a tap opens them on Alerts
+    assert!(r.iter().any(|r| matches!(r.action, Action::Alert(_))));
+    // the leave card turns into the accent "Leave now" once it's time
+    ui::spec(&app, Page::Saved(0), Gps::On, PICKED, 190_000, &mut spec);
+    assert_eq!((spec.rows()[1].kind, spec.rows()[1].title.as_str()), (Kind::Action, "Leave now"));
 }
 
 #[test]
 fn a_tick_draws_in_place() {
-    STATE.with(|s| *s.borrow_mut() = (Table::new(), 0, 0, 0));
-    let api = api();
-    let lv = api.lv().unwrap();
-    let mut b = Batch::with_buf(Box::leak(Box::new([0; BUF])));
-    ui::fonts(&mut b).unwrap();
-    b.submit(&lv).unwrap();
+    let (lv, mut b) = start_lv();
     let app = full_app();
     let mut screen = Box::new(Screen::new());
+    screen.setup(false, true);
     let mut spec = Box::new(Spec::new());
-    ui::spec(&app, View::Saved(0), Gps::On, 0, &mut spec);
-    screen.show(&mut b, &lv, &spec, stock::ACCENT).unwrap();
-    let objects = STATE.with(|s| (1..=192).filter(|&i| s.borrow().0.class(i).is_some()).count());
-    ui::spec(&app, View::Saved(0), Gps::On, 61_000, &mut spec);
-    screen.show(&mut b, &lv, &spec, stock::ACCENT).unwrap();
-    let after = STATE.with(|s| (1..=192).filter(|&i| s.borrow().0.class(i).is_some()).count());
-    assert_eq!(objects, after, "same objects, new text");
+    draw(&mut b, &lv, &app, &mut screen, &mut spec, 1, Gps::On, PICKED, 0);
+    let objects = live();
+    draw(&mut b, &lv, &app, &mut screen, &mut spec, 1, Gps::On, PICKED, 61_000);
+    assert_eq!(objects, live(), "same objects, new text");
 }
 
 #[test]
-fn near_me_lists_stations_then_bus_stops() {
+fn near_you_opens_on_the_nearest_stop() {
     let app = full_app();
     let mut spec = Box::new(Spec::new());
-    ui::spec(&app, View::Near, Gps::On, 0, &mut spec);
+    ui::spec(&app, Page::Near, Gps::On, PICKED, 0, &mut spec);
     let r = spec.rows();
     assert_eq!(r[0].title.as_str(), "Belmont");
-    assert!(r[0].line.as_str().starts_with("0 m: ") || r[0].line.as_str().ends_with("min"), "{:?}", r[0].line);
-    assert_eq!(r.last().unwrap().title.as_str(), "Back");
-    ui::spec(&app, View::Near, Gps::Off, 0, &mut spec);
-    assert_eq!(spec.rows()[0].line.as_str(), "No GPS on this watch");
+    assert!(r[0].line.as_str().starts_with("Near you, ") || r[0].line.as_str() == "You're here", "{:?}", r[0].line);
+    // saved already: no save button; the other stops around follow, a tap shows one
+    assert!(r.iter().any(|r| r.title.as_str() == "Saved"));
+    assert!(r.iter().any(|r| r.action == Action::Select(Which::Station(1))));
+    ui::spec(&app, Page::Near, Gps::On, Picked { near: Which::Station(1), ..PICKED }, 0, &mut spec);
+    assert_eq!(spec.rows()[0].title.as_str(), "Wellington");
+    assert!(spec.rows().iter().any(|r| r.action == Action::Save));
+    // the watch at Belmont opens on its saved page
+    let (pages, n) = ui::pages(&app);
+    assert_eq!(pages[ui::start(&app, &pages[..n], true)], Page::Saved(0));
+    // without the GPS: the first saved stop, and Near you says why it's empty
+    let empty = Box::new(App::new());
+    let (pages, n) = ui::pages(&empty);
+    assert_eq!(ui::start(&empty, &pages[..n], true), 0);
+    ui::spec(&app, Page::Near, Gps::Off, PICKED, 0, &mut spec);
+    assert!(spec.rows().iter().any(|r| r.title.as_str() == "Belmont" || r.title.as_str() == "No GPS on this watch"));
+}
+
+#[test]
+fn the_widget_gives_clock_times() {
+    let app = full_app();
+    let (title, value) = ui::widget(&app, 0, 0, 13, 58).unwrap();
+    assert_eq!(title.as_str(), "Belmont");
+    assert!(title.len() <= 23 && value.len() <= 39, "{value:?}");
+    assert!(value.as_str().contains(":"), "{value:?}");
+    assert!(value.as_str().contains(" 2:0") || value.as_str().contains(" 1:5"), "{value:?}");
 }

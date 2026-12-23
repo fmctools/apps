@@ -123,7 +123,6 @@ enum Job {
 pub enum Focus {
     Home,
     Board(Which),
-    Near,
     Alerts,
 }
 
@@ -350,7 +349,6 @@ impl App {
         match self.focus {
             Focus::Board(w) => self.board_mut(w).due = now,
             Focus::Home => self.saved.iter_mut().for_each(|b| b.due = now),
-            Focus::Near => self.near.boards.iter_mut().for_each(|b| b.due = now),
             Focus::Alerts => self.alerts.iter_mut().for_each(|a| {
                 a.due = now;
                 if a.level != Level::Normal {
