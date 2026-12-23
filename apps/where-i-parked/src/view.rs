@@ -86,7 +86,7 @@ pub fn screen(m: &Model, today: Date, minute: u16, gps: Gps, course: Option<u16>
         return Screen::Empty { status };
     };
     let mut time = Line::new();
-    time_of_day(spot.minute, &mut time);
+    time_of_day(spot.minute, m.hours(), &mut time);
     let mut head = Line::new();
     head.push("Parked");
     let mut since = Line::new();
@@ -277,6 +277,15 @@ mod tests {
         assert_eq!(level.as_str(), "Level -");
         let Centre::Time(t) = centre else { panic!() };
         assert_eq!(t.as_str(), "2:14 PM");
+    }
+
+    #[test]
+    fn a_24_hour_clock_from_the_phone() {
+        let mut m = parked(None, Date { year: 2026, month: 12, day: 17 }, None);
+        m.clock = Some(companion_rpc::clock::Hours::TwentyFour);
+        let Screen::Saved { centre, .. } = screen(&m, DAY, 15 * 60, Gps::Off, None) else { panic!() };
+        let Centre::Time(t) = centre else { panic!() };
+        assert_eq!(t.as_str(), "14:14");
     }
 
     #[test]

@@ -1,5 +1,7 @@
 //! Dates and times of day as the watch shows them, without a heap.
 
+use companion_rpc::clock::{self, Hours};
+
 /// A day on the watch's calendar; year 0 means none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Date {
@@ -66,14 +68,9 @@ impl<const N: usize> Line<N> {
     }
 }
 
-/// "9:05 AM" for a minute of the day.
-pub fn time_of_day(minute: u16, out: &mut Line<16>) {
-    let (h, m) = (minute / 60 % 24, minute % 60);
-    out.num(u32::from(if h % 12 == 0 { 12 } else { h % 12 })).push(":");
-    if m < 10 {
-        out.push("0");
-    }
-    out.num(u32::from(m)).push(if h < 12 { " AM" } else { " PM" });
+/// "9:05 AM", or "09:05" on a 24 hour clock, for a minute of the day.
+pub fn time_of_day(minute: u16, hours: Hours, out: &mut Line<16>) {
+    out.push(clock::of_day(hours, i32::from(minute)).as_str());
 }
 
 /// "Dec 3".
@@ -107,18 +104,19 @@ mod tests {
 
     #[test]
     fn times_of_day() {
-        let mut l = Line::new();
-        time_of_day(0, &mut l);
-        assert_eq!(l.as_str(), "12:00 AM");
-        let mut l = Line::new();
-        time_of_day(9 * 60 + 5, &mut l);
-        assert_eq!(l.as_str(), "9:05 AM");
-        let mut l = Line::new();
-        time_of_day(12 * 60 + 30, &mut l);
-        assert_eq!(l.as_str(), "12:30 PM");
-        let mut l = Line::new();
-        time_of_day(23 * 60 + 59, &mut l);
-        assert_eq!(l.as_str(), "11:59 PM");
+        let text = |minute, hours| {
+            let mut l = Line::new();
+            time_of_day(minute, hours, &mut l);
+            l
+        };
+        let (t, tf) = (Hours::Twelve, Hours::TwentyFour);
+        assert_eq!(text(0, t).as_str(), "12:00 AM");
+        assert_eq!(text(9 * 60 + 5, t).as_str(), "9:05 AM");
+        assert_eq!(text(12 * 60 + 30, t).as_str(), "12:30 PM");
+        assert_eq!(text(23 * 60 + 59, t).as_str(), "11:59 PM");
+        assert_eq!(text(0, tf).as_str(), "00:00");
+        assert_eq!(text(9 * 60 + 5, tf).as_str(), "09:05");
+        assert_eq!(text(23 * 60 + 59, tf).as_str(), "23:59");
     }
 
     #[test]

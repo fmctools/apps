@@ -21,7 +21,8 @@ mod device {
     use crate::nav::{LastFix, Pos, Track};
     use crate::press::Press;
     use crate::view::{Gps, Screen, frame, on_button, screen};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, GPS, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, GPS, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
+    use companion_rpc::clock::Fetch;
     use cmf_wp2_ui::haptic::{DONE, Motor, TICK};
 
     cmf_wp2_app::entry!(main);
@@ -52,6 +53,9 @@ mod device {
         /// When the level was last turned, while it is not saved yet.
         turned: Option<u32>,
         asked: Option<u32>,
+        /// 12 or 24 hours, from the app's settings on the phone.
+        clock: Fetch,
+        ids: u8,
     }
 
     impl App {
@@ -109,6 +113,29 @@ mod device {
                 .min(left(self.asked, ASK_MS))
                 .min(self.last_fix.expires_in(now).unwrap_or(u32::MAX))
                 .min(self.motor.wait().unwrap_or(u32::MAX))
+                .min(self.clock.wait(now))
+        }
+
+        /// Asks the phone for the clock when due.
+        fn poll(&mut self) {
+            if let Some(req) = self.clock.due(self.api.now(), &mut self.ids) {
+                self.api.send(req.as_bytes());
+            }
+        }
+
+        /// Messages from the phone: the clock's answer. Without a spot there is no time to show and nothing to save.
+        fn messages(&mut self) {
+            let mut buf = [0u8; MSG_MAX];
+            let mut changed = false;
+            while let Some(msg) = self.api.recv(&mut buf) {
+                if let Some(choice) = self.clock.take(msg) {
+                    changed |= core::mem::replace(&mut self.m.clock, choice) != choice;
+                }
+            }
+            if changed && self.m.spot.is_some() {
+                self.save();
+                self.draw(false);
+            }
         }
     }
 
@@ -120,7 +147,20 @@ mod device {
             m.load(&blob[..n as usize]);
         }
         let gps_ok = api.gps(true) == 0;
-        let mut app = App { api, m, gps_ok, last_fix: LastFix::default(), track: Track::default(), shown: None, motor: Motor::new(api), turned: None, asked: None };
+        let mut app = App {
+            api,
+            m,
+            gps_ok,
+            last_fix: LastFix::default(),
+            track: Track::default(),
+            shown: None,
+            motor: Motor::new(api),
+            turned: None,
+            asked: None,
+            clock: Fetch::new(),
+            ids: 0,
+        };
+        app.clock.start(api.now());
         // a tap acts when the finger lifts without moving, so the first touch of a back swipe parks nothing
         api.touch_moves(true);
         let mut press = Press::default();
@@ -128,6 +168,9 @@ mod device {
         app.draw(true);
         loop {
             app.motor.update();
+            if !paused {
+                app.poll();
+            }
             let wait = if paused { u32::MAX } else { app.wait() };
             let Some(e) = api.event(wait) else {
                 let now = api.now();
@@ -166,8 +209,10 @@ mod device {
                     // the loader turned the GPS off while paused: the old fix and the way you walked are stale
                     app.last_fix.clear();
                     app.track.clear();
+                    app.clock.start(api.now());
                     app.draw(true);
                 }
+                MESSAGE => app.messages(),
                 GPS if !paused => {
                     app.read_fix();
                     app.draw(false);

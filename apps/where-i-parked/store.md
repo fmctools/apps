@@ -10,6 +10,9 @@ says No position saved.
 
 To save a new spot, tap **Park here** and confirm with **Replace?**. The level stays, since it's often the same garage.
 
+The time shows as 12-hour (2:14 PM). For 24-hour (14:14), open Where I Parked's settings in FMC Companion on your
+phone and pick 24-hour. Without FMC Companion the app works the same and stays 12-hour.
+
 The GPS runs only while the app is open and is off as soon as you leave it. The spot stays on the watch and is never
 sent anywhere. Press the crown to leave.
 

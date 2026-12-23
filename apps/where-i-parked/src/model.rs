@@ -3,9 +3,12 @@
 
 use crate::clock::Date;
 use crate::nav::Pos;
+use companion_rpc::clock::Hours;
 
 const MAGIC: &[u8; 2] = b"P1";
-pub const BLOB_LEN: usize = 18;
+/// The spot (18 B), then the clock chosen on the phone (1 B, `Hours::to_byte`) once it answered.
+pub const BLOB_LEN: usize = 19;
+const SPOT_LEN: usize = 18;
 /// Garage levels from B9 to 60; 0 is the ground floor.
 pub const LEVEL_MIN: i8 = -9;
 pub const LEVEL_MAX: i8 = 60;
@@ -35,11 +38,18 @@ pub struct Model {
     /// The spot waits for the first fix to get its position.
     pub waiting: bool,
     pub asking: bool,
+    /// 12 or 24 hours, as chosen on the phone; `None` until it was (12 hours).
+    pub clock: Option<Hours>,
 }
 
 impl Model {
     pub fn new() -> Model {
-        Model { spot: None, waiting: false, asking: false }
+        Model { spot: None, waiting: false, asking: false, clock: None }
+    }
+
+    /// How times of day are written: 12 hours unless 24 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::Twelve)
     }
 
     /// A tap; `on_button` when it landed on the Park here button. `fix` is the position now (not an earlier one:
@@ -107,13 +117,20 @@ impl Model {
         out[9..13].copy_from_slice(&p.lat_e7.to_le_bytes());
         out[13..17].copy_from_slice(&p.lon_e7.to_le_bytes());
         out[17] = s.level.unwrap_or(0) as u8;
-        BLOB_LEN
+        match self.clock {
+            Some(h) => {
+                out[SPOT_LEN] = h.to_byte();
+                SPOT_LEN + 1
+            }
+            None => SPOT_LEN,
+        }
     }
 
     pub fn load(&mut self, b: &[u8]) {
-        if b.len() != BLOB_LEN || &b[..2] != MAGIC {
+        if !(SPOT_LEN..=BLOB_LEN).contains(&b.len()) || &b[..2] != MAGIC {
             return;
         }
+        self.clock = b.get(SPOT_LEN).and_then(|&h| Hours::from_byte(h));
         let le = |i: usize| i32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
         let date = Date { year: u16::from_le_bytes([b[2], b[3]]), month: b[4], day: b[5] };
         if !(1..=12).contains(&date.month) || !(1..=31).contains(&date.day) {
@@ -233,6 +250,23 @@ mod tests {
         none.load(&bad);
         none.load(&out[..n - 1]);
         assert_eq!(none.spot, None);
+    }
+
+    #[test]
+    fn keeps_the_clock_after_the_spot_and_reads_old_blobs() {
+        let mut m = Model::new();
+        m.tap(true, DAY, 600, Some(HERE), true);
+        assert_eq!(m.hours(), Hours::Twelve);
+        let mut out = [0u8; BLOB_LEN];
+        assert_eq!(m.save(&mut out), 18, "no clock byte until the phone answered");
+        m.clock = Some(Hours::TwentyFour);
+        assert_eq!(m.save(&mut out), BLOB_LEN);
+        let mut back = Model::new();
+        back.load(&out);
+        assert_eq!((back.spot, back.clock), (m.spot, Some(Hours::TwentyFour)));
+        let mut old = Model::new();
+        old.load(&out[..18]);
+        assert_eq!((old.spot, old.clock), (m.spot, None), "a blob from before the choice");
     }
 
     // somewhere else: where the GPS last worked, outside the garage
