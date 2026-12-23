@@ -2,7 +2,7 @@
 //! routes' alerts, which request to send to the phone next, and when to buzz. `main.rs` feeds it the time, the
 //! phone's messages and GPS fixes, and draws [`crate::ui`] from it.
 
-use crate::config::{ALERTS_KEY, Config, KEYS_KEY, Key, ROUTES_MAX, SAVED_MAX, STOPS_KEY, Saved};
+use crate::config::{ALERTS_KEY, BUS_KEY_KEY, Config, Key, ROUTES_MAX, SAVED_MAX, STOPS_KEY, Saved, TRAIN_KEY_KEY};
 use crate::cta::{self, Arrival, Arrivals, Level, Problem, Route};
 use crate::places;
 use crate::text::Str;
@@ -110,7 +110,8 @@ pub enum Which {
 enum Job {
     Stops,
     Routes,
-    Keys,
+    /// `true`: the Bus Tracker key, else Train Tracker's.
+    Key(bool),
     Board(Which),
     Status(u8),
     Headline(u8, bool),
@@ -167,7 +168,8 @@ pub struct App {
     /// The stops' list came from the phone: the saved boards can be asked for.
     pub have_stops: bool,
     have_routes: bool,
-    have_keys: bool,
+    /// Train Tracker's key setting was read, then Bus Tracker's.
+    have_keys: [bool; 2],
     /// Train Tracker's key, then Bus Tracker's.
     pub keys: (Key, Key),
     config_state: State,
@@ -224,7 +226,7 @@ impl App {
             },
             have_stops: false,
             have_routes: false,
-            have_keys: false,
+            have_keys: [false; 2],
             keys: (Key::None, Key::None),
             config_state: State::Waiting,
             saved: [B; SAVED_MAX],
@@ -373,7 +375,7 @@ impl App {
     pub fn reload(&mut self, now: u32) {
         self.have_stops = false;
         self.have_routes = false;
-        self.have_keys = false;
+        self.have_keys = [false; 2];
         self.refresh(now);
     }
 
@@ -532,8 +534,8 @@ impl App {
         if !self.have_routes {
             return Some((Job::Routes, now));
         }
-        if !self.have_keys {
-            return Some((Job::Keys, now));
+        if let Some(bus) = self.have_keys.iter().position(|h| !h) {
+            return Some((Job::Key(bus == 1), now));
         }
         // first what's shown, when due
         let shown: Option<(Job, u32)> = match self.focus {
@@ -625,11 +627,12 @@ impl App {
 
     fn build(&mut self, id: u8, job: Job) {
         let url = match job {
-            Job::Stops | Job::Routes | Job::Keys => {
+            Job::Stops | Job::Routes | Job::Key(_) => {
                 let key = match job {
                     Job::Stops => STOPS_KEY,
                     Job::Routes => ALERTS_KEY,
-                    _ => KEYS_KEY,
+                    Job::Key(true) => BUS_KEY_KEY,
+                    _ => TRAIN_KEY_KEY,
                 };
                 self.one(rpc::storage_get(id, key));
                 return;
@@ -708,7 +711,7 @@ impl App {
     /// Record 0 is the head, the body follows in chunks of [`rpc::RECORD_MAX`], in any order.
     fn put(&mut self, job: Job, index: u8, record: &[u8]) {
         if index == 0 {
-            self.head = if matches!(job, Job::Stops | Job::Routes | Job::Keys) {
+            self.head = if matches!(job, Job::Stops | Job::Routes | Job::Key(_)) {
                 rpc::storage_length(record).map(|n| (n as usize, 200))
             } else {
                 rpc::HttpHead::decode(record).map(|h| (h.length as usize, h.code))
@@ -754,10 +757,11 @@ impl App {
                     self.sync_alerts(now);
                 }
             }
-            Job::Keys => {
+            Job::Key(bus) => {
                 let v: &[u8] = if status.is_none() || status == Some(rpc::OK) { self.whole().map_or(b"", |(b, _)| b) } else { b"" };
-                self.keys = crate::config::parse_keys(v);
-                self.have_keys = true;
+                let key = crate::config::parse_key(v);
+                if bus { self.keys.1 = key } else { self.keys.0 = key }
+                self.have_keys[bus as usize] = true;
                 // boards that had no key ask again now
                 for b in self.saved.iter_mut().chain(self.near.boards.iter_mut()) {
                     if b.state == State::NoKey {

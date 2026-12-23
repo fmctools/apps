@@ -4,10 +4,10 @@
 //!   `B <stop id> <walk minutes> [route]` for a bus. Walk 0: no "time to leave" buzz.
 //! - `alerts`: the routes whose service alerts to show, separated by commas or spaces (`Red, Brn, 22`). Empty: the
 //!   routes of the saved stops.
-//! - `keys`: which Tracker keys there are, `T <key>` for Train Tracker and `B <key>` for Bus Tracker, a line each or
-//!   one line.
-//!   `$` for a key FMC Companion keeps itself (`fmc.setSecret`): the watch asks with `key=$key$` and the phone fills
-//!   it in, so the key never crosses the link. Else the key itself, from a companion without `setSecret`.
+//! - `train-key` and `bus-key`: the Train Tracker and Bus Tracker keys. `$` for a key FMC Companion keeps itself
+//!   (`fmc.setSecret`): the watch asks with `key=$key$` and the phone fills it in, so the key never crosses the link.
+//!   Else the key itself, from a companion without `setSecret`, or typed into the plain field of that name that FMC
+//!   Companion shows when it has no settings page for the app.
 //!
 //! Every value is untrusted (a link or an old page may have written it): what doesn't parse is skipped.
 
@@ -17,7 +17,8 @@ use core::fmt::Write;
 
 pub const STOPS_KEY: &str = "stops";
 pub const ALERTS_KEY: &str = "alerts";
-pub const KEYS_KEY: &str = "keys";
+pub const TRAIN_KEY_KEY: &str = "train-key";
+pub const BUS_KEY_KEY: &str = "bus-key";
 /// The longest Tracker key the page takes.
 pub const KEY_MAX: usize = 64;
 
@@ -43,26 +44,16 @@ impl Key {
     }
 }
 
-/// The two keys from a `keys` value: `T` or `B` then the key, on lines or one line (as a plain settings field in
-/// FMC Companion gives it); a pair that doesn't parse is skipped.
-pub fn parse_keys(v: &[u8]) -> (Key, Key) {
-    let (mut train, mut bus) = (Key::None, Key::None);
-    let mut w = core::str::from_utf8(v).unwrap_or("").split_ascii_whitespace();
-    while let (Some(kind), Some(k)) = (w.next(), w.next()) {
-        let key = if k == "$" {
-            Key::Phone
-        } else if (8..=KEY_MAX).contains(&k.len()) && k.bytes().all(|c| c.is_ascii_alphanumeric()) {
-            Key::Own(Str::from(k))
-        } else {
-            continue;
-        };
-        match kind {
-            "T" | "t" => train = key,
-            "B" | "b" => bus = key,
-            _ => {}
-        }
+/// A key setting's value: `$` for one FMC Companion keeps itself, else the key. Anything else: no key.
+pub fn parse_key(v: &[u8]) -> Key {
+    let k = core::str::from_utf8(v).unwrap_or("").trim();
+    if k == "$" {
+        Key::Phone
+    } else if (8..=KEY_MAX).contains(&k.len()) && k.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        Key::Own(Str::from(k))
+    } else {
+        Key::None
     }
-    (train, bus)
 }
 pub const SAVED_MAX: usize = 6;
 pub const ROUTES_MAX: usize = 8;
@@ -177,16 +168,13 @@ mod tests {
 
     #[test]
     fn keys() {
-        let (t, b) = parse_keys(b"T $\nB abcdefgh12345678\n");
-        assert_eq!(t, Key::Phone);
-        assert_eq!(b.text(), Some("abcdefgh12345678"));
-        assert_eq!(t.text(), Some("$key$"));
-        assert_eq!(parse_keys(b""), (Key::None, Key::None));
-        // too short, not letters and digits, an unknown kind
-        assert_eq!(parse_keys(b"T short\nB a-b-c-d-e-f\nX $"), (Key::None, Key::None));
-        // one line, as a plain settings field gives it
-        let (t, b) = parse_keys(b"t abcdefgh12345678 B zyxwvuts87654321");
-        assert_eq!((t.text(), b.text()), (Some("abcdefgh12345678"), Some("zyxwvuts87654321")));
+        assert_eq!(parse_key(b"$"), Key::Phone);
+        assert_eq!(parse_key(b" abcdefgh12345678\n").text(), Some("abcdefgh12345678"));
+        assert_eq!(Key::Phone.text(), Some("$key$"));
+        // empty, too short, not letters and digits, two words
+        for v in [&b""[..], b"short", b"a-b-c-d-e-f-g", b"abcdefgh 12345678"] {
+            assert_eq!(parse_key(v), Key::None);
+        }
     }
 
     #[test]
