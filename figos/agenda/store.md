@@ -17,6 +17,6 @@ watch software.
 
 ## Requirements
 
-- The figOS firmware, 1.0.0.73-figos.23 or later: earlier ones can't ask the phone and refuse the app. It doesn't run on
+- The figOS firmware, 1.0.0.73-figos.30 or later: earlier ones can't ask the phone and refuse the app. It doesn't run on
   the stock firmware or with the App Loader, and a watch with figOS takes figOS apps only.
 - FMC Companion on the phone, a version that answers figOS apps, and its access to the calendar.
