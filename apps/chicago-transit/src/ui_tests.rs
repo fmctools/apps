@@ -116,6 +116,7 @@ fn full_app() -> Box<App> {
     };
     answer(&mut a, &|id, _| stored(id, b"T 41320 5\nB 1820 4 22\nT 30070 0\nB 1874 2\nT 40380 3\nB 99 1"));
     answer(&mut a, &|id, _| stored(id, b"Red,Brn,22,Y,Blue,G,Org,Pink"));
+    answer(&mut a, &|id, _| stored(id, b"T $\nB $"));
     a.focus = crate::app::Focus::Board(Which::Station(0));
     a.near_on(true);
     a.position(4193970, -8765341, 0);

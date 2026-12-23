@@ -56,8 +56,12 @@ fn url(args: &[u8]) -> &str {
     core::str::from_utf8(args).unwrap()
 }
 
-/// Starts `a` with these settings; returns the time.
+/// Starts `a` with these settings, both keys kept on the phone; returns the time.
 fn start(a: &mut App, stops: &[u8], routes: &[u8]) -> u32 {
+    start_keys(a, stops, routes, b"T $\nB $")
+}
+
+fn start_keys(a: &mut App, stops: &[u8], routes: &[u8], keys: &[u8]) -> u32 {
     a.refresh(0);
     let (id, m, args) = asked(a, 0).unwrap();
     assert_eq!((m, &args[..]), (rpc::method::STORAGE_GET, &b"stops"[..]));
@@ -65,7 +69,55 @@ fn start(a: &mut App, stops: &[u8], routes: &[u8]) -> u32 {
     let (id, m, args) = asked(a, 0).unwrap();
     assert_eq!((m, &args[..]), (rpc::method::STORAGE_GET, &b"alerts"[..]));
     give(a, stored(id, routes), 0);
+    let (id, m, args) = asked(a, 0).unwrap();
+    assert_eq!((m, &args[..]), (rpc::method::STORAGE_GET, &b"keys"[..]));
+    give(a, stored(id, keys), 0);
     0
+}
+
+#[test]
+fn a_key_on_the_phone_is_a_placeholder() {
+    let mut a = app();
+    let now = start(&mut a, b"T 41320 5\nB 1820 4 22", b"Red");
+    let (_, m, args) = asked(&mut a, now).unwrap();
+    assert_eq!(m, rpc::method::HTTP_GET);
+    assert!(url(&args).ends_with("&key=$key$"), "{}", url(&args));
+}
+
+#[test]
+fn a_key_on_the_watch_goes_in_the_address() {
+    // a companion without setSecret: the watch has the key, and the address no longer fits one message
+    let key = "0123456789abcdef0123456789abcdef";
+    let mut a = app();
+    let now = start_keys(&mut a, b"T 41320 5", b"Red", format!("T {key}\nB $").as_bytes());
+    let mut parts = Vec::new();
+    let first = a.poll(now).unwrap().to_vec();
+    a.sent();
+    parts.push(first);
+    while let Some(m) = a.poll(now) {
+        parts.push(m.to_vec());
+        a.sent();
+    }
+    assert_eq!(parts[0][4], rpc::method::HTTP_REQUEST);
+    assert_eq!(parts.len(), 2);
+    // index, total, then method GET, the address's length and the address
+    let joined: Vec<u8> = parts.iter().flat_map(|m| m[7..].to_vec()).collect();
+    assert_eq!(joined[0], rpc::http::GET);
+    let address = url(&joined[2..2 + joined[1] as usize]);
+    assert_eq!(address, cta::train_url(41320, 6, key).as_str());
+    assert!(address.ends_with(&format!("&key={key}")));
+}
+
+#[test]
+fn no_key_asks_nothing() {
+    let mut a = app();
+    let now = start_keys(&mut a, b"T 41320 5\nB 1820 4 22", b"", b"B $");
+    // the train has no key: its board says so without asking, and the bus is asked for
+    assert!(asked(&mut a, now).is_none());
+    assert_eq!(a.wait(now), 0);
+    let (_, _, args) = asked(&mut a, now).unwrap();
+    assert!(url(&args).contains("getpredictions"), "{}", url(&args));
+    assert_eq!(a.saved[0].state, State::NoKey);
 }
 
 #[test]
@@ -81,12 +133,12 @@ fn settings_then_arrivals_then_alerts() {
 
     let (id, m, args) = asked(&mut a, now).unwrap();
     assert_eq!(m, rpc::method::HTTP_GET);
-    assert_eq!(url(&args), cta::train_url(41320, 6).as_str());
+    assert_eq!(url(&args), cta::train_url(41320, 6, "$key$").as_str());
     give(&mut a, http(id, 200, TRAIN), now);
     assert_eq!((a.saved[0].state, a.saved[0].list.n), (State::Ok, 4));
 
     let (id, _, args) = asked(&mut a, now).unwrap();
-    assert_eq!(url(&args), cta::bus_url(&[1820], "22", 6).as_str());
+    assert_eq!(url(&args), cta::bus_url(&[1820], "22", 6, "$key$").as_str());
     give(&mut a, http(id, 200, BUS), now);
     assert_eq!(a.saved[1].name.as_str(), "Clark & Belmont");
     assert_eq!(a.saved[1].list.n, 2);
@@ -197,17 +249,17 @@ fn a_body_too_large_asks_for_fewer() {
 #[test]
 fn keys_and_allowing() {
     let cases: [(Vec<Vec<u8>>, State); 5] = [
-        (answer(3, rpc::ASK, &[], &[]), State::Ask),
-        (answer(3, rpc::DENIED, &[], &[]), State::Denied),
-        (http(3, 200, br#"{"ctatt":{"tmst":"2026-12-22T15:54:58","errCd":"100"}}"#), State::NoKey),
-        (http(3, 200, br#"{"ctatt":{"tmst":"2026-12-22T15:54:58","errCd":"101"}}"#), State::BadKey),
-        (http(3, 503, b"busy"), State::Failed),
+        (answer(4, rpc::ASK, &[], &[]), State::Ask),
+        (answer(4, rpc::DENIED, &[], &[]), State::Denied),
+        (http(4, 200, br#"{"ctatt":{"tmst":"2026-12-22T15:54:58","errCd":"100"}}"#), State::NoKey),
+        (http(4, 200, br#"{"ctatt":{"tmst":"2026-12-22T15:54:58","errCd":"101"}}"#), State::BadKey),
+        (http(4, 503, b"busy"), State::Failed),
     ];
     for (ms, state) in cases {
         let mut a = app();
         let now = start(&mut a, b"T 30256 2", b"Y");
         let (id, ..) = asked(&mut a, now).unwrap();
-        assert_eq!(id, 3);
+        assert_eq!(id, 4);
         give(&mut a, ms, now);
         assert_eq!(a.saved[0].state, state);
         assert!(!a.saved[0].got);

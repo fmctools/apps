@@ -1,5 +1,5 @@
-//! The CTA's three public APIs as the watch uses them: the addresses to ask (without the key: the phone adds it,
-//! FMC Companion's `?key` header) and what comes back, read into [`Arrival`]s, a route's status and an alert's
+//! The CTA's three public APIs as the watch uses them: the addresses to ask (with `key=$key$`, which FMC Companion
+//! fills in on the phone, or with the key itself from an older companion: `config::Key`) and what comes back, read into [`Arrival`]s, a route's status and an alert's
 //! headline.
 
 use crate::json;
@@ -11,9 +11,11 @@ pub const TRAIN_HOST: &str = "lapi.transitchicago.com";
 pub const BUS_HOST: &str = "www.ctabustracker.com";
 pub const ALERT_HOST: &str = "www.transitchicago.com";
 
-/// The longest address `http.get` takes.
+/// The longest address `http.get` takes: a longer one goes by `http.request`.
 pub const URL_MAX: usize = 123;
-pub type Url = Str<URL_MAX>;
+/// The longest address the app builds: a status address, or arrivals with the longest key.
+pub const URL_LONG: usize = 200;
+pub type Url = Str<URL_LONG>;
 
 pub const ARRIVALS_MAX: usize = 6;
 
@@ -128,33 +130,33 @@ impl Arrivals {
 }
 
 /// Train Tracker arrivals for a station (`4xxxx`: both directions) or a platform (`3xxxx`: one direction).
-pub fn train_url(stop: u16, max: u8) -> Url {
+pub fn train_url(stop: u16, max: u8, key: &str) -> Url {
     let what = if stop >= 40000 { "mapid" } else { "stpid" };
-    crate::str_of!(123, "https://{TRAIN_HOST}/api/1.0/ttarrivals.aspx?{what}={stop}&max={max}&outputType=JSON")
+    crate::str_of!(200, "https://{TRAIN_HOST}/api/1.0/ttarrivals.aspx?{what}={stop}&max={max}&outputType=JSON&key={key}")
 }
 
 /// Bus Tracker predictions for up to 10 stops, optionally one route.
-pub fn bus_url(stops: &[u16], route: &str, top: u8) -> Url {
-    let mut u = crate::str_of!(123, "https://{BUS_HOST}/bustime/api/v3/getpredictions?stpid=");
+pub fn bus_url(stops: &[u16], route: &str, top: u8, key: &str) -> Url {
+    let mut u = crate::str_of!(200, "https://{BUS_HOST}/bustime/api/v3/getpredictions?stpid=");
     for (i, s) in stops.iter().take(10).enumerate() {
         let _ = write!(u, "{}{s}", if i > 0 { "," } else { "" });
     }
     if !route.is_empty() {
         let _ = write!(u, "&rt={route}");
     }
-    let _ = write!(u, "&top={top}&format=json");
+    let _ = write!(u, "&top={top}&format=json&key={key}");
     u
 }
 
 pub fn status_url(r: &Route) -> Url {
-    crate::str_of!(123, "https://{ALERT_HOST}/api/1.0/routes.aspx?routeid={}&outputType=JSON", r.code())
+    crate::str_of!(200, "https://{ALERT_HOST}/api/1.0/routes.aspx?routeid={}&outputType=JSON", r.code())
 }
 
 /// Active alerts on a route; `unplanned`: only the sudden ones (short enough to fit), else all but the elevator
 /// ones. Both don't fit in 123 bytes: [`parse_headline`] skips elevator alerts itself.
 pub fn alerts_url(r: &Route, unplanned: bool) -> Url {
     crate::str_of!(
-        123,
+        200,
         "https://{ALERT_HOST}/api/1.0/alerts.aspx?routeid={}&activeonly=true&{}&outputType=JSON",
         r.code(),
         if unplanned { "planned=false" } else { "accessibility=false" }
@@ -320,16 +322,25 @@ mod tests {
 
     #[test]
     fn addresses_fit_http_get() {
-        assert!(train_url(40360, 6).len() < URL_MAX);
-        let u = bus_url(&[18000, 18001, 18002, 18003], "X9", 8);
+        // with the placeholder every address fits one http.get; the key itself may not
+        assert!(train_url(40360, 6, "$key$").len() <= URL_MAX);
+        let u = bus_url(&[18000, 18001, 18002, 18003], "X9", 8, "$key$");
         assert_eq!(
             u.as_str(),
-            "https://www.ctabustracker.com/bustime/api/v3/getpredictions?stpid=18000,18001,18002,18003&rt=X9&top=8&format=json"
+            "https://www.ctabustracker.com/bustime/api/v3/getpredictions?stpid=18000,18001,18002,18003&rt=X9&top=8&format=json&key=$key$"
         );
-        assert!(u.len() < URL_MAX);
-        assert!(alerts_url(&Route::bus("X9"), true).len() < URL_MAX);
-        assert!(alerts_url(&Route::bus("X9"), false).len() < URL_MAX);
-        assert_eq!(train_url(30173, 6).as_str(), "https://lapi.transitchicago.com/api/1.0/ttarrivals.aspx?stpid=30173&max=6&outputType=JSON");
+        assert!(u.len() <= URL_MAX);
+        assert!(bus_url(&[18000], "X9", 8, "$key$").len() <= URL_MAX);
+        assert!(alerts_url(&Route::bus("X9"), true).len() <= URL_MAX);
+        assert!(alerts_url(&Route::bus("X9"), false).len() <= URL_MAX);
+        assert_eq!(
+            train_url(30173, 6, "$key$").as_str(),
+            "https://lapi.transitchicago.com/api/1.0/ttarrivals.aspx?stpid=30173&max=6&outputType=JSON&key=$key$"
+        );
+        let long = [b'a'; crate::config::KEY_MAX];
+        let long = core::str::from_utf8(&long).unwrap();
+        assert!(train_url(40360, 6, long).as_str().ends_with(long));
+        assert!(bus_url(&[18000], "X9", 8, long).as_str().ends_with(long));
     }
 
     #[test]

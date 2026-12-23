@@ -30,7 +30,9 @@ Alerts work without a key.
 
 ## Privacy
 
-- Your keys stay on your phone. The phone adds them to each request, and they never go to the watch.
+- Your keys stay on your phone. The phone adds them to each request, and they never go to the watch. An FMC
+  Companion from before December 2026 can't do that: with one, the keys go to the watch over Bluetooth until you
+  update it and open the settings again.
 - Your saved stops go to the watch over Bluetooth, where someone nearby could read them.
 - The app reads your position on the watch and never sends it anywhere. To get arrivals, the watch sends the phone
   the numbers of the stops closest to you, and those numbers do go over Bluetooth. The GPS is on only while the app
@@ -41,8 +43,8 @@ This app isn't made by or affiliated with the Chicago Transit Authority. Data pr
 ## Requirements
 
 - A free Train Tracker key, a free Bus Tracker key, or both.
-- A phone with an up-to-date FMC Companion (iOS or Android,
-  [github.com/fmctools/companion](https://github.com/fmctools/companion)), paired with the watch. It needs the
-  version that can add a key to a request's address (header names that start with `?`).
+- A phone with FMC Companion (iOS or Android,
+  [github.com/fmctools/companion](https://github.com/fmctools/companion)), paired with the watch. Any version works.
+  One that keeps keys for apps (`fmc.setSecret`) keeps them on the phone.
 - The [patched firmware](/firmware) with the channel key (2026-11-13 or later) and the [App Loader](/firmware)
   (2026-11-19 or later, for GPS).
