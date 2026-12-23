@@ -2,6 +2,7 @@
 //! ASCII only (the watch's font has ASCII and Cyrillic), integers only.
 
 use crate::parse::{SCALE, SCALE_DIGITS, div_round};
+use companion_rpc::clock::{self, Hours};
 
 /// A short text built in place; what doesn't fit is cut.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,14 +111,9 @@ pub fn change(bp: i32) -> Line {
     l
 }
 
-/// "14:05" of wall-clock minutes.
-pub fn hhmm(wall: i32) -> Line {
-    let m = wall.rem_euclid(1440) as u64;
-    let mut l = Line::new();
-    l.uint(m / 60, 2, false);
-    l.byte(b':');
-    l.uint(m % 60, 2, false);
-    l
+/// "14:05" of wall-clock minutes, or "2:05 PM" on a 12 hour clock.
+pub fn hhmm(wall: i32, hours: Hours) -> Line {
+    Line::of(clock::of_day(hours, wall).as_str())
 }
 
 #[cfg(test)]
@@ -161,9 +157,12 @@ mod tests {
 
     #[test]
     fn times() {
-        assert_eq!(hhmm(14 * 60 + 5).as_str(), "14:05");
-        assert_eq!(hhmm(1440 * 20_000 + 59).as_str(), "00:59");
-        assert_eq!(hhmm(-1).as_str(), "23:59");
+        let (t, tf) = (Hours::Twelve, Hours::TwentyFour);
+        assert_eq!(hhmm(14 * 60 + 5, tf).as_str(), "14:05");
+        assert_eq!(hhmm(1440 * 20_000 + 59, tf).as_str(), "00:59");
+        assert_eq!(hhmm(-1, tf).as_str(), "23:59");
+        assert_eq!(hhmm(14 * 60 + 5, t).as_str(), "2:05 PM");
+        assert_eq!(hhmm(1440 * 20_000 + 59, t).as_str(), "12:59 AM");
     }
 
     #[test]

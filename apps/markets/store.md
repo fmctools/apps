@@ -11,6 +11,10 @@ prices, so it opens at once without the phone and shows when they're from ("Stal
 don't refresh while the app is closed: the widget card shows the last ones the app or its page got. Index prices come
 from Yahoo Finance and can be delayed by the exchange; coin prices come from CoinGecko.
 
+Times show as 24-hour (Updated 14:05). For 12-hour (Updated 2:05 PM), open Markets' settings in FMC Companion
+and pick 12-hour.
+
+
 The first time, the watch says "Allow on phone": open FMC Companion, Apps, Markets, and allow both web sites it asks
 for. The watch only fetches public prices; nothing about you goes over Bluetooth.
 

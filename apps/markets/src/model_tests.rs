@@ -323,7 +323,7 @@ fn a_bad_blob_loads_nothing() {
         b[5..13].fill(0xFF); // a negative price
         BLOB_MAX
     });
-    bad(&|_| BLOB_MAX - 1);
+    bad(&|_| BLOB_MAX - 2);
     bad(&|_| 0);
 }
 
@@ -385,4 +385,32 @@ fn wall_clock_minutes() {
     assert_eq!(days(1970, 1, 1), 0);
     assert_eq!(wall_min(2026, 12, 1, 14, 5) % 1440, 14 * 60 + 5);
     assert_eq!(wall_min(2026, 12, 2, 0, 0) - wall_min(2026, 12, 1, 0, 0), 1440);
+}
+
+#[test]
+fn the_clock_comes_from_the_phone_and_stays_in_the_cache() {
+    let mut m = Model::new();
+    m.quotes[0] = Some(Quote { price: 1, change: Some(2), at: 3 });
+    assert_eq!(m.hours(), Hours::TwentyFour);
+    m.ask_clock(0);
+    let q = m.poll(0).unwrap();
+    assert_eq!(&q[4..], b"\x60clock");
+    assert_eq!(m.reply(&msg(q[3], 0, 0, 2, &2u16.to_le_bytes()), 10, 0), Got::Nothing);
+    assert_eq!(m.reply(&msg(q[3], 0, 1, 2, b"12"), 10, 0), Got::Changed);
+    assert_eq!(m.hours(), Hours::Twelve);
+    assert!(m.take_dirty());
+    let mut blob = [0u8; BLOB_MAX];
+    m.save(&mut blob);
+    let mut back = Model::new();
+    assert!(back.load(&blob));
+    assert_eq!((back.quotes, back.clock), (m.quotes, Some(Hours::Twelve)));
+    // a blob of before the choice still loads, with the default
+    let mut old = Model::new();
+    assert!(old.load(&blob[..BLOB_MAX - 1]));
+    assert_eq!((old.quotes, old.clock), (m.quotes, None));
+    // nothing stored on the phone any more
+    m.ask_clock(20);
+    let q = m.poll(20).unwrap();
+    assert_eq!(m.reply(&msg(q[3], 0, 0, 0, &[]), 30, 0), Got::Changed);
+    assert_eq!(m.hours(), Hours::TwentyFour);
 }

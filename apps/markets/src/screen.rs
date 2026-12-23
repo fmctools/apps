@@ -95,7 +95,7 @@ pub fn status(m: &Model, wall: i32) -> (Line, u16) {
         let mut l = Line::of(s);
         if let Some(at) = newest {
             l.push(" ");
-            l.push(format::hhmm(at).as_str());
+            l.push(format::hhmm(at, m.hours()).as_str());
         }
         l
     };
@@ -241,7 +241,7 @@ fn menu_item(s: &mut impl Surface, m: &Model, i: usize, r: usize, wall: i32) {
     let with_arrow = change_width(m, i, true) <= rt - l;
     let cx = change_at(s, m, i, rt, y2, with_arrow);
     if let Some(q) = m.quotes[i].filter(|q| wall - q.at > STALE_MIN) {
-        font::fitted(s, l, y2, format::hhmm(q.at).as_str(), cx - GAP - l, GREY);
+        font::fitted(s, l, y2, format::hhmm(q.at, m.hours()).as_str(), cx - GAP - l, GREY);
     }
 }
 

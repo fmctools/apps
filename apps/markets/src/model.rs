@@ -10,6 +10,7 @@
 use crate::format::{self, Line};
 use crate::parse::{self, Parsed};
 use companion_rpc as rpc;
+use companion_rpc::clock::{self, Hours};
 
 /// A new round this often while the app or its page is shown.
 pub const PERIOD_MS: u32 = 5 * 60_000;
@@ -173,6 +174,9 @@ pub struct Model {
     pub pinned: usize,
     /// Per [`Source`].
     pub status: [Status; 2],
+    /// 12 or 24 hours, as chosen on the phone; `None` until it was.
+    pub clock: Option<Hours>,
+    hours: clock::Fetch,
     /// A source answered with data in this round.
     round_ok: [bool; 2],
     call: rpc::Call,
@@ -187,11 +191,12 @@ pub struct Model {
     dirty: bool,
 }
 
-/// Storage: magic, version, pinned, then per instrument flags, price, change, minute.
+/// Storage: magic, version, pinned, then per instrument flags, price, change, minute, then the clock chosen on the
+/// phone (12, 24 or 0 for none); a blob of before the choice ends before that byte.
 const MAGIC: &[u8; 2] = b"MK";
 const VERSION: u8 = 1;
 const QUOTE_BYTES: usize = 1 + 8 + 4 + 4;
-pub const BLOB_MAX: usize = 4 + N * QUOTE_BYTES;
+pub const BLOB_MAX: usize = 4 + N * QUOTE_BYTES + 1;
 const HAS_QUOTE: u8 = 1;
 const HAS_CHANGE: u8 = 2;
 
@@ -214,6 +219,8 @@ impl Model {
             quotes: [None; N],
             pinned: 0,
             status: [Status::Waiting; 2],
+            clock: None,
+            hours: clock::Fetch::new(),
             round_ok: [false; 2],
             call: rpc::Call::new(LONGEST_MS),
             ids: 0,
@@ -257,6 +264,9 @@ impl Model {
 
     /// The request to send now, if one is due.
     pub fn poll(&mut self, now: u32) -> Option<rpc::Msg> {
+        if let Some(m) = self.hours.due(now, &mut self.ids) {
+            return Some(m);
+        }
         let id = self.call.due(now, &mut self.ids)?;
         if !self.running {
             self.running = true;
@@ -269,11 +279,29 @@ impl Model {
 
     /// Ms until [`Model::poll`] has something to do.
     pub fn wait(&self, now: u32) -> u32 {
-        self.call.wait(now)
+        self.call.wait(now).min(self.hours.wait(now))
+    }
+
+    /// Ask the phone for 12 or 24 hours (start, `RESUME`: it may have changed on the phone meanwhile).
+    pub fn ask_clock(&mut self, now: u32) {
+        self.hours.start(now);
+    }
+
+    /// How times of day are written: 24 hours unless 12 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::TwentyFour)
     }
 
     /// One message from the phone, at `now` ms and `wall` minutes.
     pub fn reply(&mut self, m: &[u8], now: u32, wall: i32) -> Got {
+        if let Some(choice) = self.hours.take(m) {
+            if choice == self.clock {
+                return Got::Nothing;
+            }
+            self.clock = choice;
+            self.dirty = true;
+            return Got::Changed;
+        }
         if !self.running {
             return Got::Nothing;
         }
@@ -403,12 +431,13 @@ impl Model {
                 o[13..17].copy_from_slice(&q.at.to_le_bytes());
             }
         }
+        out[BLOB_MAX - 1] = self.clock.map_or(0, Hours::to_byte);
         BLOB_MAX
     }
 
     /// A blob of [`Model::save`]; anything else leaves the model as it is. `true` if it loaded.
     pub fn load(&mut self, b: &[u8]) -> bool {
-        if b.len() != BLOB_MAX || &b[..2] != MAGIC || b[2] != VERSION || b[3] as usize >= N {
+        if !(b.len() == BLOB_MAX || b.len() == BLOB_MAX - 1) || &b[..2] != MAGIC || b[2] != VERSION || b[3] as usize >= N {
             return false;
         }
         let mut quotes = [None; N];
@@ -427,6 +456,7 @@ impl Model {
         }
         self.quotes = quotes;
         self.pinned = b[3] as usize;
+        self.clock = b.get(BLOB_MAX - 1).copied().and_then(Hours::from_byte);
         true
     }
 

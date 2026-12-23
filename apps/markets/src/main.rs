@@ -104,6 +104,7 @@ mod device {
         let mut app = App { api, m, ui: Ui::new(), on_page: api.on_page(), shown: (Line::new(), 0), card: None };
         let mut motor = Motor::new(api);
         app.m.refresh(api.now());
+        app.m.ask_clock(api.now());
         let mut paused = false;
         let mut redraw = true;
         let mut touch: Option<(i32, i32, u32)> = None;
@@ -146,6 +147,7 @@ mod device {
                     RESUME => {
                         paused = false;
                         app.m.resume(api.now(), wall(api));
+                        app.m.ask_clock(api.now());
                         redraw = true; // the loader repainted the old frame
                     }
                     CROWN if !paused && !app.on_page => redraw |= app.ui.crown(e.delta),
