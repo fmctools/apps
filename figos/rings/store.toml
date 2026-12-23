@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Rings"
+summary = "The day's activity rings under an analog clock, the date and your steps inside"
+version = "0.1.0"
+author = "The figOS Authors"
+screenshots = ["shots/rings.png", "shots/goals-met.png", "shots/aod.png"]
