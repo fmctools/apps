@@ -126,7 +126,7 @@ pub fn status(m: &Model, wall: i32) -> (Line, u16) {
         let mut l = Line::of(s);
         if let Some(at) = m.fetched {
             l.push(" ");
-            l.push(format::hhmm(at).as_str());
+            l.push(format::hhmm(at, m.hours()).as_str());
         }
         l
     };

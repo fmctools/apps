@@ -355,8 +355,10 @@ fn storage_round_trip() {
         *s = Story::new(&"x".repeat(200), 1, Some(2), 3);
         assert_eq!(s.title().len(), parse::TITLE_MAX);
     }
+    m.clock = Some(Hours::Twelve);
     assert_eq!(m.save(&mut blob), BLOB_MAX);
     assert!(k.load(&blob));
+    assert_eq!(k.clock, Some(Hours::Twelve));
     // nothing yet
     let e = Model::new();
     let n = e.save(&mut blob);
@@ -441,4 +443,46 @@ fn clock_and_ages() {
     // no zone from the phone: taken as UTC
     let c = Clock::new(wall_min(2026, 12, 1, 18, 0), i16::MIN);
     assert_eq!(c.age(1_796_147_550), 8);
+}
+
+#[test]
+fn the_clock_comes_from_the_phone_and_stays_in_the_cache() {
+    let mut m = loaded();
+    assert_eq!(m.hours(), Hours::TwentyFour);
+    m.ask_clock(0);
+    let q = m.poll(0).unwrap();
+    assert_eq!(&q[4..], b"\x60clock");
+    m.sent(q.len() as i32, 0);
+    assert_eq!(m.reply(&msg(q[3], 0, 0, 2, &2u16.to_le_bytes()), 10, WALL), Got::Nothing);
+    assert_eq!(m.reply(&msg(q[3], 0, 1, 2, b"12"), 10, WALL), Got::Changed);
+    assert_eq!(m.hours(), Hours::Twelve);
+    assert!(m.take_dirty());
+    let mut blob = [0u8; BLOB_MAX];
+    let n = m.save(&mut blob);
+    let mut back = Model::new();
+    assert!(back.load(&blob[..n]));
+    assert_eq!((back.stories, back.clock), (m.stories, Some(Hours::Twelve)));
+    // a blob of before the choice still loads, with the default
+    let mut old = Model::new();
+    assert!(old.load(&blob[..n - 1]));
+    assert_eq!((old.count, old.clock), (m.count, None));
+    // nothing stored on the phone any more
+    m.ask_clock(20);
+    let q = m.poll(20).unwrap();
+    assert_eq!(m.reply(&msg(q[3], 0, 0, 0, &[]), 30, WALL), Got::Changed);
+    assert_eq!(m.hours(), Hours::TwentyFour);
+}
+
+#[test]
+fn the_clock_between_the_parts_of_a_request() {
+    let mut m = Model::new();
+    m.refresh(0);
+    m.ask_clock(0);
+    let mut kinds = Vec::new();
+    while let Some(q) = m.poll(0) {
+        kinds.push(q[4]);
+        m.sent(q.len() as i32, 0);
+    }
+    assert_eq!(kinds.iter().filter(|&&k| k == 0x60).count(), 1);
+    assert_eq!(kinds.iter().filter(|&&k| k == 0x41).count() as u8, PARTS);
 }

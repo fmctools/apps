@@ -10,6 +10,7 @@
 use crate::format::{self, Line};
 use crate::parse::{self, N, Story, TITLE_MAX};
 use companion_rpc as rpc;
+use companion_rpc::clock::{self, Hours};
 
 /// The front page's 8 top stories, only the fields shown, no highlighting (with it the answer is ~5 KB: TOO_LARGE).
 pub const URL: &str = "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=8&attributesToRetrieve=title,points,num_comments,created_at_i&attributesToHighlight=none";
@@ -113,6 +114,11 @@ pub struct Model {
     /// Wall-clock minutes of the last answer with stories.
     pub fetched: Option<i32>,
     pub status: Status,
+    /// 12 or 24 hours, as chosen on the phone; `None` until it was.
+    pub clock: Option<Hours>,
+    hours: clock::Fetch,
+    /// The last message [`Model::poll`] gave asked for the clock, not a part of the open request.
+    clock_sent: bool,
     call: rpc::Call,
     ids: u8,
     /// The id of the open request.
@@ -130,12 +136,13 @@ pub struct Model {
 }
 
 /// Storage: magic, version, count, the fetch minute, then per story points, comments (`u32::MAX`: none), time,
-/// title length and the title.
+/// title length and the title; then one byte for the clock once one was chosen on the phone (12 or 24), which a blob
+/// of before the choice lacks.
 const MAGIC: &[u8; 2] = b"TN";
 const VERSION: u8 = 1;
 const HEAD_BYTES: usize = 8;
 const STORY_HEAD: usize = 13;
-pub const BLOB_MAX: usize = HEAD_BYTES + N * (STORY_HEAD + TITLE_MAX);
+pub const BLOB_MAX: usize = HEAD_BYTES + N * (STORY_HEAD + TITLE_MAX) + 1;
 
 /// Days since 1970-01-01 of a civil date.
 pub fn days(y: i32, m: u32, d: u32) -> i32 {
@@ -181,6 +188,9 @@ impl Model {
             count: 0,
             fetched: None,
             status: Status::Waiting,
+            clock: None,
+            hours: clock::Fetch::new(),
+            clock_sent: false,
             call: rpc::Call::new(LONGEST_MS),
             ids: 0,
             id: 0,
@@ -235,6 +245,10 @@ impl Model {
     /// The next message to send now, if one is due: a part of a new request, or the next part of the open one. Tell
     /// [`Model::sent`] what `api.send` said.
     pub fn poll(&mut self, now: u32) -> Option<rpc::Msg> {
+        if let Some(m) = self.hours.due(now, &mut self.ids) {
+            self.clock_sent = true;
+            return Some(m);
+        }
         if let Some(id) = self.call.due(now, &mut self.ids) {
             self.id = id;
             self.part = 0;
@@ -251,6 +265,9 @@ impl Model {
     /// `api.send`'s result for the message [`Model::poll`] gave: the next part, the same again soon when the outbox
     /// was full, or no more (no phone: the call's timer asks again).
     pub fn sent(&mut self, r: i32, now: u32) {
+        if core::mem::take(&mut self.clock_sent) {
+            return; // the clock's own timer asks again
+        }
         if r >= 0 {
             self.part = self.part.saturating_add(1);
         } else if r == EAGAIN {
@@ -262,7 +279,7 @@ impl Model {
 
     /// Ms until [`Model::poll`] has something to do.
     pub fn wait(&self, now: u32) -> u32 {
-        let w = self.call.wait(now);
+        let w = self.call.wait(now).min(self.hours.wait(now));
         if self.call.open() && self.part < PARTS {
             w.min((self.part_at.wrapping_sub(now) as i32).max(0) as u32)
         } else {
@@ -272,6 +289,14 @@ impl Model {
 
     /// One message from the phone, at `now` ms and `wall` minutes.
     pub fn reply(&mut self, m: &[u8], now: u32, wall: i32) -> Got {
+        if let Some(choice) = self.hours.take(m) {
+            if choice == self.clock {
+                return Got::Nothing;
+            }
+            self.clock = choice;
+            self.dirty = true;
+            return Got::Changed;
+        }
         match self.call.take(m) {
             rpc::Got::Nothing => Got::Nothing,
             rpc::Got::Status(s) => {
@@ -356,7 +381,21 @@ impl Model {
             out[at + STORY_HEAD..at + STORY_HEAD + t.len()].copy_from_slice(t);
             at += STORY_HEAD + t.len();
         }
+        if let Some(h) = self.clock {
+            out[at] = h.to_byte();
+            at += 1;
+        }
         at
+    }
+
+    /// Ask the phone for 12 or 24 hours (start, `RESUME`: it may have changed on the phone meanwhile).
+    pub fn ask_clock(&mut self, now: u32) {
+        self.hours.start(now);
+    }
+
+    /// How times of day are written: 24 hours unless 12 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::TwentyFour)
     }
 
     /// A blob of [`Model::save`]; anything else leaves the model as it is. `true` if it loaded.
@@ -378,9 +417,19 @@ impl Model {
             *s = story;
             at += STORY_HEAD + len as usize;
         }
-        if at != b.len() || (count > 0) == (fetched == i32::MIN) {
+        // the clock's byte, in a blob of after the choice
+        let clock = match b.get(at) {
+            None => None,
+            Some(&c) if at + 1 == b.len() => match Hours::from_byte(c) {
+                Some(h) => Some(h),
+                None => return false,
+            },
+            Some(_) => return false,
+        };
+        if (count > 0) == (fetched == i32::MIN) {
             return false;
         }
+        self.clock = clock;
         self.stories = stories;
         self.count = count;
         self.fetched = (fetched != i32::MIN).then_some(fetched);

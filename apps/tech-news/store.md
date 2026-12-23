@@ -12,6 +12,10 @@ refresh only while the app or its page is open: the widget card shows the last o
 come from the public Hacker News search API at hn.algolia.com. Accents and typographic punctuation are shown as plain
 letters, quotes and dashes; characters the watch can't draw (emoji, other scripts) are left out.
 
+Times show as 24-hour (Updated 14:05). For 12-hour (Updated 2:05 PM), open Tech News' settings in FMC
+Companion and pick 12-hour.
+
+
 The first time, the watch says "Allow on phone": open FMC Companion, Apps, Tech News, and allow
 `http:hn.algolia.com`. The phone's prompt says the app wants to "read and change data" on that site because the
 request's address is too long for the read-only web method, so it goes through the general one (`http.request`); the

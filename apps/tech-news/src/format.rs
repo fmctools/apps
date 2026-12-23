@@ -1,6 +1,8 @@
 //! The short texts the screens and the widget card show: times, ages, a story's points and comments, the card's two
 //! lines. Integers only. Titles are ASCII by now (`parse::ascii`); the separators here are the font's own `·`.
 
+use companion_rpc::clock::{self, Hours};
+
 /// A short text built in place; what doesn't fit is cut at a character boundary.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Line {
@@ -72,14 +74,9 @@ impl core::fmt::Debug for Line {
 /// The separator between the parts of a meta line.
 pub const DOT: &str = " \u{b7} ";
 
-/// "14:05" of wall-clock minutes.
-pub fn hhmm(wall: i32) -> Line {
-    let m = wall.rem_euclid(1440) as u64;
-    let mut l = Line::new();
-    l.uint(m / 60, 2);
-    l.push(":");
-    l.uint(m % 60, 2);
-    l
+/// "14:05" of wall-clock minutes, or "2:05 PM" on a 12 hour clock.
+pub fn hhmm(wall: i32, hours: Hours) -> Line {
+    Line::of(clock::of_day(hours, wall).as_str())
 }
 
 /// An age in minutes as its number and unit: `m` below an hour, `h` below two days, `d` after; `None` for less
@@ -223,9 +220,12 @@ mod tests {
 
     #[test]
     fn times() {
-        assert_eq!(hhmm(14 * 60 + 5).as_str(), "14:05");
-        assert_eq!(hhmm(1440 * 20_000 + 59).as_str(), "00:59");
-        assert_eq!(hhmm(-1).as_str(), "23:59");
+        let (t, tf) = (Hours::Twelve, Hours::TwentyFour);
+        assert_eq!(hhmm(14 * 60 + 5, tf).as_str(), "14:05");
+        assert_eq!(hhmm(1440 * 20_000 + 59, tf).as_str(), "00:59");
+        assert_eq!(hhmm(-1, tf).as_str(), "23:59");
+        assert_eq!(hhmm(14 * 60 + 5, t).as_str(), "2:05 PM");
+        assert_eq!(hhmm(1440 * 20_000 + 59, t).as_str(), "12:59 AM");
     }
 
     #[test]
