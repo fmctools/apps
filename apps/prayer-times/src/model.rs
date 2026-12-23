@@ -8,6 +8,7 @@
 use crate::astro::{self, HighLat, Params, ASR, DHUHR, FAJR, ISHA, MAGHRIB, METHODS, N};
 use crate::hijri;
 use crate::text::{hhmm, place_ok, Place, Text, PLACE_MAX};
+use companion_rpc::clock::Hours;
 
 pub const NAMES: [&str; N] = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"];
 /// The five prayers (sunrise is shown, never "next").
@@ -30,10 +31,17 @@ pub struct Settings {
     pub hijri: i8,
     /// Minutes added to each time, Fajr .. Isha.
     pub tune: [i8; N],
+    /// 12 or 24 hours, as chosen on the phone (`clock`); `None` until it was.
+    pub clock: Option<Hours>,
 }
 
 impl Settings {
-    pub const DEFAULT: Settings = Settings { method: 0, hanafi: false, high_lat: 0, hijri: 0, tune: [0; N] };
+    pub const DEFAULT: Settings = Settings { method: 0, hanafi: false, high_lat: 0, hijri: 0, tune: [0; N], clock: None };
+
+    /// How times of day are written: 24 hours unless 12 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::TwentyFour)
+    }
 
     pub fn params(&self, ramadan: bool) -> Params {
         Params {
@@ -129,13 +137,16 @@ pub struct Stored {
 }
 
 const MAGIC: &[u8; 2] = b"PT";
-/// 3: the town's name after the settings. 2: the location's time is a wall minute (22 bytes, no name). 1 (the GPS
+/// 4: one byte after the town, the clock chosen on the phone (12, 24, 0 for none). 3: the town's name after the
+/// settings. 2: the location's time is a wall minute (22 bytes, no name). 1 (the GPS
 /// builds): the day of the fix, loaded as its midnight.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 /// Versions 1 and 2.
 const BLOB_OLD: usize = 22;
-/// `len:u8 ‖ name` padded to [`PLACE_MAX`].
-pub const BLOB: usize = BLOB_OLD + 1 + PLACE_MAX;
+/// Version 3: `len:u8 ‖ name` padded to [`PLACE_MAX`].
+const BLOB_TOWN: usize = BLOB_OLD + 1 + PLACE_MAX;
+/// Version 4: and the clock byte.
+pub const BLOB: usize = BLOB_TOWN + 1;
 
 impl Stored {
     pub const EMPTY: Stored = Stored { settings: Settings::DEFAULT, location: None };
@@ -174,13 +185,18 @@ impl Stored {
         let name = loc.place.as_str().as_bytes();
         b[BLOB_OLD] = name.len() as u8;
         b[BLOB_OLD + 1..BLOB_OLD + 1 + name.len()].copy_from_slice(name);
+        b[BLOB_TOWN] = s.clock.map_or(0, Hours::to_byte);
         b
     }
 
     /// `None` for anything that is not a blob [`encode`](Self::encode) wrote, now or as version 1 or 2 (no town;
     /// version 1's GPS location is 0.1° too, and kept): the app then starts empty.
     pub fn decode(b: &[u8]) -> Option<Stored> {
-        let size = if b.len() > 2 && b[2] < 3 { BLOB_OLD } else { BLOB };
+        let size = match b.get(2) {
+            Some(1 | 2) => BLOB_OLD,
+            Some(3) => BLOB_TOWN,
+            _ => BLOB,
+        };
         if b.len() != size || &b[..2] != MAGIC || !(1..=VERSION).contains(&b[2]) || b[3] > 1 {
             return None;
         }
@@ -188,8 +204,8 @@ impl Stored {
         let at = i32::from_le_bytes([b[8], b[9], b[10], b[11]]);
         let set_min = if b[2] == 1 { at.checked_mul(1440)? } else { at };
         let mut place = Place::new();
-        if size == BLOB {
-            let name = b[BLOB_OLD + 1..].get(..b[BLOB_OLD] as usize)?;
+        if size != BLOB_OLD {
+            let name = b[BLOB_OLD + 1..BLOB_TOWN].get(..b[BLOB_OLD] as usize)?;
             if !place_ok(name) {
                 return None;
             }
@@ -203,7 +219,11 @@ impl Stored {
         for i in 0..N {
             tune[i] = b[16 + i] as i8;
         }
-        let s = Settings { method: b[12], hanafi: b[13] == 1, high_lat: b[14], hijri: b[15] as i8, tune };
+        let clock = match b.get(BLOB_TOWN) {
+            Some(&c) if size == BLOB && c != 0 => Some(Hours::from_byte(c)?),
+            _ => None,
+        };
+        let s = Settings { method: b[12], hanafi: b[13] == 1, high_lat: b[14], hijri: b[15] as i8, tune, clock };
         let ok = (s.method as usize) < METHODS.len()
             && b[13] <= 1
             && (s.high_lat as usize) < HIGH_LAT_NAMES.len()
@@ -300,10 +320,18 @@ pub fn plan(s: &Settings, loc: &Location, c: &Clock) -> Option<Plan> {
     Some(Plan { list_day: next.day, list, passed, next, after, left: next.at - c.min })
 }
 
-/// "Asr 15:26" (at most 15 chars: the stock card cuts longer lines).
-pub fn event_line(e: &Event) -> Text<16> {
+/// "Asr 15:26" or "Asr 3:26 PM" (at most 15 chars: the stock card cuts longer lines, so "Maghrib 10:05PM").
+pub fn event_line(e: &Event, hours: Hours) -> Text<16> {
+    let at = hhmm(e.at, hours);
     let mut t = Text::new();
-    t.push(NAMES[e.idx]).push(" ").push(hhmm(e.at).as_str());
+    t.push(NAMES[e.idx]).push(" ");
+    if NAMES[e.idx].len() + 1 + at.as_str().len() > 15 {
+        for part in at.as_str().split(' ') {
+            t.push(part);
+        }
+    } else {
+        t.push(at.as_str());
+    }
     t
 }
 
@@ -324,8 +352,9 @@ pub fn widget(p: Option<&Plan>, stored: &Stored, zone_known: bool) -> (Text<24>,
             Text::from("Prayer Times")
         }
         Some(p) => {
-            v.push(event_line(&p.after[0]).as_str()).push("\n").push(event_line(&p.after[1]).as_str());
-            Text::from(event_line(&p.next).as_str())
+            let h = stored.settings.hours();
+            v.push(event_line(&p.after[0], h).as_str()).push("\n").push(event_line(&p.after[1], h).as_str());
+            Text::from(event_line(&p.next, h).as_str())
         }
     };
     (title, v)
@@ -344,7 +373,7 @@ mod tests {
     #[test]
     fn storage_round_trip() {
         let s = Stored {
-            settings: Settings { method: 2, hanafi: true, high_lat: 1, hijri: -2, tune: [-30, 0, 1, 2, 3, 30] },
+            settings: Settings { method: 2, hanafi: true, high_lat: 1, hijri: -2, tune: [-30, 0, 1, 2, 3, 30], clock: Some(Hours::Twelve) },
             location: Some(Location { lat_d10: -339, lon_d10: 184, set_min: 20_000 * 1440 + 754, place: Place::from("Cape Town") }),
         };
         assert_eq!(Stored::decode(&s.encode()), Some(s));
@@ -357,13 +386,13 @@ mod tests {
         }
         // garbage, other versions, out-of-range values: empty
         let good = s.encode();
-        assert_eq!(good[2], 3);
-        assert_eq!(BLOB, 55);
+        assert_eq!(good[2], 4);
+        assert_eq!(BLOB, 56);
         assert_eq!(Stored::decode(&good[..BLOB - 1]), None);
         assert_eq!(Stored::decode(&good[..22]), None);
         assert_eq!(Stored::decode(b""), None);
         assert_eq!(Stored::decode(b"PT"), None);
-        for (i, v) in [(0, b'X'), (2, 0), (2, 4), (3, 2), (12, 5), (13, 2), (14, 3), (15, 3), (16, 31), (21, 0xE1), (22, 33), (23, 0xC3), (24, b'\n')] {
+        for (i, v) in [(0, b'X'), (2, 0), (2, 5), (3, 2), (12, 5), (13, 2), (14, 3), (15, 3), (16, 31), (21, 0xE1), (22, 33), (23, 0xC3), (24, b'\n'), (55, 7)] {
             let mut b = good;
             b[i] = v;
             assert_eq!(Stored::decode(&b), None, "byte {i} = {v}");
@@ -371,6 +400,20 @@ mod tests {
         let mut b = good;
         b[4..6].copy_from_slice(&901i16.to_le_bytes());
         assert_eq!(Stored::decode(&b), None);
+    }
+
+    /// What 0.1.0 saved: version 3, the town and no clock byte.
+    #[test]
+    fn version_3_loads_without_a_clock() {
+        let mut s = Stored::decode(&Stored::EMPTY.encode()).unwrap();
+        s.settings.method = 2;
+        s.location = Some(CAIRO);
+        let mut b = s.encode();
+        b[2] = 3;
+        let got = Stored::decode(&b[..BLOB - 1]).unwrap();
+        assert_eq!((got.settings.method, got.settings.clock, got.location), (2, None, Some(CAIRO)));
+        assert_eq!(got.settings.hours(), Hours::TwentyFour);
+        assert_eq!(Stored::decode(&b), None, "version 3 is one byte shorter");
     }
 
     /// A blob of 22 bytes, version 1 (the GPS builds: the day of the fix) or 2 (a minute): no town.
@@ -395,10 +438,10 @@ mod tests {
         assert_eq!(s.location, Some(Location { set_min: 20_789 * 1440, ..CAIRO }));
         assert_eq!(s.location.unwrap().place.as_str(), "");
         assert_eq!(s.location.unwrap().set_day(), 20_789);
-        assert_eq!(s.settings, Settings { method: 2, hanafi: true, high_lat: 1, hijri: -1, tune: [5, 0, 0, 0, 0, 0] });
+        assert_eq!(s.settings, Settings { method: 2, hanafi: true, high_lat: 1, hijri: -1, tune: [5, 0, 0, 0, 0, 0], clock: None });
         assert!(stale(s.location.as_ref(), Some(20_790 * 1440 + 600)));
-        // saved again, it is version 3
-        assert_eq!(s.encode()[2], 3);
+        // saved again, it is the current version
+        assert_eq!(s.encode()[2], VERSION);
         assert_eq!(Stored::decode(&s.encode()), Some(s));
         // no location in it
         b[3] = 0;
@@ -563,7 +606,19 @@ mod tests {
     /// The stock card wraps a line over 15 chars and cuts it with "…": every line of every card stays within.
     #[test]
     fn widget_lines_fit_the_card() {
-        let s = Settings::DEFAULT;
+        for clock in [None, Some(Hours::Twelve), Some(Hours::TwentyFour)] {
+            widget_lines_fit_the_card_in(Settings { clock, ..Settings::DEFAULT });
+        }
+        // the longest name with a time: 12 hours drops the space before PM
+        let e = Event { day: 0, idx: MAGHRIB, at: 23 * 60 + 59 };
+        assert_eq!(event_line(&e, Hours::Twelve).as_str(), "Maghrib 11:59PM");
+        let e = Event { day: 0, idx: MAGHRIB, at: 19 * 60 + 5 };
+        assert_eq!(event_line(&e, Hours::Twelve).as_str(), "Maghrib 7:05 PM");
+        let e = Event { day: 0, idx: ASR, at: 15 * 60 + 26 };
+        assert_eq!(event_line(&e, Hours::Twelve).as_str(), "Asr 3:26 PM");
+    }
+
+    fn widget_lines_fit_the_card_in(s: Settings) {
         let stored = Stored { settings: s, location: Some(CAIRO) };
         let mut seen = 0;
         for h in 0..24 {
@@ -587,10 +642,10 @@ mod tests {
         }
         // the longest name with a time
         let e = Event { day: 0, idx: MAGHRIB, at: 23 * 60 + 59 };
-        assert_eq!(event_line(&e).as_str(), "Maghrib 23:59");
+        assert_eq!(event_line(&e, Hours::TwentyFour).as_str(), "Maghrib 23:59");
         let p = plan(&s, &CAIRO, &clock(14, 14)).unwrap();
         let (t, v) = widget(Some(&p), &stored, true);
-        assert_eq!(t.as_str(), event_line(&p.next).as_str());
+        assert_eq!(t.as_str(), event_line(&p.next, s.hours()).as_str());
         assert!(t.as_str().starts_with("Asr "));
         assert!(v.as_str().starts_with("Maghrib ") && v.as_str().contains("\nIsha "));
     }

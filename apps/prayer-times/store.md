@@ -23,6 +23,9 @@ It can also live next to the watch face: long-press **Prayer Times** in Apps and
 prayer, the countdown and the day's remaining times one swipe from the face, or **Add widget** for a card with the
 next prayer and the two after it (for example `Asr 15:26`, then `Maghrib 17:57` and `Isha 19:14`).
 
+Times show as 24-hour (15:26). For 12-hour (3:26 PM), open Prayer Times' settings in FMC Companion and pick 12-hour.
+The card then fits a late Maghrib as `Maghrib 10:05PM`.
+
 While the app or its page is on screen, the watch gives one short buzz when a prayer time comes. **There is no
 prayer-time alert otherwise:** a watch app can't wake itself up, so the times show when you open the app or its page.
 The widget card is brought up to date whenever the app or its page runs.

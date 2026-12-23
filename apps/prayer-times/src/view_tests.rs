@@ -39,11 +39,12 @@ fn screens() -> Vec<(String, Parts)> {
         f(&mut p);
         out.push((name, p));
     };
-    let wide = Settings { method: 2, hanafi: true, high_lat: 1, hijri: -2, tune: [-30, 30, -30, 30, -30, 30] };
+    let wide = Settings { method: 2, hanafi: true, high_lat: 1, hijri: -2, tune: [-30, 30, -30, 30, -30, 30], clock: None };
+    let twelve = Settings { clock: Some(companion_rpc::clock::Hours::Twelve), ..wide };
     let far = Location { lat_d10: -899, lon_d10: -1799, set_min: SET, place: Place::from(WIDE) };
     // the widest date of the status line
     let late = Location { set_min: crate::astro::days_from_civil(2026, 9, 28) as i32 * 1440, ..CAIRO };
-    for s in [Settings::DEFAULT, wide] {
+    for s in [Settings::DEFAULT, wide, twelve] {
         // the whole day in Cairo and Oslo (Isha after midnight: yesterday's list), a long Hijri month, a 5-figure
         // countdown after Isha in December Oslo
         for (loc, m, d) in [(CAIRO, 3, 5), (named(CAIRO, "Cairo"), 12, 2), (named(OSLO, WIDE), 6, 22), (OSLO, 12, 21), (named(CAIRO, WIDE), 6, 15)] {
@@ -129,6 +130,7 @@ fn no_cell_font_text() {
 fn rows_leave_room() {
     let widest = font::width("Sunrise").max(font::width("Maghrib"));
     assert!(NAME_X + widest + 20 < TIME_R - font::width("00:00"));
+    assert!(NAME_X + widest + 20 < TIME_R - font::width("12:00 PM"), "12 hours: {}", font::width("12:00 PM"));
     // settings: the label, then the value or "-" value "+"
     for r in ROWS {
         let end = LABEL_X + font::width(label(r));

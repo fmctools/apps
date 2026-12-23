@@ -12,6 +12,7 @@
 
 use crate::text::{fold_place, Place};
 use companion_rpc as rpc;
+use companion_rpc::clock::{self, Hours};
 
 /// While the phone waits for the user to allow location.
 pub const ASK_AGAIN_MS: u32 = 10_000;
@@ -58,13 +59,15 @@ pub enum State {
 
 pub struct Phone {
     call: rpc::Call,
+    /// The 12 or 24 hour choice (`clock` in the app's storage on the phone), asked at start and on `RESUME`.
+    clock: clock::Fetch,
     ids: u8,
     state: State,
 }
 
 impl Phone {
     pub const fn new() -> Phone {
-        Phone { call: rpc::Call::new(LONGEST_MS), ids: 0, state: State::Idle }
+        Phone { call: rpc::Call::new(LONGEST_MS), clock: clock::Fetch::new(), ids: 0, state: State::Idle }
     }
 
     pub fn state(&self) -> State {
@@ -91,6 +94,17 @@ impl Phone {
         }
     }
 
+    /// Ask for the clock choice now (start, `RESUME`: it may have changed on the phone meanwhile).
+    pub fn ask_clock(&mut self, now: u32) {
+        self.clock.start(now);
+    }
+
+    /// A message about the clock: `Some(choice)` once the phone answered (`Some(None)`: nothing chosen). Give
+    /// every message here before [`Phone::reply`].
+    pub fn reply_clock(&mut self, m: &[u8]) -> Option<Option<Hours>> {
+        self.clock.take(m)
+    }
+
     /// Something is scheduled or waits for an answer.
     pub fn busy(&self) -> bool {
         self.call.open() || self.call.wait(0) != u32::MAX
@@ -98,7 +112,7 @@ impl Phone {
 
     /// The request to send now, if one is due.
     pub fn poll(&mut self, now: u32) -> Option<rpc::Msg> {
-        let id = self.call.due(now, &mut self.ids)?;
+        let Some(id) = self.call.due(now, &mut self.ids) else { return self.clock.due(now, &mut self.ids) };
         if self.state == State::Idle {
             self.state = State::Asking;
         }
@@ -107,7 +121,7 @@ impl Phone {
 
     /// Ms until [`Phone::poll`] has something to do, `u32::MAX` for never.
     pub fn wait(&self, now: u32) -> u32 {
-        self.call.wait(now)
+        self.call.wait(now).min(self.clock.wait(now))
     }
 
     /// One message from the phone; the location when it is the answer.
@@ -340,5 +354,26 @@ mod tests {
             last = Some(id);
             assert_eq!(p.reply(&answer(id, rpc::OK, &record(1, 2, 0, b"")), k * 100_000 + 1).map(|f| (f.lat, f.lon)), Some((1, 2)));
         }
+    }
+
+    #[test]
+    fn the_clock_is_asked_next_to_the_location() {
+        let mut p = Phone::new();
+        p.ask(0);
+        p.ask_clock(0);
+        let loc = p.poll(0).unwrap();
+        assert_eq!(loc.as_bytes()[4], 0x20);
+        let clock = p.poll(0).unwrap();
+        assert_eq!(&clock.as_bytes()[4..], b"\x60clock");
+        assert_ne!(loc.as_bytes()[3], clock.as_bytes()[3]);
+        let (lid, cid) = (loc.as_bytes()[3], clock.as_bytes()[3]);
+        assert_eq!(p.reply_clock(&answer(lid, rpc::OK, &[0x2C, 1, 0x38, 1, 0, 0])), None, "the location is not the clock");
+        let mut m = Vec::from(*b"R1A");
+        m.extend_from_slice(&[cid, rpc::OK, 0, 2, 2, 0]);
+        assert_eq!(p.reply_clock(&m), None);
+        let mut m = Vec::from(*b"R1A");
+        m.extend_from_slice(&[cid, rpc::OK, 1, 2]);
+        m.extend_from_slice(b"12");
+        assert_eq!(p.reply_clock(&m), Some(Some(Hours::Twelve)));
     }
 }

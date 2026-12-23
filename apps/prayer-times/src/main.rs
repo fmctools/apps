@@ -174,6 +174,13 @@ mod device {
         fn messages(&mut self, msg: &mut [u8; MSG_MAX], motor: &mut Motor, live: bool) {
             let api = self.api;
             while let Some(m) = api.recv(msg) {
+                if let Some(clock) = self.phone.reply_clock(m) {
+                    if clock != self.stored.settings.clock {
+                        self.stored.settings.clock = clock;
+                        self.save();
+                    }
+                    continue;
+                }
                 let Some(f) = self.phone.reply(m, api.now()) else { continue };
                 let Some(l) = Location::from_phone(f.lat, f.lon, f.place, wall(api).unwrap_or(0)) else { continue };
                 let first = self.stored.location.is_none();
@@ -259,6 +266,7 @@ mod device {
         let mut motor = Motor::new(api);
         let mut tap = Tap::default();
         let mut msg = [0u8; MSG_MAX];
+        app.phone.ask_clock(api.now());
         app.ask_if_stale();
         loop {
             if let Some(req) = app.phone.poll(api.now()) {
@@ -301,11 +309,13 @@ mod device {
                         }
                     }
                     app.phone.resume(api.now());
+                    app.phone.ask_clock(api.now());
                     app.ask_if_stale();
                     unsafe { (*addr_of_mut!(VIEW)).invalidate() };
                 }
                 RESUME => {
                     app.phone.resume(now);
+                    app.phone.ask_clock(now);
                     app.ask_if_stale();
                     unsafe { (*addr_of_mut!(VIEW)).invalidate() }
                 }

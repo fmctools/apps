@@ -1,5 +1,6 @@
 //! A short string in a fixed buffer (no heap on the watch), and the few formats the app needs.
 
+use companion_rpc::clock::{self, Hours};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Text<const N: usize> {
     buf: [u8; N],
@@ -184,12 +185,9 @@ pub fn place_ok(b: &[u8]) -> bool {
     b.len() <= PLACE_MAX && b.iter().all(|c| (b' '..=b'~').contains(c))
 }
 
-/// "HH:MM" of minutes from midnight, any day (24:14 is 00:14).
-pub fn hhmm(min: i32) -> Text<8> {
-    let m = min.rem_euclid(1440) as u32;
-    let mut t = Text::new();
-    t.num(m / 60, 2).push(":").num(m % 60, 2);
-    t
+/// "HH:MM" or "H:MM AM" of minutes from midnight, any day (24:14 is 00:14).
+pub fn hhmm(min: i32, hours: Hours) -> Text<8> {
+    Text::from(clock::of_day(hours, min).as_str())
 }
 
 /// "H:MM" of a duration in minutes.
@@ -206,10 +204,14 @@ mod tests {
 
     #[test]
     fn formats() {
-        assert_eq!(hhmm(0).as_str(), "00:00");
-        assert_eq!(hhmm(15 * 60 + 26).as_str(), "15:26");
-        assert_eq!(hhmm(1454).as_str(), "00:14");
-        assert_eq!(hhmm(-10).as_str(), "23:50");
+        let (h24, h12) = (Hours::TwentyFour, Hours::Twelve);
+        assert_eq!(hhmm(0, h24).as_str(), "00:00");
+        assert_eq!(hhmm(15 * 60 + 26, h24).as_str(), "15:26");
+        assert_eq!(hhmm(1454, h24).as_str(), "00:14");
+        assert_eq!(hhmm(-10, h24).as_str(), "23:50");
+        assert_eq!(hhmm(0, h12).as_str(), "12:00 AM");
+        assert_eq!(hhmm(15 * 60 + 26, h12).as_str(), "3:26 PM");
+        assert_eq!(hhmm(-1, h12).as_str(), "11:59 PM");
         assert_eq!(countdown(72).as_str(), "1:12");
         assert_eq!(countdown(5).as_str(), "0:05");
         assert_eq!(countdown(680).as_str(), "11:20");

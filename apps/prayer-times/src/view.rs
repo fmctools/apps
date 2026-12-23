@@ -453,7 +453,7 @@ pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
         p.add(if next { Part::Pill { x: ROW_X0 as i16, y: y as i16, w: (ROW_X1 - ROW_X0) as i16, h: (ROW_H - 2) as i16, c: ROW_BG } } else { Part::None });
         let c = if next { WHITE } else if plan.passed[i] { GREY } else { WHITE };
         p.add(Part::text(NAME_X, y + 6, Align::Left, c, NAMES[i]));
-        p.add(Part::text(TIME_R, y + 6, Align::Right, if next { ACCENT } else { c }, hhmm(plan.list[i]).as_str()));
+        p.add(Part::text(TIME_R, y + 6, Align::Right, if next { ACCENT } else { c }, hhmm(plan.list[i], s.hours()).as_str()));
     }
     let day = today + plan.list_day as i64;
     p.add(Part::centre(HIJRI_Y, WHITE, hijri_line(s, day).as_str()));
@@ -469,7 +469,7 @@ pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
     let cd = countdown(plan.left);
     p.add(Part::Dots { cx: C as i16, y: PAGE_DOTS_Y as i16, pitch: pitch(cd.as_str(), 9) as u8, c: WHITE, s: Text::from(cd.as_str()) });
     let mut at = Str::from("at ");
-    at.push(hhmm(plan.next.at).as_str());
+    at.push(hhmm(plan.next.at, s.hours()).as_str());
     p.add(Part::centre(PAGE_AT_Y, GREY, at.as_str()));
     let mut k = 0;
     for i in plan.next.idx + 1..NAMES.len() {
@@ -478,7 +478,7 @@ pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
         }
         let y = PAGE_ROWS_Y + k as i32 * PAGE_ROW_H;
         p.add(Part::text(NAME_X, y, Align::Left, WHITE, NAMES[i]));
-        p.add(Part::text(TIME_R, y, Align::Right, WHITE, hhmm(plan.list[i]).as_str()));
+        p.add(Part::text(TIME_R, y, Align::Right, WHITE, hhmm(plan.list[i], s.hours()).as_str()));
         k += 1;
     }
     while k < PAGE_ROWS {
