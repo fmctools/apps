@@ -12,6 +12,9 @@ thing per row, up to 10, each up to 28 characters. The watch picks the list up t
 thing you keep on the list keeps its times. Leave it empty for the built-in list: Took meds, Fed the cat, Locked the
 door and Stove off. Nothing is typed on the watch.
 
+Times show as 12-hour (8:14 AM). For 24-hour (08:14), open Did I Already's settings in FMC Companion and pick
+24-hour.
+
 If the watch hasn't got the time yet, a tap marks nothing and the screen says **Watch time not set**.
 
 Press the crown to leave.

@@ -100,7 +100,9 @@ mod device {
                     let mut buf = [0u8; MSG_MAX];
                     let mut changed = false;
                     while let Some(msg) = api.recv(&mut buf) {
-                        if let Some(items) = fetch.take(msg) {
+                        if let Some(clock) = fetch.take_clock(msg) {
+                            changed |= m.set_clock(clock);
+                        } else if let Some(items) = fetch.take(msg) {
                             changed |= m.set_items(items);
                         }
                     }

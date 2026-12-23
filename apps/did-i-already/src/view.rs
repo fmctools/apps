@@ -37,7 +37,7 @@ pub fn frame(s: &mut impl Surface, m: &Model, today: Date) {
     if m.done_today(i, today) {
         text::dots_centre(s, C, ANSWER_Y, "Yes", PITCH, DOT, ORANGE.rgb565());
         let mut when = Line::new();
-        time_of_day(mark.minute, &mut when);
+        time_of_day(mark.minute, m.hours(), &mut when);
         font::centre(s, C, WHEN_Y, when.as_str(), WHITE.rgb565());
     } else {
         text::dots_centre(s, C, ANSWER_Y, "No", PITCH, DOT, WHITE.rgb565());
@@ -47,7 +47,7 @@ pub fn frame(s: &mut impl Surface, m: &Model, today: Date) {
             short_date(mark.date, &mut when);
             when.push(", ");
             let mut t = Line::new();
-            time_of_day(mark.minute, &mut t);
+            time_of_day(mark.minute, m.hours(), &mut t);
             when.push(t.as_str());
             font::centre(s, C, WHEN_Y, when.as_str(), DIM.rgb565());
         }

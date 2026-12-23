@@ -8,6 +8,12 @@
   button { border: 0; background: #0068d6; color: #fff }
   button:disabled { opacity: .5 }
   p { margin: 0; font-size: 15px; opacity: .75 }
+  #clockForm { margin-top: 32px }
+  fieldset { display: grid; gap: 12px; margin: 0; padding: 0; border: 0 }
+  legend { padding: 0 0 6px; font-size: 15px }
+  fieldset label { display: flex; flex-direction: row; gap: 12px; align-items: center; font-size: 17px; padding: 12px;
+    border-radius: 12px; border: 1px solid #8888 }
+  input { width: 22px; height: 22px; margin: 0 }
 </style>
 <form id="form">
   <label>Things to track, one per line
@@ -17,6 +23,16 @@
   <output id="note"></output>
   <p>Up to 10. Leave it empty for the built-in list. The list goes to the watch over Bluetooth, where someone nearby
     could read it.</p>
+</form>
+<form id="clockForm">
+  <fieldset>
+    <legend>Times of day</legend>
+    <label><input type="radio" name="clock" value="12">12-hour, like 1:30 PM</label>
+    <label><input type="radio" name="clock" value="24">24-hour, like 13:30</label>
+  </fieldset>
+  <button id="saveClock" disabled>Save</button>
+  <output id="clockNote"></output>
+  <p>Did I Already reads this when it opens. The choice goes to the watch over Bluetooth.</p>
 </form>
 <script>
   // The watch's rules are in src/phone.rs: key "items", lines, at most MAX_ITEMS of ITEM_MAX bytes of UTF-8.
@@ -45,4 +61,21 @@
     } catch (e) { note.textContent = WHY[e.message] ?? e.message }
   }
   load().catch(e => note.textContent = WHY[e.message] ?? e.message)
+
+  // The clock: key "clock", "12" or "24" (companion-rpc's clock.rs). Nothing stored means 12-hour.
+  const loadClock = async () => {
+    const kept = await fmc.get("clock")
+    clockForm.clock.value = kept === "12" || kept === "24" ? kept : "12"
+    saveClock.disabled = false
+  }
+
+  clockForm.onsubmit = async e => {
+    e.preventDefault()
+    try {
+      await fmc.set("clock", clockForm.clock.value)
+      await loadClock()
+      clockNote.textContent = "Saved."
+    } catch (e) { clockNote.textContent = WHY[e.message] ?? e.message }
+  }
+  loadClock().catch(e => clockNote.textContent = WHY[e.message] ?? e.message)
 </script>

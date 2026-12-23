@@ -3,17 +3,21 @@
 
 use crate::clock::Date;
 use crate::phone::{Items, MAX_ITEMS};
+use companion_rpc::clock::Hours;
 
 /// What the app starts with until the phone sends a list.
 pub const DEFAULTS: [&str; 4] = ["Took meds", "Fed the cat", "Locked the door", "Stove off"];
 
 /// The saved blob: the list, then for each thing its mark and the mark before it.
-const MAGIC: &[u8; 2] = b"D2";
+/// The list, the marks and the marks before, then one byte: the clock chosen on the phone (12, 24, 0 for none).
+const MAGIC: &[u8; 2] = b"D3";
+/// What 0.1.1 and 0.1.2 saved: the same without the clock byte.
+const MAGIC_NO_CLOCK: &[u8; 2] = b"D2";
 /// What 0.1.0 saved: the list and the marks, without the marks before them.
 const MAGIC_MARKS_ONLY: &[u8; 2] = b"D1";
 const MARK_LEN: usize = 6;
 /// The longest saved blob.
-pub const BLOB_MAX: usize = 2 + Items::ENCODED_MAX + MAX_ITEMS * 2 * MARK_LEN;
+pub const BLOB_MAX: usize = 2 + Items::ENCODED_MAX + MAX_ITEMS * 2 * MARK_LEN + 1;
 
 /// When a thing was done; `date` none for never.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,6 +66,8 @@ pub struct Model {
     before: [Mark; MAX_ITEMS],
     pub at: usize,
     pub asking: bool,
+    /// 12 or 24 hours, as chosen on the phone; `None` until it was.
+    pub clock: Option<Hours>,
 }
 
 impl Model {
@@ -72,7 +78,18 @@ impl Model {
             before: [Mark::NEVER; MAX_ITEMS],
             at: 0,
             asking: false,
+            clock: None,
         }
+    }
+
+    /// How times of day are written: 12 hours unless 24 was chosen on the phone.
+    pub fn hours(&self) -> Hours {
+        self.clock.unwrap_or(Hours::Twelve)
+    }
+
+    /// The choice from the phone; `true` if it changed.
+    pub fn set_clock(&mut self, clock: Option<Hours>) -> bool {
+        core::mem::replace(&mut self.clock, clock) != clock
     }
 
     pub fn done_today(&self, i: usize, today: Date) -> bool {
@@ -133,22 +150,30 @@ impl Model {
             self.before[i].encode(&mut out[at + MARK_LEN..at + 2 * MARK_LEN]);
             at += 2 * MARK_LEN;
         }
-        at
+        out[at] = self.clock.map_or(0, Hours::to_byte);
+        at + 1
     }
 
     /// A saved blob; anything that does not parse leaves the model as it is.
     pub fn load(&mut self, blob: &[u8]) {
-        let (mut b, with_before) = if let Some(b) = blob.strip_prefix(MAGIC.as_slice()) {
-            (b, true)
+        let (mut b, with_before, with_clock) = if let Some(b) = blob.strip_prefix(MAGIC.as_slice()) {
+            (b, true, true)
+        } else if let Some(b) = blob.strip_prefix(MAGIC_NO_CLOCK.as_slice()) {
+            (b, true, false)
         } else if let Some(b) = blob.strip_prefix(MAGIC_MARKS_ONLY.as_slice()) {
-            (b, false)
+            (b, false, false)
         } else {
             return;
         };
         let Some(items) = Items::decode(&mut b) else { return };
         let each = if with_before { 2 * MARK_LEN } else { MARK_LEN };
-        if b.len() != items.len() * each {
+        if b.len() != items.len() * each + with_clock as usize {
             return;
+        }
+        if with_clock {
+            let (rest, clock) = b.split_at(b.len() - 1);
+            self.clock = Hours::from_byte(clock[0]);
+            b = rest;
         }
         self.items = items;
         self.marks = [Mark::NEVER; MAX_ITEMS];
@@ -302,6 +327,25 @@ mod tests {
         m.tap(DAY, 601);
         assert_eq!(m.tap(DAY, 602), Tap::Undone);
         assert_eq!(m.marks[0], Mark::NEVER);
+    }
+
+    #[test]
+    fn the_clock_choice_is_saved_and_old_blobs_still_load() {
+        let mut m = Model::new();
+        assert_eq!(m.hours(), Hours::Twelve, "12 hours until the phone says otherwise");
+        assert!(m.set_clock(Some(Hours::TwentyFour)));
+        assert!(!m.set_clock(Some(Hours::TwentyFour)));
+        m.tap(DAY, 600);
+        let back = reloaded(&m);
+        assert_eq!((back.clock, back.marks[0]), (Some(Hours::TwentyFour), Mark { date: DAY, minute: 600 }));
+        // what 0.1.2 saved: D2 without the byte
+        let mut out = [0u8; BLOB_MAX];
+        let n = m.save(&mut out);
+        let mut old = Vec::from(*b"D2");
+        old.extend_from_slice(&out[2..n - 1]);
+        let mut back = Model::new();
+        back.load(&old);
+        assert_eq!((back.clock, back.marks[0]), (None, Mark { date: DAY, minute: 600 }));
     }
 
     #[test]

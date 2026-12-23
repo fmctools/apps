@@ -1,5 +1,7 @@
 //! Dates and times of day as the watch shows them, without a heap.
 
+use companion_rpc::clock::{self, Hours};
+
 /// A day on the watch's calendar; year 0 means none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Date {
@@ -66,14 +68,9 @@ impl<const N: usize> Line<N> {
     }
 }
 
-/// "9:05 AM" for a minute of the day.
-pub fn time_of_day(minute: u16, out: &mut Line<16>) {
-    let (h, m) = (minute / 60 % 24, minute % 60);
-    out.num(u32::from(if h % 12 == 0 { 12 } else { h % 12 })).push(":");
-    if m < 10 {
-        out.push("0");
-    }
-    out.num(u32::from(m)).push(if h < 12 { " AM" } else { " PM" });
+/// "9:05 AM" or "09:05" for a minute of the day.
+pub fn time_of_day(minute: u16, hours: Hours, out: &mut Line<16>) {
+    out.push(clock::of_day(hours, i32::from(minute)).as_str());
 }
 
 /// "Dec 3".
@@ -91,18 +88,17 @@ mod tests {
 
     #[test]
     fn times_of_day() {
-        let mut l = Line::new();
-        time_of_day(0, &mut l);
-        assert_eq!(l.as_str(), "12:00 AM");
-        let mut l = Line::new();
-        time_of_day(9 * 60 + 5, &mut l);
-        assert_eq!(l.as_str(), "9:05 AM");
-        let mut l = Line::new();
-        time_of_day(12 * 60 + 30, &mut l);
-        assert_eq!(l.as_str(), "12:30 PM");
-        let mut l = Line::new();
-        time_of_day(23 * 60 + 59, &mut l);
-        assert_eq!(l.as_str(), "11:59 PM");
+        for (minute, twelve, twenty_four) in
+            [(0, "12:00 AM", "00:00"), (9 * 60 + 5, "9:05 AM", "09:05"), (12 * 60 + 30, "12:30 PM", "12:30"),
+             (23 * 60 + 59, "11:59 PM", "23:59")]
+        {
+            let mut l = Line::new();
+            time_of_day(minute, Hours::Twelve, &mut l);
+            assert_eq!(l.as_str(), twelve);
+            let mut l = Line::new();
+            time_of_day(minute, Hours::TwentyFour, &mut l);
+            assert_eq!(l.as_str(), twenty_four);
+        }
     }
 
     #[test]

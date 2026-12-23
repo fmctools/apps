@@ -3,6 +3,7 @@
 //! or emptied in FMC Companion) means the built-in list.
 
 use crate::model::DEFAULTS;
+use companion_rpc::clock::{self, Hours};
 use companion_rpc::{Call, Got, Msg, OK, storage_get, storage_length};
 
 /// The phone storage key that holds the list.
@@ -123,9 +124,10 @@ impl Items {
     pub const ENCODED_MAX: usize = 1 + MAX_ITEMS * (1 + ITEM_MAX);
 }
 
-/// Asks the phone for the list and puts the answer together.
+/// Asks the phone for the list and the clock choice, and puts the answers together.
 pub struct Fetch {
     call: Call,
+    clock: clock::Fetch,
     ids: u8,
     value: [u8; VALUE_MAX],
     want: usize,
@@ -134,23 +136,32 @@ pub struct Fetch {
 
 impl Fetch {
     pub const fn new() -> Fetch {
-        Fetch { call: Call::new(LONGEST_MS), ids: 0, value: [0; VALUE_MAX], want: 0, too_long: false }
+        Fetch { call: Call::new(LONGEST_MS), clock: clock::Fetch::new(), ids: 0, value: [0; VALUE_MAX], want: 0, too_long: false }
     }
 
     /// Ask now (start, `RESUME`).
     pub fn start(&mut self, now: u32) {
         self.call.now(now);
+        self.clock.start(now);
     }
 
     /// The request to send now, if one is due.
     pub fn due(&mut self, now: u32) -> Option<Msg> {
-        let id = self.call.due(now, &mut self.ids)?;
-        storage_get(id, KEY)
+        if let Some(id) = self.call.due(now, &mut self.ids) {
+            return storage_get(id, KEY);
+        }
+        self.clock.due(now, &mut self.ids)
     }
 
     /// Ms until `due` has something to send.
     pub fn wait(&self, now: u32) -> u32 {
-        self.call.wait(now)
+        self.call.wait(now).min(self.clock.wait(now))
+    }
+
+    /// A message from the phone about the clock: `Some(choice)` once it answered (`Some(None)`: nothing chosen).
+    /// Give every message here before [`Fetch::take`].
+    pub fn take_clock(&mut self, m: &[u8]) -> Option<Option<Hours>> {
+        self.clock.take(m)
     }
 
     /// A message from the phone. `Some(list)` once the whole list came, the built-in list when the phone has none
@@ -249,7 +260,10 @@ mod tests {
         let n = 9.min(MAX_ITEMS);
         assert_eq!(items.len(), n);
         assert_eq!(items.get(n - 1), format!("Thing number {}", n - 1));
-        // nothing more is asked until the next start
+        // then the clock; nothing more is asked until the next start
+        let clock = f.due(10).unwrap();
+        assert_eq!(&clock.as_bytes()[4..], b"\x60clock");
+        assert_eq!(f.take_clock(&reply(clock.as_bytes()[3], 0, 0, &[])), Some(None));
         assert_eq!(f.wait(10), u32::MAX);
     }
 
@@ -282,9 +296,25 @@ mod tests {
     fn retries_while_the_phone_is_silent() {
         let mut f = Fetch::new();
         f.start(0);
-        assert!(f.due(0).is_some());
+        assert!(f.due(0).is_some(), "the list");
+        assert!(f.due(0).is_some(), "the clock");
         assert!(f.due(1000).is_none());
         assert!(f.due(3000).is_some());
+        assert!(f.due(3000).is_some());
         assert_eq!(f.wait(3000), 6000);
+    }
+
+    #[test]
+    fn the_clock_answer_is_not_taken_for_the_list() {
+        let mut f = Fetch::new();
+        f.start(0);
+        let list = f.due(0).unwrap().as_bytes()[3];
+        let clock = f.due(0).unwrap().as_bytes()[3];
+        assert_ne!(list, clock);
+        let len = 2u16.to_le_bytes();
+        assert_eq!(f.take_clock(&reply(clock, 0, 2, &len)), None);
+        assert_eq!(f.take_clock(&reply(clock, 1, 2, b"24")), Some(Some(Hours::TwentyFour)));
+        assert_eq!(f.take_clock(&reply(list, 0, 0, &[])), None);
+        assert_eq!(f.take(&reply(list, 0, 0, &[])), Some(Items::of(&DEFAULTS)));
     }
 }
