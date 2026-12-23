@@ -18,33 +18,55 @@ app closes; it updates each time you open the app.
 
 ## Setup
 
-Arrival times come from the CTA's free Train Tracker and Bus Tracker APIs. Each one needs its own key.
+This is an unofficial app. It isn't made by, endorsed by or affiliated with the Chicago Transit Authority (CTA); it
+uses the CTA's public data. Arrival times need two free keys from the CTA, one for trains and one for buses. Service
+alerts work without a key.
 
-1. Ask for the keys. Train Tracker: transitchicago.com/developers/traintrackerapply. Bus Tracker: sign in at
-   ctabustracker.com, open My Account, then Developer API.
-2. In FMC Companion, open Apps, then Chicago Transit, then Settings. Paste the keys there and add your stops.
-3. When FMC Companion asks, allow `lapi.transitchicago.com` (trains), `www.ctabustracker.com` (buses) and
-   `www.transitchicago.com` (alerts).
+1. Get a Train Tracker key. Fill in the form at
+   [transitchicago.com/developers/traintrackerapply](https://www.transitchicago.com/developers/traintrackerapply/).
+   The CTA reviews each request and says you should hear back pretty quickly.
+2. Get a Bus Tracker key. Make an account at [ctabustracker.com](https://www.ctabustracker.com/) and sign in. Open
+   My Account, then follow the link under Developer API to apply.
+3. Install Chicago Transit on the watch and open it once.
+4. On your phone, open FMC Companion, then Apps, then Chicago Transit, then Settings. Paste the keys into
+   Train Tracker key and Bus Tracker key, add your stops, and tap Save.
+5. Open Chicago Transit on the watch. When FMC Companion asks, allow `lapi.transitchicago.com` (trains),
+   `www.ctabustracker.com` (buses) and `www.transitchicago.com` (alerts).
 
-Alerts work without a key.
+Keep the phone near the watch, with FMC Companion running and connected to it: the watch gets every arrival time
+through the phone. "Near you" uses the watch's own GPS, so it needs no location permission on the phone.
+
+## What the watch tells you
+
+- No phone: the watch can't reach FMC Companion. Open it on your phone and keep the phone close.
+- Allow it on your phone: FMC Companion is waiting for you to allow one of the three addresses above.
+- Turned off on your phone: an address was turned down. Allow it again on Chicago Transit's page in FMC Companion.
+- No key yet: that key isn't in Settings. Add it (step 4).
+- The key was refused: the CTA didn't accept the key. Paste it again in Settings, copied exactly as the CTA gave it.
+- Daily limit reached: the key used up its requests for the day. It works again the next day.
+- Can't load: the CTA didn't answer. The watch tries again by itself.
+- Update FMC Companion: the phone didn't give the app its settings. Update FMC Companion, then open the app again.
+- Finding you: the GPS is still looking. It finds you faster outdoors.
+- No stops close by: no L station or bus stop is within a short walk.
+- Nothing soon: no train or bus is expected at that stop in the next half hour.
 
 ## Privacy
 
 - Your keys stay on your phone. The phone adds them to each request, and they never go to the watch. An FMC
-  Companion from before December 2026 can't do that: with one, the keys go to the watch over Bluetooth until you
-  update it and open the settings again.
+  Companion without key storage (`fmc.setSecret`) can't do that: with one, the keys go to the watch over Bluetooth
+  until you update it and open Settings again.
 - Your saved stops go to the watch over Bluetooth, where someone nearby could read them.
 - The app reads your position on the watch and never sends it anywhere. To get arrivals, the watch sends the phone
   the numbers of the stops closest to you, and those numbers do go over Bluetooth. The GPS is on only while the app
   is open.
 
-This app isn't made by or affiliated with the Chicago Transit Authority. Data provided by Chicago Transit Authority.
+Data provided by Chicago Transit Authority.
 
 ## Requirements
 
-- A free Train Tracker key, a free Bus Tracker key, or both.
+- A free Train Tracker key for trains and a free Bus Tracker key for buses (Setup, steps 1 and 2).
 - A phone with FMC Companion (iOS or Android,
-  [github.com/fmctools/companion](https://github.com/fmctools/companion)), paired with the watch. Any version works.
-  One that keeps keys for apps (`fmc.setSecret`) keeps them on the phone.
+  [github.com/fmctools/companion](https://github.com/fmctools/companion)), paired with the watch and near it. Any
+  version with app settings pages works; one with key storage (`fmc.setSecret`) keeps the keys on the phone.
 - The [patched firmware](/firmware) with the channel key (2026-11-13 or later) and the [App Loader](/firmware)
   (2026-11-19 or later, for GPS).

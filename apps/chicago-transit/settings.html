@@ -18,6 +18,7 @@
   .lines input { width: 22px; min-height: 22px; margin: 0 }
   p { margin: 0; font-size: 15px; opacity: .75 }
   output { font-weight: 600 }
+  ol { display: grid; gap: 8px; margin: 0; padding-left: 22px; font-size: 15px }
 </style>
 <form id="form" novalidate>
   <section>
@@ -43,14 +44,21 @@
 
   <section>
     <h2>Keys</h2>
+    <p>Arrival times come from the Chicago Transit Authority (CTA), which gives out two free keys: one for trains and
+      one for buses. This app is not made by the CTA. Alerts work without a key.</p>
+    <ol>
+      <li>Train Tracker key: fill in the form at transitchicago.com/developers/traintrackerapply. The CTA reviews each
+        request and says you should hear back pretty quickly.</li>
+      <li>Bus Tracker key: make an account at ctabustracker.com and sign in. Open My Account, then follow the link
+        under Developer API to apply.</li>
+      <li>Paste each key into its field here and tap Save.</li>
+    </ol>
     <label>Train Tracker key
       <input id="trainKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
     </label>
     <label>Bus Tracker key
       <input id="busKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
     </label>
-    <p>Arrival times need two free keys from the Chicago Transit Authority, one for trains and one for buses. Ask for
-      them on transitchicago.com, under Developer Center. They come by email.</p>
     <p id="keyNote">Your phone keeps the keys and never sends them to the watch. Your stops and routes go to the watch
       over Bluetooth.</p>
   </section>
@@ -99,10 +107,10 @@
   // The watch's rules are in src/config.rs: "T <station or platform> <walk>" or "B <stop> <walk> [route]" a line,
   // 6 stops, walk 0-30; alerts are route codes split by commas, 8 at most; a bus route is 1-4 letters or digits.
   const SAVED = 6, ROUTES = 8, WALK = 30
-  // A companion with setSecret keeps a key itself and fills in the watch's key=$key$; the `keys` line for it is
-  // "T $". An older one can't: the key then goes in `keys` and the watch sends it (src/config.rs).
-  const TRAIN_HOST = "lapi.transitchicago.com", BUS_HOST = "www.ctabustracker.com", KEY = "key"
-  const HOSTS = { T: TRAIN_HOST, B: BUS_HOST }
+  // A companion with setSecret keeps a key itself and fills in the watch's key=$key$; the setting then holds "$".
+  // An older one can't: the setting holds the key and the watch sends it (src/config.rs).
+  const KEY = "key"
+  const KEYS = [["train-key", "lapi.transitchicago.com", "trainKey"], ["bus-key", "www.ctabustracker.com", "busKey"]]
   const onPhone = typeof fmc.setSecret == "function"
   const LINES = [["Red", "Red"], ["Blue", "Blue"], ["Brn", "Brown"], ["G", "Green"], ["Org", "Orange"],
     ["P", "Purple"], ["Pink", "Pink"], ["Y", "Yellow"]]
@@ -189,25 +197,16 @@
 
   const keyOf = input => {
     const v = input.value.trim()
-    if (v && !/^[A-Za-z0-9]{8,64}$/.test(v)) throw new Error("A key is letters and digits only. Copy it from the email again.")
+    if (v && !/^[A-Za-z0-9]{8,64}$/.test(v)) throw new Error("A key is 8 to 64 letters and digits. Copy it from the CTA again.")
     return v
   }
-  // "T <key> B <key>" on lines or one line (FMC Companion's plain field), as src/config.rs reads it
-  const parseKeys = text => {
-    const w = (text ?? "").trim().split(/\s+/), kept = {}
-    for (let i = 0; i + 1 < w.length; i += 2) if (/^[TB]$/i.test(w[i])) kept[w[i].toUpperCase()] = w[i + 1]
-    return kept
-  }
-  // Saves the keys: on the phone when the companion can, else in `keys` for the watch. A key the watch had from an
-  // older companion moves to the phone here too.
-  const putKeys = async kept => {
-    if (onPhone) for (const kind of ["T", "B"]) {
-      if (kept[kind] && kept[kind] != "$") {
-        await fmc.setSecret(HOSTS[kind], KEY, kept[kind])
-        kept[kind] = "$"
-      }
+  // Saves one key: on the phone when the companion can, else in the setting for the watch.
+  const putKey = async (setting, host, key) => {
+    if (onPhone && key != "$") {
+      await fmc.setSecret(host, KEY, key)
+      key = "$"
     }
-    await fmc.set("keys", ["T", "B"].filter(k => kept[k]).map(k => `${k} ${kept[k]}`).join("\n"))
+    await fmc.set(setting, key)
   }
 
   const buses_ = document.getElementById("buses")
@@ -228,10 +227,12 @@
     const codes = new Map(LINES.map(l => [l[0].toLowerCase(), l[0]]))
     for (const box of lines.querySelectorAll("input")) box.checked = words.some(w => codes.get(w.toLowerCase()) == box.value)
     buses_.value = words.filter(w => !codes.has(w.toLowerCase())).join(", ")
-    const keys = parseKeys(await fmc.get("keys"))
-    if (onPhone && Object.values(keys).some(k => k != "$")) await putKeys(keys)
-    trainKey.placeholder = keys.T ? "Saved" : ""
-    busKey.placeholder = keys.B ? "Saved" : ""
+    for (const [setting, host, field] of KEYS) {
+      const key = (await fmc.get(setting) ?? "").trim()
+      // a key the watch had from an older companion moves to the phone
+      if (onPhone && key && key != "$") await putKey(setting, host, key)
+      document.getElementById(field).placeholder = key ? "Saved" : ""
+    }
     if (!onPhone) keyNote.textContent = "This version of FMC Companion can't keep the keys on your phone, so they " +
       "go to the watch over Bluetooth. Update FMC Companion and open these settings again to move them to your phone."
   }
@@ -244,10 +245,8 @@
       const value = stopsValue(), routes = routesValue(), train = keyOf(trainKey), bus = keyOf(busKey)
       await fmc.set("stops", value)
       await fmc.set("alerts", routes)
-      const kept = parseKeys(await fmc.get("keys"))
-      if (train) kept.T = train
-      if (bus) kept.B = bus
-      await putKeys(kept)
+      if (train) await putKey(...KEYS[0].slice(0, 2), train)
+      if (bus) await putKey(...KEYS[1].slice(0, 2), bus)
       trainKey.value = busKey.value = ""
       await load()
       note.textContent = "Saved."
