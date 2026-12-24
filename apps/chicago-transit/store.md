@@ -1,3 +1,6 @@
+Category: Navigation & Transit
+Companion: FMC Companion
+
 Arrivals for Chicago's L trains and buses on your watch, in minutes.
 
 The app opens on the stop you're at. If one of your saved stops is within a short walk, you get that one; otherwise
