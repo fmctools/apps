@@ -215,6 +215,9 @@ fn status_lines() {
     assert_eq!(st(&m, WALL).as_str(), "Off in Companion");
     m.status[0] = Status::Ask;
     assert_eq!(st(&m, WALL).as_str(), "Allow on phone");
+    let mut m = real();
+    m.hours = time_of_day::HourFormat::Twelve;
+    assert_eq!(st(&m, WALL + 3).as_str(), "Updated 2:05 PM");
     // the clock key moves when a quote goes stale
     let m = real();
     assert_eq!(clock_key(&m, WALL + 5), clock_key(&m, WALL + 6));

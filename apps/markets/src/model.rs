@@ -10,6 +10,7 @@
 use crate::format::{self, Line};
 use crate::parse::{self, Parsed};
 use companion_rpc as rpc;
+use time_of_day::HourFormat;
 
 /// A new round this often while the app or its page is shown.
 pub const PERIOD_MS: u32 = 5 * 60_000;
@@ -169,6 +170,8 @@ impl Body {
 }
 
 pub struct Model {
+    /// How times are written: the watch's setting, read on start and `RESUME`; 24 hours when the loader can't say.
+    pub hours: HourFormat,
     pub quotes: [Option<Quote>; N],
     pub pinned: usize,
     /// Per [`Source`].
@@ -211,6 +214,7 @@ pub fn wall_min(y: i32, m: u32, d: u32, hour: u32, minute: u32) -> i32 {
 impl Model {
     pub const fn new() -> Model {
         Model {
+            hours: HourFormat::TwentyFour,
             quotes: [None; N],
             pinned: 0,
             status: [Status::Waiting; 2],

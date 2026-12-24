@@ -101,6 +101,7 @@ mod device {
         if n > 0 {
             m.load(&blob[..n as usize]);
         }
+        m.hours = time_of_day::follow(api, time_of_day::HourFormat::TwentyFour);
         let mut app = App { api, m, ui: Ui::new(), on_page: api.on_page(), shown: (Line::new(), 0), card: None };
         let mut motor = Motor::new(api);
         app.m.refresh(api.now());
@@ -145,6 +146,8 @@ mod device {
                     }
                     RESUME => {
                         paused = false;
+                        // the watch's 12 or 24 hours may have changed meanwhile; the redraw below follows it
+                        app.m.hours = time_of_day::follow(api, time_of_day::HourFormat::TwentyFour);
                         app.m.resume(api.now(), wall(api));
                         redraw = true; // the loader repainted the old frame
                     }
