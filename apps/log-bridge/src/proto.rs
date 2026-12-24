@@ -1,13 +1,10 @@
 use core::fmt::{self, Write};
 
+#[allow(dead_code)]
 pub const MSG_MAX: usize = 128;
 pub const LOG_CAP: usize = 48;
 pub const LOG_LINE: usize = 124;
-
-pub const LINE_H: i32 = 24;
-pub const VIEW_TOP: i32 = 226;
-pub const VIEW_H: i32 = 168; // 7 lines * 24 px cleanly inside 466x466 circle
-pub const DETENT_PX: i32 = 16;
+pub const VIEW_LOGS: usize = 16;
 
 pub struct Line<const N: usize> {
     pub buf: [u8; N],
@@ -47,7 +44,6 @@ pub struct LogRing {
     head: usize,
     count: usize,
     unsent: usize,
-    rev: u32,
 }
 
 impl LogRing {
@@ -58,7 +54,6 @@ impl LogRing {
             head: 0,
             count: 0,
             unsent: 0,
-            rev: 1,
         }
     }
 
@@ -66,15 +61,10 @@ impl LogRing {
         self.count
     }
 
-    pub fn generation(&self) -> u32 {
-        self.rev
-    }
-
     pub fn clear(&mut self) {
         self.head = 0;
         self.count = 0;
         self.unsent = 0;
-        self.rev = self.rev.wrapping_add(1);
     }
 
     pub fn push(&mut self, msg: &[u8]) {
@@ -91,7 +81,6 @@ impl LogRing {
         if self.unsent < self.count {
             self.unsent += 1;
         }
-        self.rev = self.rev.wrapping_add(1);
     }
 
     pub fn replay_all(&mut self) {
@@ -130,65 +119,44 @@ impl LogRing {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Scroll {
-    pub cur_px: i32,
-    pub target_px: i32,
+pub fn mode_name(m: u8) -> &'static str {
+    match m {
+        0 => "OFF",
+        1 => "Nrm",
+        2 => "EPO",
+        3 => "FW",
+        4 => "M4",
+        5 => "M5",
+        _ => "Unk",
+    }
 }
 
-impl Scroll {
-    pub const fn new() -> Self {
-        Self { cur_px: 0, target_px: 0 }
+pub fn rc_text(rc: i32) -> &'static str {
+    match rc {
+        0 => "OK",
+        -1 => "NoPerm",
+        -11 => "Busy",
+        -22 => "OldLoader",
+        -95 => "NoSup",
+        -107 => "NoBLE",
+        _ => "Err",
     }
+}
 
-    pub fn max_px(count: usize) -> i32 {
-        ((count as i32) * LINE_H - VIEW_H).max(0)
-    }
-
-    pub fn clamp(&mut self, count: usize) {
-        let max = Self::max_px(count);
-        self.target_px = self.target_px.clamp(0, max);
-        self.cur_px = self.cur_px.clamp(0, max);
-    }
-
-    pub fn nudge(&mut self, delta: i32, count: usize) {
-        if delta == 0 {
-            return;
+/// Split a wire log line into `(title, body)` for two-line `look::fact` display.
+pub fn split_log_entry(raw: &str) -> (&str, &str) {
+    let trimmed = raw.trim();
+    let Some(first_sp) = trimmed.find(' ') else {
+        return (trimmed, "");
+    };
+    let rest = trimmed[first_sp + 1..].trim_start();
+    if rest.starts_with("t=") {
+        if let Some(second_sp) = rest.find(' ') {
+            let cut = first_sp + 1 + second_sp;
+            return (trimmed[..cut].trim_end(), trimmed[cut + 1..].trim_start());
         }
-        let max = Self::max_px(count);
-        self.target_px = (self.target_px + delta * DETENT_PX).clamp(0, max);
     }
-
-    pub fn on_push(&mut self, pushed: usize, count: usize) {
-        if self.target_px > 0 && pushed > 0 {
-            let shift = (pushed as i32) * LINE_H;
-            self.target_px += shift;
-            self.cur_px += shift;
-        }
-        self.clamp(count);
-    }
-
-    pub fn step_smooth(&mut self) -> bool {
-        let diff = self.target_px - self.cur_px;
-        if diff == 0 {
-            return false;
-        }
-        let step = if diff.abs() <= 2 {
-            diff
-        } else {
-            (diff + diff.signum()) / 2
-        };
-        self.cur_px += step;
-        true
-    }
-
-    pub fn is_animating(&self) -> bool {
-        self.cur_px != self.target_px
-    }
-
-    pub fn at_live(&self) -> bool {
-        self.target_px == 0 && self.cur_px == 0
-    }
+    (&trimmed[..first_sp], rest)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -256,26 +224,12 @@ mod tests {
     }
 
     #[test]
-    fn scroll_clamps_eases_and_preserves_history_anchor() {
-        let mut s = Scroll::new();
-        s.nudge(10, 20);
-        assert_eq!(s.target_px, 10 * DETENT_PX);
-        assert!(s.is_animating());
-
-        let mut steps = 0;
-        while s.step_smooth() {
-            steps += 1;
-            assert!(steps < 32);
-        }
-        assert_eq!(s.cur_px, s.target_px);
-        assert!(!s.at_live());
-
-        let before = s.target_px;
-        s.on_push(1, 21);
-        assert_eq!(s.target_px, before + LINE_H);
-        assert_eq!(s.cur_px, before + LINE_H);
-
-        s.nudge(-100, 21);
-        assert_eq!(s.target_px, 0);
+    fn split_log_entry_formats_fact_pairs() {
+        assert_eq!(
+            split_log_entry("BOOT t=1 st=[0,1,1,0,0,0] rc=0 evt=0"),
+            ("BOOT t=1", "st=[0,1,1,0,0,0] rc=0 evt=0")
+        );
+        assert_eq!(split_log_entry("CMD ping"), ("CMD", "ping"));
+        assert_eq!(split_log_entry("PONG"), ("PONG", ""));
     }
 }

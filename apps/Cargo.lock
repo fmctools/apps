@@ -576,6 +576,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "log-bridge"
+version = "0.1.0"
+dependencies = [
+ "cmf-look",
+ "cmf-wp2-app 0.1.0",
+ "wp2-core",
+]
+
+[[package]]
 name = "markets"
 version = "0.1.0"
 dependencies = [
@@ -590,13 +599,6 @@ version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
  "wp2-core",
-]
-
-[[package]]
-name = "log-bridge"
-version = "0.1.0"
-dependencies = [
- "cmf-wp2-app",
 ]
 
 [[package]]
