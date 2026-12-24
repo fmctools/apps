@@ -5,6 +5,48 @@ pub const MSG_MAX: usize = 128;
 pub const LOG_CAP: usize = 48;
 pub const LOG_LINE: usize = 124;
 pub const VIEW_LOGS: usize = 16;
+pub const DIAG_LEN: usize = 20;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Diag {
+    pub gps_state: [u8; 6],
+    pub gps_snr_cnt: u32,
+    pub gps_snr_nz: u8,
+    pub gps_snr_max: u8,
+    pub gps_fix: u8,
+    pub gps_sats: u8,
+    pub gps_ttff_s: u16,
+    pub flags: u8,
+    pub p62_nonzero: u8,
+}
+
+impl Diag {
+    pub fn from_bytes(b: &[u8; DIAG_LEN]) -> Self {
+        Self {
+            gps_state: [b[0], b[1], b[2], b[3], b[4], b[5]],
+            gps_snr_cnt: u32::from_le_bytes([b[6], b[7], b[8], b[9]]),
+            gps_snr_nz: b[10],
+            gps_snr_max: b[11],
+            gps_fix: b[12],
+            gps_sats: b[13],
+            gps_ttff_s: u16::from_le_bytes([b[14], b[15]]),
+            flags: b[16],
+            p62_nonzero: b[17],
+        }
+    }
+
+    pub fn ble_connected(&self) -> bool {
+        self.flags & (1 << 0) != 0
+    }
+
+    pub fn phone_linked(&self) -> bool {
+        self.flags & (1 << 1) != 0
+    }
+
+    pub fn host_listening(&self) -> bool {
+        self.flags & (1 << 2) != 0
+    }
+}
 
 pub struct Line<const N: usize> {
     pub buf: [u8; N],
@@ -231,5 +273,27 @@ mod tests {
         );
         assert_eq!(split_log_entry("CMD ping"), ("CMD", "ping"));
         assert_eq!(split_log_entry("PONG"), ("PONG", ""));
+    }
+
+    #[test]
+    fn decodes_diag_payload() {
+        let mut raw = [0u8; DIAG_LEN];
+        raw[..6].copy_from_slice(&[0, 1, 1, 0, 0, 0]);
+        raw[6..10].copy_from_slice(&12u32.to_le_bytes());
+        raw[10] = 3;
+        raw[11] = 38;
+        raw[12] = 1;
+        raw[13] = 7;
+        raw[14..16].copy_from_slice(&15u16.to_le_bytes());
+        raw[16] = 0b101;
+        raw[17] = 1;
+        let d = Diag::from_bytes(&raw);
+        assert_eq!(d.gps_state, [0, 1, 1, 0, 0, 0]);
+        assert_eq!((d.gps_snr_cnt, d.gps_snr_nz, d.gps_snr_max), (12, 3, 38));
+        assert_eq!((d.gps_fix, d.gps_sats, d.gps_ttff_s), (1, 7, 15));
+        assert!(d.ble_connected());
+        assert!(!d.phone_linked());
+        assert!(d.host_listening());
+        assert_eq!(d.p62_nonzero, 1);
     }
 }

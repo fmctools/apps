@@ -11,9 +11,9 @@ mod app {
 
     use cmf_look::{self as look, Batch, LvError, Taps};
     use cmf_wp2_app::lv::Lv;
-    use cmf_wp2_app::{entry, Api, Diag, BUTTON, CROWN, LV, PAUSE, RESUME};
+    use cmf_wp2_app::{app_icon, entry, Api, BUTTON, CROWN, LV, PAUSE, RESUME};
 
-    use crate::proto::{parse_cmd, Cmd, Line, LogRing, LOG_LINE, MSG_MAX};
+    use crate::proto::{parse_cmd, Cmd, Diag, Line, LogRing, DIAG_LEN, LOG_LINE, MSG_MAX};
     use crate::view::{Action, UiSink, UiState, View};
 
     const POLL_MS: u32 = 250;
@@ -23,7 +23,7 @@ mod app {
     static mut LV_BUF: [u8; 2048] = [0; 2048];
 
     entry!(run);
-    cmf_wp2_app::app_icon!();
+    app_icon!();
 
     struct LvSink<'a> {
         lv: &'a Lv,
@@ -42,10 +42,29 @@ mod app {
         bat: u8,
     }
 
+    /// Probes the optional non-personal Diag record (op 0x28) over `lv_submit`
+    /// so this builds against upstream `cmf-wp2-app` before `Api::diag` merges.
+    fn read_diag(api: &Api) -> Option<Diag> {
+        if api.abi_minor < 2 {
+            return None;
+        }
+        static mut BUF: [u8; 4 + DIAG_LEN] = [0; 4 + DIAG_LEN];
+        let buf = unsafe { &mut *addr_of_mut!(BUF) };
+        buf.fill(0);
+        buf[0] = 0x28;
+        buf[1] = DIAG_LEN as u8;
+        if (api.lv_submit)(buf.as_ptr(), buf.len()) != 0 {
+            return None;
+        }
+        let out = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(BUF)) };
+        let payload: &[u8; DIAG_LEN] = out[4..].try_into().ok()?;
+        Some(Diag::from_bytes(payload))
+    }
+
     fn snapshot(api: &Api) -> Snap {
         Snap {
             ms_s: api.now() / 1000,
-            diag: api.diag(),
+            diag: read_diag(api),
             bat: api.battery().map_or(0, |b| b.percent),
         }
     }
