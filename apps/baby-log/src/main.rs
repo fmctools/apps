@@ -24,6 +24,7 @@ mod device {
     use crate::view::{frame, hit};
     use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::haptic::{DONE, DOUBLE, Motor, TICK};
+    use time_of_day::HourFormat;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -61,6 +62,7 @@ mod device {
         if n > 0 {
             m.load(&blob[..n as usize]);
         }
+        m.hours = time_of_day::follow(api, HourFormat::Twelve);
         let mut motor = Motor::new(api);
         let mut paused = false;
         let mut press = Press::default();
@@ -101,7 +103,11 @@ mod device {
                     paused = true;
                     continue;
                 }
-                RESUME => paused = false,
+                RESUME => {
+                    paused = false;
+                    // the watch's 12 or 24 hours may have changed meanwhile: the redraw below follows it
+                    m.hours = time_of_day::follow(api, HourFormat::Twelve);
+                }
                 TOUCH_DOWN if !paused => {
                     press.down(i32::from(e.x), i32::from(e.y));
                     continue;

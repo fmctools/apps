@@ -1,6 +1,7 @@
 //! Local times as minutes since 2000, and how the screen writes them.
 
 use crate::line::Line;
+use time_of_day::HourFormat;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Date {
@@ -41,19 +42,8 @@ pub fn stamp(d: Date, minute: u16) -> u32 {
     (days(d).max(0) as u32) * 1440 + u32::from(minute)
 }
 
-/// "9:05 AM" for the minute of the day of a stamp.
-pub fn time_of_day(stamp: u32, out: &mut Line<32>) {
-    let minute = stamp % 1440;
-    let (h, m) = (minute / 60, minute % 60);
-    out.num(if h % 12 == 0 { 12 } else { h % 12 }).push(":");
-    if m < 10 {
-        out.push("0");
-    }
-    out.num(m).push(if h < 12 { " AM" } else { " PM" });
-}
-
-/// "Today, 9:05 AM", "Yesterday, 11:40 PM" or "Dec 3, 9:05 AM".
-pub fn when(stamp: u32, today: u32, out: &mut Line<32>) {
+/// "Today, 9:05 AM", "Yesterday, 11:40 PM" or "Dec 3, 9:05 AM"; "Today, 09:05" on 24 hours.
+pub fn when(stamp: u32, today: u32, hours: HourFormat, out: &mut Line<32>) {
     let day = stamp / 1440;
     if day == today {
         out.push("Today");
@@ -63,8 +53,7 @@ pub fn when(stamp: u32, today: u32, out: &mut Line<32>) {
         let d = date(day as i32);
         out.push(MONTHS[(d.month.clamp(1, 12) - 1) as usize]).push(" ").num(d.day.into());
     }
-    out.push(", ");
-    time_of_day(stamp, out);
+    out.push(", ").push(time_of_day::of_day(hours, (stamp % 1440) as i32).as_str());
 }
 
 /// "35m", "2h 5m", "3d 4h".
@@ -100,6 +89,7 @@ mod tests {
 
     #[test]
     fn times_and_spans() {
+        const T: HourFormat = HourFormat::Twelve;
         let day = days(d(2026, 12, 20)) as u32;
         let s = stamp(d(2026, 12, 20), 9 * 60 + 5);
         let text = |f: &dyn Fn(&mut Line<32>)| {
@@ -107,10 +97,12 @@ mod tests {
             f(&mut l);
             l
         };
-        assert_eq!(text(&|l| when(s, day, l)).as_str(), "Today, 9:05 AM");
-        assert_eq!(text(&|l| when(s, day + 1, l)).as_str(), "Yesterday, 9:05 AM");
-        assert_eq!(text(&|l| when(s - 17 * 1440 - 9 * 60, day, l)).as_str(), "Dec 3, 12:05 AM");
-        assert_eq!(text(&|l| when(stamp(d(2026, 12, 20), 23 * 60 + 59), day, l)).as_str(), "Today, 11:59 PM");
+        assert_eq!(text(&|l| when(s, day, T, l)).as_str(), "Today, 9:05 AM");
+        assert_eq!(text(&|l| when(s, day + 1, T, l)).as_str(), "Yesterday, 9:05 AM");
+        assert_eq!(text(&|l| when(s - 17 * 1440 - 9 * 60, day, T, l)).as_str(), "Dec 3, 12:05 AM");
+        assert_eq!(text(&|l| when(stamp(d(2026, 12, 20), 23 * 60 + 59), day, T, l)).as_str(), "Today, 11:59 PM");
+        assert_eq!(text(&|l| when(s, day, HourFormat::TwentyFour, l)).as_str(), "Today, 09:05");
+        assert_eq!(text(&|l| when(s - 17 * 1440 - 9 * 60, day, HourFormat::TwentyFour, l)).as_str(), "Dec 3, 00:05");
         assert_eq!(text(&|l| span(0, l)).as_str(), "0m");
         assert_eq!(text(&|l| span(59, l)).as_str(), "59m");
         assert_eq!(text(&|l| span(125, l)).as_str(), "2h 5m");

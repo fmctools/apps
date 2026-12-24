@@ -1,6 +1,8 @@
 //! The log: feeds, diapers and sleeps with their times, newest last, and the screens to log, count, look back and
 //! clear. Times are local minutes since 2000 (`clock::stamp`).
 
+use time_of_day::HourFormat;
+
 pub const FEED: u8 = 0;
 pub const DIAPER: u8 = 1;
 pub const SLEEP: u8 = 2;
@@ -105,6 +107,8 @@ pub enum Target {
 }
 
 pub struct Model {
+    /// How times are written: the watch's setting, read on start and `RESUME`; 12 hours when the loader can't say.
+    pub hours: HourFormat,
     entries: [Entry; CAP],
     len: usize,
     undo: Option<Change>,
@@ -115,7 +119,7 @@ pub struct Model {
 
 impl Model {
     pub const fn new() -> Model {
-        Model { entries: [Entry::NONE; CAP], len: 0, undo: None, page: Page::Log, confirming: false }
+        Model { hours: HourFormat::Twelve, entries: [Entry::NONE; CAP], len: 0, undo: None, page: Page::Log, confirming: false }
     }
 
     pub fn entries(&self) -> &[Entry] {

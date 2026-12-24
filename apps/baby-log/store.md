@@ -8,8 +8,8 @@ Until the watch clock is set, the first screen says No time yet and taps log not
 Turn the crown for more:
 
 - **Today**: how many feeds, diapers and sleeps began today.
-- **The history**, one entry per screen from the newest back, 30 of them: what it was, the day and time, and for a
-  sleep how long it lasted. **Remove** deletes the one shown.
+- **The history**, one entry per screen from the newest back, 30 of them: what it was, the day and time (12 or 24
+  hours, as the watch's clock is set), and for a sleep how long it lasted. **Remove** deletes the one shown.
 - **Clear the log** at the end, which asks **Delete everything** or **Keep it** first.
 
 The log stays on the watch, the last 600 entries; when it is full the oldest goes, and Undo brings it back. Times
