@@ -15,6 +15,7 @@
 use crate::card::Card;
 use crate::line::Line;
 use crate::market::{self, Today};
+use time_of_day::HourFormat;
 use crate::qr::{self, Grid};
 use crate::steep::Phase;
 use crate::tea::{BLENDS, Blend, LISTED};
@@ -486,7 +487,7 @@ impl Screen {
 
     /// Whether Moody Teas is at a market today: yes with the market and its hours, no with the next one, or that
     /// the phone has to say first.
-    pub fn market(&mut self, b: &mut Batch, today: Today) -> Result<(), LvError> {
+    pub fn market(&mut self, b: &mut Batch, today: Today, format: HourFormat) -> Result<(), LvError> {
         let parent = self.room(b, MARKET)?;
         let page = plain(b, parent)?;
         self.parts[MARKET] = Some(page);
@@ -501,7 +502,7 @@ impl Screen {
             Today::Yes(stop) => {
                 pill(b, page, answer, (ANSWER_W, ANSWER_H), fill(SAGE), fill(SAGE_INK), FONT_CLOCK, "Yes")?;
                 lines(b, page, (Align::TopMid, FIRST_Y), (330, 64), FONT_SMALL, stock::WHITE, stop.name.as_str())?;
-                if let Some(hours) = market::hours(stop) {
+                if let Some(hours) = market::hours(stop, format) {
                     line(b, page, (Align::TopMid, SECOND_Y), 340, stock::FONT, stock::WHITE, hours.as_str())?;
                 }
             }
@@ -638,8 +639,10 @@ mod tests {
                     assert_eq!((screen.tap(button.0 as i16), screen.tap(ring.0 as i16)), (Some(Tap::Button), None));
                 }
                 for day in [from - 1, from, from + 2, from + 3] {
-                    screen.market(&mut b, markets.today(day)).unwrap();
-                    send(&mut b).unwrap();
+                    for format in [HourFormat::Twelve, HourFormat::TwentyFour] {
+                        screen.market(&mut b, markets.today(day), format).unwrap();
+                        send(&mut b).unwrap();
+                    }
                 }
                 for (page, glide) in [(TIMER, true), (MARKET, false), (CARD, false)] {
                     screen.show(&mut b, page, glide).unwrap();
