@@ -13,6 +13,7 @@ use companion_rpc::Event;
 use cmf_wp2_app::lv::*;
 use cmf_wp2_app::stock::{self, ACCENT, BLACK, CIRCLE, GREY, SCREEN, WHITE};
 use core::fmt::Write;
+use time_of_day::HourFormat;
 
 /// Font slots besides the system font (slot 0).
 pub const F24: u8 = 1;
@@ -343,19 +344,28 @@ const EVENT_H: i32 = 96;
 /// One line of the 24 px font.
 const NAME_H: i32 = 30;
 const DAY_TOP: i32 = 110;
+/// One more line of the 48 px font, on the event screen.
+const F48_LINE: i16 = 60;
 // the page: the week under the title, the events under the week
 const W_WEEK_Y: i32 = GRID_Y;
 const W_TOP: i32 = GRID_Y + ROW_H + 16;
 
-/// "09:30–10:00", "all day", or from the start on for one that runs past midnight.
-pub fn span_text(e: &Event) -> Line {
+/// "09:30–10:00" on 24 hours; on 12 "9:30–10:00 AM", or "11:30 AM–1:00 PM" across noon or midnight; "all day".
+pub fn span_text(e: &Event, hours: HourFormat) -> Line {
     let mut out = Line::new();
-    let hm = |m: u32| (m / 60 % 24, m % 60);
     if e.flags & Event::ALL_DAY != 0 {
         let _ = out.write_str("all day");
+        return out;
+    }
+    let (from, to) = (i32::from(e.start), i32::from(e.start) + i32::from(e.duration));
+    let (a, b) = (time_of_day::of_day(hours, from), time_of_day::of_day(hours, to));
+    let pm = |m: i32| m.rem_euclid(1440) >= 720;
+    if hours == HourFormat::Twelve && pm(from) == pm(to) {
+        // the first time without its " AM" or " PM"
+        let a = a.as_str();
+        let _ = write!(out, "{}–{}", &a[..a.len() - 3], b);
     } else {
-        let (a, b) = (hm(e.start as u32), hm(e.start as u32 + e.duration as u32));
-        let _ = write!(out, "{:02}:{:02}–{:02}:{:02}", a.0, a.1, b.0, b.1);
+        let _ = write!(out, "{a}–{b}");
     }
     out
 }
@@ -381,7 +391,7 @@ fn day_root(b: &mut Batch, day: Day) -> Result<(Obj, Obj), LvError> {
 /// A card per event from `top` down, with its calendar's colour, its time and its title ("busy" while the phone
 /// keeps titles); `empty` when there are none. Then the scroll bar, and the root shown.
 fn event_cards<'e>(b: &mut Batch, flush: &mut Flush, r: Obj, top: i32, events: impl Iterator<Item = &'e Event>,
-    empty: &str) -> Result<Cards, LvError> {
+    empty: &str, hours: HourFormat) -> Result<Cards, LvError> {
     let mut cards = [ROOT; crate::model::MAX];
     let mut n = 0;
     for e in events.take(cards.len()) {
@@ -401,7 +411,7 @@ fn event_cards<'e>(b: &mut Batch, flush: &mut Flush, r: Obj, top: i32, events: i
         b.style(bar, Prop::BgOpa, 0, 255)?;
         b.align(bar, Align::LeftMid, 40, 0)?;
         let time = b.create(Class::Label, c)?;
-        b.text(time, span_text(e).as_str())?;
+        b.text(time, span_text(e, hours).as_str())?;
         b.align(time, Align::TopLeft, 68, 10)?;
         let name = b.create(Class::Label, c)?;
         // one line: with CONTENT height a long title wraps out of the card instead of ending in "..."
@@ -427,7 +437,7 @@ fn event_cards<'e>(b: &mut Batch, flush: &mut Flush, r: Obj, top: i32, events: i
 /// The page next to the watch face: `sel`'s date, this week with its dots (a tap picks a day), and `sel`'s events
 /// under it, scrolled by the crown.
 pub fn widget_view<'e>(b: &mut Batch, flush: &mut Flush, today: Day, sel: Day, k: &Marks,
-    events: impl Iterator<Item = &'e Event>) -> Result<WidgetView, LvError> {
+    events: impl Iterator<Item = &'e Event>, hours: HourFormat) -> Result<WidgetView, LvError> {
     room(b, flush)?;
     let (r, title) = day_root(b, sel)?;
     for (i, w) in date::WEEKDAYS.iter().enumerate() {
@@ -455,7 +465,7 @@ pub fn widget_view<'e>(b: &mut Batch, flush: &mut Flush, today: Day, sel: Day, k
         cells[i] = c;
     }
     room(b, flush)?;
-    let cards = event_cards(b, flush, r, W_TOP, events, k.note.unwrap_or("no events"))?;
+    let cards = event_cards(b, flush, r, W_TOP, events, k.note.unwrap_or("no events"), hours)?;
     Ok(WidgetView { root: r, title, today, sel, cells, cards })
 }
 
@@ -470,11 +480,11 @@ pub struct DayView {
 
 /// One day's events, a crown-scrolled page like the stock lists: the accent date (tap: back to the month), then a
 /// card per event.
-pub fn day_view<'e>(b: &mut Batch, flush: &mut Flush, day: Day, events: impl Iterator<Item = &'e Event>)
-    -> Result<DayView, LvError> {
+pub fn day_view<'e>(b: &mut Batch, flush: &mut Flush, day: Day, events: impl Iterator<Item = &'e Event>,
+    hours: HourFormat) -> Result<DayView, LvError> {
     room(b, flush)?;
     let (r, title) = day_root(b, day)?;
-    let cards = event_cards(b, flush, r, DAY_TOP, events, "no events")?;
+    let cards = event_cards(b, flush, r, DAY_TOP, events, "no events", hours)?;
     Ok(DayView { root: r, title, day, cards })
 }
 
@@ -489,13 +499,23 @@ pub struct EventView {
 
 /// One event: its date, time and calendar colour, and the whole title wrapped (as much as the phone sends,
 /// `companion_rpc::TEXT_MAX` bytes); the crown scrolls a long one.
-pub fn event_view(b: &mut Batch, flush: &mut Flush, day: Day, e: &Event, page: bool) -> Result<EventView, LvError> {
+pub fn event_view(b: &mut Batch, flush: &mut Flush, day: Day, e: &Event, page: bool, hours: HourFormat)
+    -> Result<EventView, LvError> {
     room(b, flush)?;
     let (r, title) = day_root(b, day)?;
     b.flags(title, &[], &[Flag::Clickable])?; // the root takes the tap
     b.flags(r, &[Flag::Clickable], &[])?;
     b.events(r, &[Ev::Clicked])?;
-    let time = label(b, r, span_text(e).as_str(), 300, 0, DAY_TOP as i16)?;
+    // the start over the end: "11:30 AM–1:00 PM" is too wide for one line of the big font, and it has no "–"
+    let (text, below) = if e.flags & Event::ALL_DAY == 0 {
+        let (from, to) = (i32::from(e.start), i32::from(e.start) + i32::from(e.duration));
+        let mut l = Line::new();
+        let _ = write!(l, "{}\n{}", time_of_day::of_day(hours, from), time_of_day::of_day(hours, to));
+        (l, F48_LINE)
+    } else {
+        (span_text(e, hours), 0)
+    };
+    let time = label(b, r, text.as_str(), 300, 0, DAY_TOP as i16)?;
     b.style(time, Prop::TextFont, 0, F48 as i32)?;
     let bar = b.create(Class::Obj, r)?;
     b.size(bar, 64, 8)?;
@@ -504,9 +524,9 @@ pub fn event_view(b: &mut Batch, flush: &mut Flush, day: Day, e: &Event, page: b
     b.style(bar, Prop::BgColor, 0, e.color as i32)?;
     b.style(bar, Prop::BgOpa, 0, 255)?;
     b.flags(bar, &[], &[Flag::Clickable])?;
-    b.align(bar, Align::TopMid, 0, DAY_TOP as i16 + 76)?;
+    b.align(bar, Align::TopMid, 0, DAY_TOP as i16 + 76 + below)?;
     let name = label(b, r, if e.title.is_empty() { "busy" } else { e.title.as_str() }, stock::ROW_W - 40, 0,
-        DAY_TOP as i16 + 104)?;
+        DAY_TOP as i16 + 104 + below)?;
     b.long_mode(name, LongMode::Wrap)?;
     if e.title.is_empty() {
         b.style(name, Prop::TextColor, 0, GREY)?;
@@ -613,7 +633,7 @@ mod tests {
             let mut b = batch();
             let (v, sizes) = run(&mut t, &mut b, |b, f| {
                 theme(b)?;
-                widget_view(b, f, today, today, &k, all.iter())
+                widget_view(b, f, today, today, &k, all.iter(), HourFormat::Twelve)
             });
             std::println!("widget view: {sizes:?} B");
             run(&mut t, &mut b, |b, _| leave(b, v.root));
@@ -642,15 +662,15 @@ mod tests {
             let mut b = batch();
             let (v, sizes) = run(&mut t, &mut b, |b, f| {
                 theme(b)?;
-                day_view(b, f, today, evs.iter())
+                day_view(b, f, today, evs.iter(), HourFormat::Twelve)
             });
             std::println!("day view: {sizes:?} B");
             run(&mut t, &mut b, |b, _| leave(b, v.root));
             if let Some(e) = evs.first() {
-                let (v, _) = run(&mut t, &mut b, |b, f| event_view(b, f, today, e, false));
+                let (v, _) = run(&mut t, &mut b, |b, f| event_view(b, f, today, e, false, HourFormat::Twelve));
                 run(&mut t, &mut b, |b, _| leave(b, v.root));
             }
-            let (v, _) = run(&mut t, &mut b, |b, f| event_view(b, f, today, &event(0, 1440, 1, ""), true));
+            let (v, _) = run(&mut t, &mut b, |b, f| event_view(b, f, today, &event(0, 1440, 1, ""), true, HourFormat::TwentyFour));
             run(&mut t, &mut b, |b, _| leave(b, v.root));
             run(&mut t, &mut b, |b, f| month_view(b, f, today.month, Some(today), &busy(today)));
         }
@@ -658,9 +678,16 @@ mod tests {
 
     #[test]
     fn event_times() {
-        assert_eq!(span_text(&event(570, 30, 0, "")).as_str(), "09:30–10:00");
-        assert_eq!(span_text(&event(1380, 120, 0, "")).as_str(), "23:00–01:00");
-        assert_eq!(span_text(&event(0, 1440, 1, "")).as_str(), "all day");
+        let (t, tf) = (HourFormat::Twelve, HourFormat::TwentyFour);
+        assert_eq!(span_text(&event(570, 30, 0, ""), tf).as_str(), "09:30–10:00");
+        assert_eq!(span_text(&event(1380, 120, 0, ""), tf).as_str(), "23:00–01:00");
+        assert_eq!(span_text(&event(0, 1440, 1, ""), tf).as_str(), "all day");
+        assert_eq!(span_text(&event(570, 30, 0, ""), t).as_str(), "9:30–10:00 AM");
+        assert_eq!(span_text(&event(690, 90, 0, ""), t).as_str(), "11:30 AM–1:00 PM");
+        assert_eq!(span_text(&event(720, 60, 0, ""), t).as_str(), "12:00–1:00 PM");
+        assert_eq!(span_text(&event(1380, 120, 0, ""), t).as_str(), "11:00 PM–1:00 AM");
+        assert_eq!(span_text(&event(0, 30, 0, ""), t).as_str(), "12:00–12:30 AM");
+        assert_eq!(span_text(&event(0, 1440, 1, ""), t).as_str(), "all day");
     }
 
     #[test]
