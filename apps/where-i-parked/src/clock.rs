@@ -1,4 +1,4 @@
-//! Dates and times of day as the watch shows them, without a heap.
+//! Dates and spans as the watch shows them, without a heap (times of day: `time_of_day`).
 
 /// A day on the watch's calendar; year 0 means none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,16 +66,6 @@ impl<const N: usize> Line<N> {
     }
 }
 
-/// "9:05 AM" for a minute of the day.
-pub fn time_of_day(minute: u16, out: &mut Line<16>) {
-    let (h, m) = (minute / 60 % 24, minute % 60);
-    out.num(u32::from(if h % 12 == 0 { 12 } else { h % 12 })).push(":");
-    if m < 10 {
-        out.push("0");
-    }
-    out.num(u32::from(m)).push(if h < 12 { " AM" } else { " PM" });
-}
-
 /// "Dec 3".
 pub fn short_date(d: Date, out: &mut Line<32>) {
     out.push(MONTHS[(d.month.clamp(1, 12) - 1) as usize]).push(" ").num(u32::from(d.day));
@@ -103,22 +93,6 @@ mod tests {
 
     fn d(year: u16, month: u8, day: u8) -> Date {
         Date { year, month, day }
-    }
-
-    #[test]
-    fn times_of_day() {
-        let mut l = Line::new();
-        time_of_day(0, &mut l);
-        assert_eq!(l.as_str(), "12:00 AM");
-        let mut l = Line::new();
-        time_of_day(9 * 60 + 5, &mut l);
-        assert_eq!(l.as_str(), "9:05 AM");
-        let mut l = Line::new();
-        time_of_day(12 * 60 + 30, &mut l);
-        assert_eq!(l.as_str(), "12:30 PM");
-        let mut l = Line::new();
-        time_of_day(23 * 60 + 59, &mut l);
-        assert_eq!(l.as_str(), "11:59 PM");
     }
 
     #[test]

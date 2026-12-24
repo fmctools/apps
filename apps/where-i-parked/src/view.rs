@@ -1,6 +1,6 @@
 //! What the screen shows, worked out first (`Screen`, so the app redraws only when it changes), then drawn.
 
-use crate::clock::{Date, Line, short_date, stamp, time_of_day};
+use crate::clock::{Date, Line, short_date, stamp};
 use crate::model::{Model, level_name};
 use crate::nav::{HERE_CM, Pos, bearing, compass, distance_cm, distance_text};
 use cmf_wp2_ui::color::{BLACK, Rgb, WHITE};
@@ -86,7 +86,7 @@ pub fn screen(m: &Model, today: Date, minute: u16, gps: Gps, course: Option<u16>
         return Screen::Empty { status };
     };
     let mut time = Line::new();
-    time_of_day(spot.minute, &mut time);
+    time.push(time_of_day::of_day(m.hours, i32::from(spot.minute)).as_str());
     let mut head = Line::new();
     head.push("Parked");
     let mut since = Line::new();
@@ -264,6 +264,11 @@ mod tests {
         assert_eq!(centre, Centre::Here);
         let Screen::Saved { centre, .. } = screen(&m, DAY, 15 * 60, Gps::Searching, None) else { panic!() };
         assert_eq!(centre, Centre::Finding);
+        // the watch set to 24 hours
+        let mut m = m;
+        m.hours = time_of_day::HourFormat::TwentyFour;
+        let Screen::Saved { head, .. } = screen(&m, DAY, 15 * 60, Gps::Fix(AWAY), None) else { panic!() };
+        assert_eq!(head.as_str(), "Parked 14:14");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use crate::clock::Date;
 use crate::nav::Pos;
+use time_of_day::HourFormat;
 
 const MAGIC: &[u8; 2] = b"P1";
 pub const BLOB_LEN: usize = 18;
@@ -31,6 +32,8 @@ pub enum Tap {
 }
 
 pub struct Model {
+    /// How times are written: the watch's setting, read on start and `RESUME`; 12 hours when the loader can't say.
+    pub hours: HourFormat,
     pub spot: Option<Spot>,
     /// The spot waits for the first fix to get its position.
     pub waiting: bool,
@@ -39,7 +42,7 @@ pub struct Model {
 
 impl Model {
     pub fn new() -> Model {
-        Model { spot: None, waiting: false, asking: false }
+        Model { hours: HourFormat::Twelve, spot: None, waiting: false, asking: false }
     }
 
     /// A tap; `on_button` when it landed on the Park here button. `fix` is the position now (not an earlier one:

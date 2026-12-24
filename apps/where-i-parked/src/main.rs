@@ -23,6 +23,7 @@ mod device {
     use crate::view::{Gps, Screen, frame, on_button, screen};
     use cmf_wp2_app::{Api, BUTTON, CROWN, GPS, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
     use cmf_wp2_ui::haptic::{DONE, Motor, TICK};
+    use time_of_day::HourFormat;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -114,6 +115,7 @@ mod device {
 
     fn main(api: &'static Api) -> i32 {
         let mut m = Model::new();
+        m.hours = time_of_day::follow(api, HourFormat::Twelve);
         let mut blob = [0u8; BLOB_LEN];
         let n = api.load(&mut blob);
         if n > 0 {
@@ -163,6 +165,7 @@ mod device {
                 }
                 RESUME => {
                     paused = false;
+                    app.m.hours = time_of_day::follow(api, HourFormat::Twelve);
                     // the loader turned the GPS off while paused: the old fix and the way you walked are stale
                     app.last_fix.clear();
                     app.track.clear();
