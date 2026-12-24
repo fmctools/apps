@@ -111,6 +111,7 @@ mod device {
         if !on_page {
             api.own_back(true); // BUTTON closes a story first; a no-op on a loader before ABI 1.3
         }
+        m.hours = time_of_day::follow(api, time_of_day::HourFormat::TwentyFour);
         let mut app = App { api, m, ui: Ui::new(), on_page, shown: (Line::new(), [0; N]), card: None };
         let mut motor = Motor::new(api);
         app.m.refresh(api.now());
@@ -163,6 +164,8 @@ mod device {
                 }
                 RESUME => {
                     paused = false;
+                    // the watch's 12 or 24 hours may have changed meanwhile; the redraw below follows it
+                    app.m.hours = time_of_day::follow(api, time_of_day::HourFormat::TwentyFour);
                     app.m.resume(api.now(), clock(api).wall);
                     redraw = true; // the loader repainted the old frame
                 }

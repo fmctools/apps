@@ -10,6 +10,7 @@
 use crate::format::{self, Line};
 use crate::parse::{self, N, Story, TITLE_MAX};
 use companion_rpc as rpc;
+use time_of_day::HourFormat;
 
 /// The front page's 8 top stories, only the fields shown, no highlighting (with it the answer is ~5 KB: TOO_LARGE).
 pub const URL: &str = "https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=8&attributesToRetrieve=title,points,num_comments,created_at_i&attributesToHighlight=none";
@@ -108,6 +109,8 @@ impl Body {
 }
 
 pub struct Model {
+    /// How times are written: the watch's setting, read on start and `RESUME`; 24 hours when the loader can't say.
+    pub hours: HourFormat,
     pub stories: [Story; N],
     pub count: usize,
     /// Wall-clock minutes of the last answer with stories.
@@ -177,6 +180,7 @@ fn reached(now: u32, at: u32) -> bool {
 impl Model {
     pub const fn new() -> Model {
         Model {
+            hours: HourFormat::TwentyFour,
             stories: [Story::EMPTY; N],
             count: 0,
             fetched: None,

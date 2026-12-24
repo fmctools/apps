@@ -316,6 +316,10 @@ fn status_lines() {
     assert_eq!(status(&q, WALL + 61), (Line::of("Stale 14:05"), ACCENT));
     m.status = Status::Denied;
     assert_eq!(st(&m, WALL).as_str(), "Off in Companion");
+    let mut m = real();
+    m.fetched = Some(WALL);
+    m.hours = time_of_day::HourFormat::Twelve;
+    assert_eq!(st(&m, WALL + 3).as_str(), "Updated 2:05 PM");
     m.status = Status::Ask;
     assert_eq!(st(&m, WALL).as_str(), "Allow on phone");
     // the clock key moves when the status or an age changes
