@@ -1,0 +1,180 @@
+<title>Accent</title>
+<style>
+  body { margin: 16px }
+  form, label, section { display: grid; gap: 16px }
+  label { gap: 6px; font-size: 15px }
+  h2 { margin: 0; font-size: 17px }
+  input, button { font: inherit; box-sizing: border-box; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  button { border: 0; background: #0068d6; color: #fff }
+  button:disabled { opacity: .5 }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+  #palette { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px }
+  #palette button, #palette button:disabled { display: grid; justify-items: center; gap: 6px; padding: 6px 0; background: none; color: inherit; font-size: 15px }
+  .dot { width: 40px; height: 40px; border-radius: 50%; box-sizing: border-box; outline-offset: 4px }
+  .face { border: 6px solid #8888 }
+  [aria-pressed="true"] .dot { outline: 3px solid currentColor }
+  .custom { display: grid; grid-template-columns: 56px 1fr; gap: 12px; align-items: center }
+  input[type="color"] { width: 56px; height: 48px; padding: 4px }
+  #hex { font-family: ui-monospace, monospace; text-transform: uppercase }
+  #hex::placeholder { text-transform: none }
+  .warn { color: #c25400; opacity: 1 }
+  @media (prefers-color-scheme: dark) { .warn { color: #ff9f4a } }
+</style>
+<form id="form" novalidate>
+  <section>
+    <h2>Color</h2>
+    <div id="palette"></div>
+  </section>
+  <section>
+    <h2>Custom</h2>
+    <div class="custom">
+      <input id="picker" type="color" value="#ff4419" aria-label="Pick a color" disabled>
+      <input id="hex" placeholder="Hex, like #22CFE0" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Hex color">
+    </div>
+    <button id="save" disabled>Save custom color</button>
+    <p id="shown" hidden></p>
+    <p id="dark" class="warn" hidden>Too dark to read as text on the watch.</p>
+  </section>
+  <output id="note"></output>
+  <section id="now" hidden>
+    <h2>On the watch</h2>
+    <p id="nowText"></p>
+    <p id="older" class="warn" hidden>The App Loader on the watch is too old for a custom color, so the watch kept the
+      color above. Update the App Loader under Watch, Firmware, then open Accent on the watch again.</p>
+  </section>
+  <p>The watch takes the color the next time Accent opens. It needs the App Loader of 2026-12-18 or later. The color
+    goes to the watch over Bluetooth, where someone nearby could read it.</p>
+</form>
+<script>
+  // The watch's rules are in src/model.rs (parse, on_watch): key "accent" holds a color's name, "Follow face" or
+  // #RRGGBB, then ";" and a pick number so the same color picked again is new; at most PHONE_MAX bytes are read.
+  // The watch writes what it has under "on-watch": a name or #RRGGBB, then ";older-loader" if it refused a custom color.
+  // The palette is cmf-watch-sdk's accent::COLORS.
+  const PHONE_MAX = 24
+  const CHOICES = [
+    ["Follow face", null], ["Orange", 0xFF4419], ["Red", 0xFF4F6A], ["Amber", 0xFFB000], ["Green", 0x3DD68C],
+    ["Teal", 0x22CFE0], ["Blue", 0x6AA2FF], ["Violet", 0xB892FF], ["Pink", 0xFF7FD0],
+  ]
+  const WHY = {
+    invalid: "Your phone can't store this color.",
+    token: "Your phone can't store this color.",
+    full: "This app's storage on the phone is full.",
+  }
+  const css = rgb => "#" + rgb.toString(16).padStart(6, "0")
+  const text = rgb => css(rgb).toUpperCase()
+
+  // As the watch reads a value: "#22CFE0", "#2CE" or six digits; anything after ";" is the pick number.
+  const bare = value => value.split(";")[0].trim()
+  const parseHex = value => {
+    let t = bare(value)
+    if (!(t.startsWith("#") || t.length == 6)) return null
+    t = t.replace(/^#/, "").replace(/^0x/i, "")
+    if (!/^[0-9a-f]+$/i.test(t)) return null
+    const n = parseInt(t, 16)
+    if (t.length == 6) return n
+    if (t.length == 3) return (n >> 8 & 15) * 0x110000 | (n >> 4 & 15) * 0x1100 | (n & 15) * 0x11
+    return null
+  }
+  const parseChoice = value => {
+    const v = bare(value).toLowerCase()
+    if (v == "face") return 0
+    if (/^[0-8]$/.test(v)) return Number(v)
+    const i = CHOICES.findIndex(c => c[0].toLowerCase() == v)
+    return i < 0 ? null : i
+  }
+
+  // The panel keeps 5 bits of red and blue and 6 of green: the color as the watch draws it (accent::rgb888).
+  const onWatch = rgb => {
+    const r = rgb >> 19 & 31, g = rgb >> 10 & 63, b = rgb >> 3 & 31
+    return Math.floor((r * 255 + 15) / 31) << 16 | Math.floor((g * 255 + 31) / 63) << 8 | Math.floor((b * 255 + 15) / 31)
+  }
+  // WCAG contrast against the watch's black screen.
+  const contrast = rgb => {
+    const lin = c => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }
+    const l = 0.2126 * lin(rgb >> 16 & 255) + 0.7152 * lin(rgb >> 8 & 255) + 0.0722 * lin(rgb & 255)
+    return (l + 0.05) / 0.05
+  }
+
+  let stored = null
+  const buttons = CHOICES.map(([name, rgb], i) => {
+    const b = document.createElement("button")
+    b.type = "button"
+    b.disabled = true
+    const dot = document.createElement("span")
+    dot.className = rgb == null ? "dot face" : "dot"
+    if (rgb != null) dot.style.background = css(rgb)
+    b.append(dot, name)
+    b.onclick = () => pick(name + ";" + nextPick())
+    palette.append(b)
+    return b
+  })
+
+  // The number after the one stored, so every pick differs from the last; it stays short enough for PHONE_MAX.
+  const nextPick = () => (Number(stored?.split(";")[1]) || 0) % 9999 + 1
+
+  const show = () => {
+    const own = stored == null ? null : parseHex(stored)
+    const chosen = stored == null || own != null ? null : parseChoice(stored)
+    buttons.forEach((b, i) => b.setAttribute("aria-pressed", String(chosen === i)))
+    if (own != null) {
+      picker.value = css(own)
+      hex.value = text(own)
+    }
+    preview(own)
+  }
+
+  const preview = rgb => {
+    shown.hidden = dark.hidden = rgb == null
+    if (rgb == null) return
+    const drawn = onWatch(rgb), ratio = contrast(drawn)
+    shown.textContent = `The watch shows ${text(drawn)}, contrast ${ratio.toFixed(1)}:1 on its black screen.`
+    dark.hidden = ratio >= 3
+  }
+
+  const pick = async value => {
+    try {
+      if (new TextEncoder().encode(value).length > PHONE_MAX) throw new Error("invalid")
+      await fmc.set("accent", value)
+      stored = value
+      show()
+      note.textContent = "Saved. Open Accent on the watch to set it."
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+  }
+
+  picker.oninput = () => {
+    hex.value = picker.value.toUpperCase()
+    preview(parseInt(picker.value.slice(1), 16))
+  }
+  picker.onchange = () => pick(picker.value.toUpperCase() + ";" + nextPick())
+  hex.oninput = () => {
+    const rgb = parseHex(hex.value.trim().replace(/^(?!#)/, "#"))
+    if (rgb != null) picker.value = css(rgb)
+    preview(rgb)
+  }
+
+  form.onsubmit = async e => {
+    e.preventDefault()
+    const t = hex.value.trim()
+    const rgb = t && parseHex(t.startsWith("#") ? t : "#" + t)
+    if (rgb == null || rgb === "") {
+      note.textContent = "That isn't a hex color. Use six digits, like #22CFE0."
+      return
+    }
+    await pick(text(rgb) + ";" + nextPick())
+  }
+
+  const load = async () => {
+    stored = await fmc.get("accent")
+    const now = await fmc.get("on-watch")
+    for (const b of buttons) b.disabled = false
+    picker.disabled = save.disabled = false
+    show()
+    const [setting, ...flags] = (now ?? "").split(";")
+    if (setting) {
+      nowText.textContent = setting + ". That's what the watch had when Accent was last open."
+      older.hidden = !flags.includes("older-loader")
+      document.getElementById("now").hidden = false
+    }
+  }
+  load().catch(e => note.textContent = WHY[e.message] ?? e.message)
+</script>
