@@ -1,0 +1,18 @@
+FMC Reader
+Copyright (c) 2026 lavafrai and contributors
+SPDX-License-Identifier: GPL-3.0-only
+
+FMC Reader is free software. You may redistribute and modify it under
+version 3 of the GNU General Public License, as published by the Free
+Software Foundation. It comes without any warranty, including the implied
+warranties of merchantability and fitness for a particular purpose.
+
+The full license is in LICENSE or LICENSE.txt.
+See THIRD-PARTY-NOTICES.txt for third-party software and license terms.
+
+Source code and build instructions
+https://github.com/lavafrai/fmc-reader
+
+Each release includes a matching fmc-reader-<version>-source.tar.gz
+archive with the Reader sources, build scripts and dependency lockfiles.
+https://github.com/lavafrai/fmc-reader/releases

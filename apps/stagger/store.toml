@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Stagger"
+summary = "A watch face with big rolling digits, and dots round the rim for battery, day, week and year"
+version = "0.1.1"
+author = "Egor Kolesnikov"
+screenshots = ["shots/evening.png", "shots/roll.png", "shots/morning.png"]

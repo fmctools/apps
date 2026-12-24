@@ -1,0 +1,39 @@
+<title>Calendar</title>
+<style>
+  body { margin: 16px }
+  form, label { display: grid; gap: 16px }
+  label { gap: 6px; font-size: 15px }
+  select { font: inherit; box-sizing: border-box; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+</style>
+<form>
+  <label>Show events for
+    <select id="days" disabled>
+      <option value="1">Today</option>
+      <option value="2">2 days</option>
+      <option value="3">3 days</option>
+      <option value="4">4 days</option>
+      <option value="5">5 days</option>
+      <option value="6">6 days</option>
+      <option value="7">7 days</option>
+    </select>
+  </label>
+  <output id="note"></output>
+  <p>The month on the watch marks events in the same days.</p>
+</form>
+<script>
+  // agenda.c, take_days: key "days", one digit, 1 to 7; anything else is 7
+  const failed = () => note.textContent = "Your phone couldn't save this. Try again."
+
+  days.onchange = async () => {
+    note.textContent = ""
+    try {
+      await fmc.set("days", days.value)
+      note.textContent = "Saved."
+    } catch { failed() }
+  }
+  fmc.get("days").then(v => {
+    days.value = /^[1-7]$/.test(v ?? "") ? v : "7"
+    days.disabled = false
+  }).catch(() => note.textContent = "Your phone couldn't read this setting.")
+</script>

@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Workout"
+summary = "Heart rate with its zone, elapsed time, and on outdoor runs distance and pace from the watch's GPS"
+version = "0.1.2"
+author = "rolontloss"
+screenshots = ["shots/setup.png", "shots/running.png", "shots/summary.png"]

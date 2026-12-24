@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Markets"
+summary = "Stock indices and crypto prices from your phone, with a page next to the watch face and a widget card"
+version = "0.1.0"
+author = "Ziyad Eslam"
+screenshots = ["shots/list.png", "shots/page.png", "shots/allow.png"]

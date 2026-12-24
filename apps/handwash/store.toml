@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Hand wash"
+summary = "A 20-second hand-washing timer that starts when it feels you scrub"
+version = "0.1.1"
+author = "rolontloss"
+screenshots = ["shots/washing.png", "shots/paused.png", "shots/done.png"]

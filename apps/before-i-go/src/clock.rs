@@ -1,0 +1,41 @@
+//! Minutes since 2000 in local time, for how old the ticks are.
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Date {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+}
+
+/// Days from 2000-01-01 (proleptic Gregorian).
+pub fn days(d: Date) -> i32 {
+    let (y, m) = (i32::from(d.year), i32::from(d.month));
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + i32::from(d.day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 730_425
+}
+
+/// Minutes from 2000-01-01 00:00 local time.
+pub fn stamp(d: Date, minute: u16) -> i64 {
+    i64::from(days(d)) * 1440 + i64::from(minute)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn d(year: u16, month: u8, day: u8) -> Date {
+        Date { year, month, day }
+    }
+
+    #[test]
+    fn days_and_stamps() {
+        assert_eq!(days(d(2000, 1, 1)), 0);
+        assert_eq!(days(d(2000, 3, 1)), 60);
+        assert_eq!(days(d(2027, 1, 1)) - days(d(2026, 12, 31)), 1);
+        assert_eq!(stamp(d(2026, 12, 19), 5) - stamp(d(2026, 12, 18), 23 * 60 + 55), 10);
+    }
+}

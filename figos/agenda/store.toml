@@ -1,0 +1,5 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Calendar"
+summary = "Your phone's calendar on figOS: the coming days, and the whole month"
+version = "0.1.0"
+author = "Egor Kolesnikov"

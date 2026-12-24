@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Guitar chords"
+summary = "Finger charts for 20 open and barre chords: turn the crown to flip through them"
+version = "0.1.1"
+author = "rolontloss"
+screenshots = ["shots/c.png", "shots/f.png", "shots/bm.png"]

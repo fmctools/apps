@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Backtrack"
+summary = "Drops GPS points as you walk and points the way back to where you started"
+version = "0.1.1"
+author = "rolontloss"
+screenshots = ["shots/trail.png", "shots/back.png", "shots/retrace.png", "shots/home.png"]

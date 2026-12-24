@@ -1,0 +1,1 @@
+The C core comes from [TotalGB](https://github.com/ITotalJustice/TotalGB), distributed under the included MIT license. This copy includes the CMF port's cartridge bank cache hooks, event-based timer and audio updates, LCD polling and RGB565 scanline optimizations. The app builds the core as a single translation unit from src/watch.c with freestanding headers in include/.

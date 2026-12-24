@@ -1,0 +1,1 @@
+Recordings is an original filled music-note pictogram, drawn for the Storage category card. The PNG is 44 x 44 pixels against the card surface. The standard SDK bitmap generator produces the RGB565 pixels; no firmware artwork is included.

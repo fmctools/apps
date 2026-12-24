@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Double Up"
+summary = "Slide the tiles, join the matching ones and keep doubling: tap toward a side, turn the crown back to undo"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/board.png", "shots/new-game.png"]

@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Facet"
+summary = "An analog watch face whose hours are shapes: as many sides as the hour. Hold to pick a colour"
+version = "0.1.0"
+author = "Egor Kolesnikov"
+screenshots = ["shots/main.png", "shots/coral.png", "shots/sky.png"]

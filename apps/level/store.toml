@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Level"
+summary = "A bubble level: lay the watch flat or stand it on an edge, and it buzzes when level"
+version = "0.1.1"
+author = "rolontloss"
+screenshots = ["shots/flat.png", "shots/level.png", "shots/edge.png"]

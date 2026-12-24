@@ -1,0 +1,5 @@
+name = "Safe Temps"
+summary = "How hot the middle of your food has to get: the safe minimum internal temperatures for ten kinds of food"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/chicken.png", "shots/steak.png"]

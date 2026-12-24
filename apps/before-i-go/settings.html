@@ -1,0 +1,48 @@
+<title>Before I Go</title>
+<style>
+  body { margin: 16px }
+  form, label { display: grid; gap: 16px }
+  label { gap: 6px; font-size: 15px }
+  textarea, button { font: inherit; box-sizing: border-box; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  textarea { resize: none; line-height: 1.5 }
+  button { border: 0; background: #0068d6; color: #fff }
+  button:disabled { opacity: .5 }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+</style>
+<form id="form">
+  <label>Things to check, one per line
+    <textarea id="list" rows="6" placeholder="Keys&#10;Wallet&#10;Phone&#10;Charger"></textarea>
+  </label>
+  <button id="save" disabled>Save</button>
+  <output id="note"></output>
+  <p>Up to 6. Leave it empty for the built-in list. The list goes to the watch over Bluetooth, where someone nearby
+    could read it.</p>
+</form>
+<script>
+  // The watch's rules are in src/phone.rs: key "items", lines, at most MAX_ITEMS of ITEM_MAX bytes of UTF-8.
+  const MAX_ITEMS = 6, ITEM_MAX = 28
+  const WHY = {
+    invalid: "Your phone can't store this list: it holds characters it doesn't take.",
+    token: "That looks like a token. This list isn't the place for one.",
+    full: "This app's storage on the phone is full.",
+  }
+
+  const load = async () => {
+    list.value = await fmc.get("items") ?? ""
+    save.disabled = false
+  }
+
+  form.onsubmit = async e => {
+    e.preventDefault()
+    try {
+      const items = list.value.split("\n").map(s => s.replace(/\s+/g, " ").trim()).filter(Boolean)
+      if (items.length > MAX_ITEMS) throw new Error(`The watch takes up to ${MAX_ITEMS}. You have ${items.length}.`)
+      const long = items.find(s => new TextEncoder().encode(s).length > ITEM_MAX)
+      if (long) throw new Error(`Too long for the watch: “${long}”. At most ${ITEM_MAX} English letters or ${ITEM_MAX / 2} Cyrillic ones.`)
+      await fmc.set("items", items.join("\n"))
+      await load()
+      note.textContent = `${items.length ? "Saved." : "The built-in list is back."} The watch reads it when Before I Go opens.`
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+  }
+  load().catch(e => note.textContent = WHY[e.message] ?? e.message)
+</script>

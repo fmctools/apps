@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Fall alert"
+summary = "Asks if you are OK after a hard fall and, with no answer, has your phone send an alert to a web address you set up"
+version = "0.1.1"
+author = "rolontloss"
+screenshots = ["shots/watching.png", "shots/asking.png", "shots/alert-sent.png", "shots/test-sent.png"]

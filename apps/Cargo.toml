@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["*"]
+# templates/: what `make new` copies, a member so that it is built and tested with the apps
+members = ["*", "../templates/native-app"]
 exclude = [".cargo"]
 
 [workspace.package]
@@ -13,6 +14,11 @@ version = "0.1.0"
 cmf-wp2-app = { path = "../.sdk/wp2-apps/sdk/cmf-wp2-app" }
 cmf-wp2-ui = { path = "../.sdk/wp2-apps/sdk/cmf-wp2-ui" }
 wp2-core = { path = "../.sdk/wp2-apps/fw/wp2-core" }
+# shared by the apps here (../crates)
+companion-rpc = { path = "../crates/companion-rpc" }
+face-kit = { path = "../crates/face-kit" }
+# the native components (docs/components.md)
+cmf-look = { path = "../crates/cmf-look" }
 
 [profile.dev]
 panic = "abort"
@@ -22,3 +28,20 @@ panic = "abort"
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# Storage is a read-mostly utility; keep its package small without changing other apps.
+[profile.release.package.storage]
+opt-level = "z"
+
+[profile.release.package.authenticator]
+opt-level = "z"
+
+[profile.release.package.reader]
+opt-level = "z"
+
+[profile.release.package.fmc-reader]
+opt-level = "z"
+
+# Metrolist carries the Disc player, audio ring and artwork model; size-opt it like the other tight apps.
+[profile.release.package.metrolist]
+opt-level = "z"

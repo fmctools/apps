@@ -1,0 +1,13 @@
+[package]
+name = "cmf-doom"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[target.'cfg(target_os = "none")'.dependencies]
+cmf-wp2-app.workspace = true
+
+[[bin]]
+name = "cmf-doom"
+bench = false

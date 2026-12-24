@@ -1,0 +1,4 @@
+name = "Blackjack"
+summary = "Animated green-felt Blackjack 21 with card dealing, flips, Hit & Stand"
+version = "0.1.0"
+author = "mead0wss"

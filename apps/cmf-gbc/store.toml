@@ -1,0 +1,5 @@
+name = "CMF GBC"
+summary = "Play Game Boy and Game Boy Color games offline with crown controls, sound and four cartridge slots."
+version = "1.1.0"
+author = "DuGanTaDa"
+screenshots = ["shots/dawn.png", "shots/starfall.png", "shots/library.png", "shots/settings.png"]

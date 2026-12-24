@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Word Guess"
+summary = "Guess the hidden five-letter word in six tries. A new word every day, and practice"
+version = "0.1.0"
+author = "Ziyad Eslam"
+screenshots = ["shots/menu.png", "shots/playing.png", "shots/end.png"]

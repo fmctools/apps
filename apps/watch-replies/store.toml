@@ -1,0 +1,5 @@
+name = "Watch Replies"
+summary = "Read your messages on the watch and answer them with an on-screen keyboard or with speech to text. REQUIRES Watch Menu 2 companion App"
+version = "1.2.28"
+author = "Abdalrahman"
+screenshots = ["shots/inbox.png", "shots/keyboard.png", "shots/empty.png", "shots/keyboard-recording.png"]

@@ -1,0 +1,4 @@
+name = "Gemini AI"
+summary = "Ask questions and receive Google Gemini responses via a host BLE bridge"
+version = "0.1.0"
+author = "ultima-spec"

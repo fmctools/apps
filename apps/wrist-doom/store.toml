@@ -1,0 +1,4 @@
+name = "Wrist Doom"
+summary = "A Doom-style first-person shooter: crown to turn, tap to walk and shoot"
+version = "0.1.0"
+author = "ultima-spec"

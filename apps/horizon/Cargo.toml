@@ -1,0 +1,14 @@
+[package]
+name = "horizon"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+cmf-wp2-ui.workspace = true
+face-kit.workspace = true
+
+[[bin]]
+name = "horizon"
+bench = false
