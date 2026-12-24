@@ -693,3 +693,75 @@ fn jobs() {
     }
     assert_eq!(job_delete(6, 2).to_vec(), hex("523151069102"));
 }
+
+#[test]
+fn home() {
+    let v = vectors();
+    let h = v.get("home");
+    for r in h.get("head").arr() {
+        let x = HomeHead::decode(&r.get("hex").hex()).unwrap();
+        assert_eq!((x.live, x.fahrenheit, x.hidden), (r.get("live").truthy(), r.get("fahrenheit").truthy(), r.get("hidden").truthy()));
+        assert_eq!(x.count as i64, r.get("count").int());
+    }
+    for r in h.get("rooms").arr() {
+        let (i, bytes) = (r.get("in"), r.get("hex").hex());
+        let x = HomeRoom::decode(&bytes).unwrap();
+        assert_eq!((x.room as i64, x.count as i64, x.on as i64), (i.get("id").int(), i.get("count").int(), i.get("on").int()));
+        let show = i.get("show").truthy();
+        assert_eq!(x.name.as_str(), if show { utf8_cut(i.get("name").str().as_bytes(), 24) } else { "" });
+        let mut out = [0u8; HomeRoom::RECORD_MAX];
+        let n = x.encode(&mut out);
+        assert_eq!(&out[..n], &bytes[..]);
+    }
+    let kinds = ["", "light", "switch", "outlet", "fan", "thermostat", "lock", "garage", "door", "window", "blind",
+        "temperature", "humidity", "contact", "motion", "leak", "smoke"];
+    for r in h.get("controls").arr() {
+        let (i, bytes) = (r.get("in"), r.get("hex").hex());
+        let x = HomeControl::decode(&bytes).unwrap();
+        assert_eq!(x.id as i64, i.get("id").int());
+        assert_eq!(kinds[x.kind as usize], i.get("kind").str());
+        let level = !matches!(i.get("level"), J::Null);
+        let flag = |f: u8| x.has(f);
+        assert_eq!(x.on(), i.get("on").truthy());
+        assert_eq!(flag(HomeControl::UNREACHABLE), !i.get("reachable").truthy());
+        assert_eq!(flag(HomeControl::UNKNOWN), !i.get("known").truthy());
+        assert_eq!(flag(HomeControl::SWITCHABLE), i.get("switchable").truthy());
+        assert_eq!(flag(HomeControl::ATTENTION), i.get("attention").truthy());
+        assert_eq!(flag(HomeControl::LEVEL), level);
+        assert_eq!(flag(HomeControl::SECURE), ["lock", "garage", "door", "window"].contains(&i.get("kind").str()));
+        if level {
+            assert_eq!(x.level as i64, i.get("level").int());
+            assert_eq!((x.min as i64, x.max as i64, x.step as i64), (i.get("min").int(), i.get("max").int(), i.get("step").int()));
+        }
+        assert_eq!((x.now as i64, x.state as i64), (i.get("now").int(), i.get("state").int()));
+        let show = i.get("show").truthy();
+        assert_eq!(x.name.as_str(), if show { utf8_cut(i.get("name").str().as_bytes(), 32) } else { "" });
+        let mut out = [0u8; HomeControl::RECORD_MAX];
+        let n = x.encode(&mut out);
+        assert_eq!(&out[..n], &bytes[..]);
+    }
+    for r in h.get("scenes").arr() {
+        let (i, bytes) = (r.get("in"), r.get("hex").hex());
+        let x = HomeScene::decode(&bytes).unwrap();
+        assert_eq!((x.id as i64, x.secure()), (i.get("id").int(), i.get("secure").truthy()));
+        let show = i.get("show").truthy();
+        assert_eq!(x.name.as_str(), if show { utf8_cut(i.get("name").str().as_bytes(), 32) } else { "" });
+        let mut out = [0u8; HomeScene::RECORD_MAX];
+        let n = x.encode(&mut out);
+        assert_eq!(&out[..n], &bytes[..]);
+    }
+    // what the watch sends: the args the phone takes, after "R1Q" id method
+    for r in h.get("set_args").arr().iter().filter(|r| r.get("ok").truthy()) {
+        let m = home_set(9, r.get("id").int() as u16, r.get("what").int() as u8, r.get("value").int() as i16, r.get("confirm").truthy());
+        assert_eq!(&m[..5], b"R1Q\x09\xB3");
+        assert_eq!(m[5..].to_vec(), r.get("hex").hex());
+    }
+    for r in h.get("scene_args").arr().iter().filter(|r| r.get("ok").truthy()) {
+        let m = home_scene(9, r.get("id").int() as u16, r.get("confirm").truthy());
+        assert_eq!(&m[..5], b"R1Q\x09\xB4");
+        assert_eq!(m[5..].to_vec(), r.get("hex").hex());
+    }
+    assert_eq!(home_rooms(1).to_vec(), hex("52315101b0"));
+    assert_eq!(home_controls(2, 300).to_vec(), hex("52315102b12c01"));
+    assert_eq!(home_scenes(3).to_vec(), hex("52315103b2"));
+}

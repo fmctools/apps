@@ -63,6 +63,12 @@ pub const TOO_LARGE: u8 = 5;
 pub const CONFLICT: u8 = 6;
 /// An unknown document, speech result operation, or cancelled result.
 pub const NOT_FOUND: u8 = 7;
+/// `home.set`, `home.scene`: iOS refused the write while FMC Companion is in the background; the phone shows a
+/// notification that does it when tapped. Show "Tap the notification on your phone".
+pub const OPEN_PHONE: u8 = 8;
+/// `home.set`, `home.scene`: Home didn't answer in time, so the change may still happen. Never send it again by
+/// itself.
+pub const UNKNOWN: u8 = 9;
 
 /// Method ids, the byte after the request id.
 pub mod method {
@@ -92,6 +98,11 @@ pub mod method {
     pub const DOC_WRITE: u8 = 0xA3;
     pub const DOC_APPEND: u8 = 0xA4;
     pub const DOC_DELETE: u8 = 0xA5;
+    pub const HOME_ROOMS: u8 = 0xB0;
+    pub const HOME_CONTROLS: u8 = 0xB1;
+    pub const HOME_SCENES: u8 = 0xB2;
+    pub const HOME_SET: u8 = 0xB3;
+    pub const HOME_SCENE: u8 = 0xB4;
 }
 
 /// `http.request` methods.
@@ -331,6 +342,39 @@ pub fn media_control(id: u8, action: u8) -> Msg {
 
 pub fn job_delete(id: u8, job: u8) -> Msg {
     Msg::small(id, method::JOB_DELETE, &[job])
+}
+
+/// `home.rooms`: the head, then the rooms of the phone's Home (iOS only).
+pub fn home_rooms(id: u8) -> Msg {
+    Msg::small(id, method::HOME_ROOMS, &[])
+}
+
+/// `home.controls`: the head, then the controls of room [`HomeRoom::room`].
+pub fn home_controls(id: u8, room: u16) -> Msg {
+    Msg::small(id, method::HOME_CONTROLS, &room.to_le_bytes())
+}
+
+/// `home.scenes`: the head, then the scenes.
+pub fn home_scenes(id: u8) -> Msg {
+    Msg::small(id, method::HOME_SCENES, &[])
+}
+
+/// `home.set` what: switch it (`value` 1 on, secured or open; 0 off, unsecured or closed).
+pub const HOME_POWER: u8 = 0;
+/// `home.set` what: the level, in [`HomeControl::level`]'s unit.
+pub const HOME_LEVEL: u8 = 1;
+
+/// `home.set`: change control [`HomeControl::id`]. `confirm` only after the user said yes on the watch; a
+/// [`HomeControl::SECURE`] control needs it. Send once: never again by itself after [`UNKNOWN`] or no answer.
+pub fn home_set(id: u8, control: u16, what: u8, value: i16, confirm: bool) -> Msg {
+    let (c, v) = (control.to_le_bytes(), value.to_le_bytes());
+    Msg::small(id, method::HOME_SET, &[c[0], c[1], what, v[0], v[1], confirm as u8])
+}
+
+/// `home.scene`: run scene [`HomeScene::id`]; `confirm` as for [`home_set`].
+pub fn home_scene(id: u8, scene: u16, confirm: bool) -> Msg {
+    let c = scene.to_le_bytes();
+    Msg::small(id, method::HOME_SCENE, &[c[0], c[1], confirm as u8])
 }
 
 /// The parts of a multi-part request: `"R1Q" id method index total chunk`, in order. The phone answers after the
@@ -1049,6 +1093,193 @@ impl NowPlaying {
             title: r.text()?,
             artist: Text::new(r.0),
         })
+    }
+}
+
+/// The first record of every `OK` answer of the `home.*` methods.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct HomeHead {
+    /// FMC Companion is on the phone's screen: values read now, writes go through at once. Not live: values are
+    /// what Home last told the phone, and a write may answer [`OPEN_PHONE`].
+    pub live: bool,
+    /// The phone shows temperatures in °F.
+    pub fahrenheit: bool,
+    /// "Show text on the watch" is off: every name is empty.
+    pub hidden: bool,
+    /// Records after this one.
+    pub count: u8,
+}
+
+impl HomeHead {
+    pub fn decode(r: &[u8]) -> Option<HomeHead> {
+        let mut r = Rd(r);
+        let f = r.u8()?;
+        Some(HomeHead { live: f & 1 != 0, fahrenheit: f & 2 != 0, hidden: f & 4 != 0, count: r.u8()? })
+    }
+}
+
+/// `home.rooms` record.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct HomeRoom {
+    /// What [`home_controls`] takes.
+    pub room: u16,
+    /// Its controls.
+    pub count: u8,
+    /// How many of its lights, switches, outlets and fans are on.
+    pub on: u8,
+    /// ≤ 24 bytes, empty when hidden.
+    pub name: Text,
+}
+
+impl HomeRoom {
+    const HEAD: usize = 4;
+    pub const RECORD_MAX: usize = HomeRoom::HEAD + 24;
+
+    pub fn decode(r: &[u8]) -> Option<HomeRoom> {
+        let mut r = Rd(r);
+        Some(HomeRoom { room: r.u16()?, count: r.u8()?, on: r.u8()?, name: Text::new(r.0) })
+    }
+
+    /// The record again, for a cache; `out` holds [`HomeRoom::RECORD_MAX`]. Its length.
+    pub fn encode(&self, out: &mut [u8]) -> usize {
+        out[..2].copy_from_slice(&self.room.to_le_bytes());
+        out[2] = self.count;
+        out[3] = self.on;
+        let t = &self.name.as_str().as_bytes()[..self.name.as_str().len().min(24)];
+        out[HomeRoom::HEAD..HomeRoom::HEAD + t.len()].copy_from_slice(t);
+        HomeRoom::HEAD + t.len()
+    }
+}
+
+/// [`HomeControl::kind`].
+pub mod home {
+    pub const LIGHT: u8 = 1;
+    pub const SWITCH: u8 = 2;
+    pub const OUTLET: u8 = 3;
+    pub const FAN: u8 = 4;
+    pub const THERMOSTAT: u8 = 5;
+    pub const LOCK: u8 = 6;
+    pub const GARAGE: u8 = 7;
+    pub const DOOR: u8 = 8;
+    pub const WINDOW: u8 = 9;
+    pub const BLIND: u8 = 10;
+    pub const TEMPERATURE: u8 = 11;
+    pub const HUMIDITY: u8 = 12;
+    pub const CONTACT: u8 = 13;
+    pub const MOTION: u8 = 14;
+    pub const LEAK: u8 = 15;
+    pub const SMOKE: u8 = 16;
+}
+
+/// `home.controls` record (and the one after the head of a `home.set` `OK`): one service of an accessory.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct HomeControl {
+    pub id: u16,
+    /// A [`home`] kind; one the app doesn't know is shown read-only.
+    pub kind: u8,
+    /// [`HomeControl::ON`] and the rest.
+    pub flags: u8,
+    /// With [`HomeControl::LEVEL`]: brightness or speed %, a thermostat's target in 0.1 °C, a position %.
+    pub level: i16,
+    /// A thermostat's or sensor's temperature in 0.1 °C, humidity %, a door's current position %.
+    pub now: i16,
+    pub min: i16,
+    pub max: i16,
+    pub step: u8,
+    /// Lock 0 unsecured, 1 secured, 2 jammed, 3 unknown; garage 0 open, 1 closed, 2 opening, 3 closing,
+    /// 4 stopped; door, window, blind 0 closing, 1 opening, 2 stopped; thermostat 0 off, 1 heating, 2 cooling;
+    /// outlet 1 in use.
+    pub state: u8,
+    /// ≤ 32 bytes, empty when hidden.
+    pub name: Text,
+}
+
+impl HomeControl {
+    /// Power on; a lock secured; a garage door, door, window or blind open; a sensor detecting.
+    pub const ON: u8 = 1;
+    pub const UNREACHABLE: u8 = 2;
+    /// A write needs the watch's confirm and the `home.secure` cap.
+    pub const SECURE: u8 = 4;
+    /// `level`, `min`, `max`, `step` mean something.
+    pub const LEVEL: u8 = 8;
+    /// The phone doesn't know the value.
+    pub const UNKNOWN: u8 = 16;
+    /// [`HOME_POWER`] works.
+    pub const SWITCHABLE: u8 = 32;
+    /// Jammed, obstructed.
+    pub const ATTENTION: u8 = 64;
+    const HEAD: usize = 14;
+    pub const RECORD_MAX: usize = HomeControl::HEAD + 32;
+
+    pub fn on(&self) -> bool {
+        self.flags & HomeControl::ON != 0
+    }
+    pub fn has(&self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
+
+    pub fn decode(r: &[u8]) -> Option<HomeControl> {
+        let mut r = Rd(r);
+        Some(HomeControl {
+            id: r.u16()?,
+            kind: r.u8()?,
+            flags: r.u8()?,
+            level: r.u16()? as i16,
+            now: r.u16()? as i16,
+            min: r.u16()? as i16,
+            max: r.u16()? as i16,
+            step: r.u8()?,
+            state: r.u8()?,
+            name: Text::new(r.0),
+        })
+    }
+
+    /// The record again, for a cache; `out` holds [`HomeControl::RECORD_MAX`]. Its length.
+    pub fn encode(&self, out: &mut [u8]) -> usize {
+        out[..2].copy_from_slice(&self.id.to_le_bytes());
+        out[2] = self.kind;
+        out[3] = self.flags;
+        for (k, v) in [self.level, self.now, self.min, self.max].iter().enumerate() {
+            out[4 + 2 * k..6 + 2 * k].copy_from_slice(&v.to_le_bytes());
+        }
+        out[12] = self.step;
+        out[13] = self.state;
+        let t = &self.name.as_str().as_bytes()[..self.name.as_str().len().min(32)];
+        out[HomeControl::HEAD..HomeControl::HEAD + t.len()].copy_from_slice(t);
+        HomeControl::HEAD + t.len()
+    }
+}
+
+/// `home.scenes` record.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct HomeScene {
+    pub id: u16,
+    /// [`HomeControl::SECURE`]: it locks, unlocks or opens something.
+    pub flags: u8,
+    /// ≤ 32 bytes, empty when hidden.
+    pub name: Text,
+}
+
+impl HomeScene {
+    const HEAD: usize = 3;
+    pub const RECORD_MAX: usize = HomeScene::HEAD + 32;
+
+    pub fn secure(&self) -> bool {
+        self.flags & HomeControl::SECURE != 0
+    }
+
+    pub fn decode(r: &[u8]) -> Option<HomeScene> {
+        let mut r = Rd(r);
+        Some(HomeScene { id: r.u16()?, flags: r.u8()?, name: Text::new(r.0) })
+    }
+
+    /// The record again, for a cache; `out` holds [`HomeScene::RECORD_MAX`]. Its length.
+    pub fn encode(&self, out: &mut [u8]) -> usize {
+        out[..2].copy_from_slice(&self.id.to_le_bytes());
+        out[2] = self.flags;
+        let t = &self.name.as_str().as_bytes()[..self.name.as_str().len().min(32)];
+        out[HomeScene::HEAD..HomeScene::HEAD + t.len()].copy_from_slice(t);
+        HomeScene::HEAD + t.len()
     }
 }
 

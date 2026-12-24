@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Home"
+summary = "Your iPhone's Home on the wrist: rooms, lights, switches, thermostats, locks and scenes"
+version = "0.1.1"
+author = "rolontloss"
+screenshots = ["shots/rooms.png", "shots/room.png", "shots/level.png", "shots/thermostat.png", "shots/scenes.png", "shots/confirm.png", "shots/open-phone.png"]

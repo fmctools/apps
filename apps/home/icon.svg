@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <!-- An orange gradient circle and a white house with a lit window. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFB13D"/><stop offset="1" stop-color="#F57A1F"/></linearGradient>
+  </defs>
+  <circle cx="48" cy="48" r="48" fill="url(#bg)"/>
+  <path d="M48 22 L74 44 Q76 46 73.5 46 L70 46 L70 70 Q70 73 67 73 L29 73 Q26 73 26 70 L26 46 L22.5 46 Q20 46 22 44 Z" fill="#FFF"/>
+  <rect x="42" y="52" width="12" height="12" rx="2.5" fill="#F58A24"/>
+</svg>
