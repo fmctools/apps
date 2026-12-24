@@ -8,6 +8,7 @@
 use crate::astro::{self, HighLat, Params, ASR, DHUHR, FAJR, ISHA, MAGHRIB, METHODS, N};
 use crate::hijri;
 use crate::text::{hhmm, place_ok, Place, Text, PLACE_MAX};
+use time_of_day::HourFormat;
 
 pub const NAMES: [&str; N] = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"];
 /// The five prayers (sunrise is shown, never "next").
@@ -300,15 +301,23 @@ pub fn plan(s: &Settings, loc: &Location, c: &Clock) -> Option<Plan> {
     Some(Plan { list_day: next.day, list, passed, next, after, left: next.at - c.min })
 }
 
-/// "Asr 15:26" (at most 15 chars: the stock card cuts longer lines).
-pub fn event_line(e: &Event) -> Text<16> {
+/// "Asr 15:26" or "Asr 3:26 PM" (at most 15 chars: the stock card cuts longer lines, so "Maghrib 10:05PM").
+pub fn event_line(e: &Event, hours: HourFormat) -> Text<16> {
+    let at = hhmm(e.at, hours);
     let mut t = Text::new();
-    t.push(NAMES[e.idx]).push(" ").push(hhmm(e.at).as_str());
+    t.push(NAMES[e.idx]).push(" ");
+    if NAMES[e.idx].len() + 1 + at.as_str().len() > 15 {
+        for part in at.as_str().split(' ') {
+            t.push(part);
+        }
+    } else {
+        t.push(at.as_str());
+    }
     t
 }
 
 /// The widget card: the next prayer as the title, the two after it below.
-pub fn widget(p: Option<&Plan>, stored: &Stored, zone_known: bool) -> (Text<24>, Text<40>) {
+pub fn widget(p: Option<&Plan>, stored: &Stored, zone_known: bool, hours: HourFormat) -> (Text<24>, Text<40>) {
     let mut v = Text::<40>::new();
     let title = match p {
         _ if stored.location.is_none() => {
@@ -324,8 +333,8 @@ pub fn widget(p: Option<&Plan>, stored: &Stored, zone_known: bool) -> (Text<24>,
             Text::from("Prayer Times")
         }
         Some(p) => {
-            v.push(event_line(&p.after[0]).as_str()).push("\n").push(event_line(&p.after[1]).as_str());
-            Text::from(event_line(&p.next).as_str())
+            v.push(event_line(&p.after[0], hours).as_str()).push("\n").push(event_line(&p.after[1], hours).as_str());
+            Text::from(event_line(&p.next, hours).as_str())
         }
     };
     (title, v)
@@ -563,13 +572,22 @@ mod tests {
     /// The stock card wraps a line over 15 chars and cuts it with "…": every line of every card stays within.
     #[test]
     fn widget_lines_fit_the_card() {
+        for hours in [HourFormat::TwentyFour, HourFormat::Twelve] {
+            widget_lines_fit_the_card_in(hours);
+        }
+        let e = Event { day: 0, idx: MAGHRIB, at: 22 * 60 + 5 };
+        assert_eq!(event_line(&e, HourFormat::Twelve).as_str(), "Maghrib 10:05PM");
+        assert_eq!(event_line(&Event { day: 0, idx: MAGHRIB, at: 17 * 60 }, HourFormat::Twelve).as_str(), "Maghrib 5:00 PM");
+    }
+
+    fn widget_lines_fit_the_card_in(hours: HourFormat) {
         let s = Settings::DEFAULT;
         let stored = Stored { settings: s, location: Some(CAIRO) };
         let mut seen = 0;
         for h in 0..24 {
             for m in [0, 30] {
                 let p = plan(&s, &CAIRO, &clock(h, m));
-                let (t, v) = widget(p.as_ref(), &stored, true);
+                let (t, v) = widget(p.as_ref(), &stored, true, hours);
                 assert!(t.len() <= 23 && v.len() <= 39);
                 assert_eq!(lines(v.as_str()).len(), 2);
                 for l in core::iter::once(t.as_str()).chain(lines(v.as_str())) {
@@ -580,17 +598,18 @@ mod tests {
         }
         assert!(seen > 100);
         for (p, st, zone) in [(None, Stored::EMPTY, true), (None, stored, false), (None, stored, true)] {
-            let (t, v) = widget(p, &st, zone);
+            let (t, v) = widget(p, &st, zone, hours);
             for l in core::iter::once(t.as_str()).chain(lines(v.as_str())) {
                 assert!(l.chars().count() <= 15, "{l:?}");
             }
         }
         // the longest name with a time
         let e = Event { day: 0, idx: MAGHRIB, at: 23 * 60 + 59 };
-        assert_eq!(event_line(&e).as_str(), "Maghrib 23:59");
+        let longest = if hours == HourFormat::Twelve { "Maghrib 11:59PM" } else { "Maghrib 23:59" };
+        assert_eq!(event_line(&e, hours).as_str(), longest);
         let p = plan(&s, &CAIRO, &clock(14, 14)).unwrap();
-        let (t, v) = widget(Some(&p), &stored, true);
-        assert_eq!(t.as_str(), event_line(&p.next).as_str());
+        let (t, v) = widget(Some(&p), &stored, true, hours);
+        assert_eq!(t.as_str(), event_line(&p.next, hours).as_str());
         assert!(t.as_str().starts_with("Asr "));
         assert!(v.as_str().starts_with("Maghrib ") && v.as_str().contains("\nIsha "));
     }

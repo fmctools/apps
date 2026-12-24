@@ -1,6 +1,7 @@
 Islamic prayer times, worked out on the watch itself. The location comes from your phone through FMC Companion and
 is refreshed about once a day; from it the app computes Fajr, sunrise, Dhuhr, Asr, Maghrib and Isha for every day from
 the sun's position, so the times keep working without the phone nearby.
+Times are written the way the watch's clock is set, 12 or 24 hours.
 
 - **Main screen**: the next prayer with a big dot-matrix countdown (`1:12`), then the day's six times: the ones that
   have passed dimmed, the next one highlighted. After Isha it shows tomorrow's times, counting down to Fajr. Below:

@@ -26,6 +26,7 @@
 use crate::model::{self, Location, Plan, Settings, HIGH_LAT_NAMES, HIJRI_MAX, METHOD_NAMES, NAMES, TUNE_MAX};
 use crate::phone::State;
 use crate::text::{countdown, hhmm, Text};
+use time_of_day::HourFormat;
 use cmf_wp2_app::stock;
 use cmf_wp2_ui::color::Rgb;
 use cmf_wp2_ui::draw::{rrect, scroll_bar};
@@ -442,7 +443,7 @@ pub fn hijri_line(s: &Settings, days: i64) -> Str {
 }
 
 /// The menu app's main screen.
-pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &Location, st: State) {
+pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &Location, st: State, hours: HourFormat) {
     p.start(Screen::Main);
     p.add(Part::centre(CAPTION_Y, ACCENT, caption(&plan.next).as_str()));
     let cd = countdown(plan.left);
@@ -453,7 +454,7 @@ pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
         p.add(if next { Part::Pill { x: ROW_X0 as i16, y: y as i16, w: (ROW_X1 - ROW_X0) as i16, h: (ROW_H - 2) as i16, c: ROW_BG } } else { Part::None });
         let c = if next { WHITE } else if plan.passed[i] { GREY } else { WHITE };
         p.add(Part::text(NAME_X, y + 6, Align::Left, c, NAMES[i]));
-        p.add(Part::text(TIME_R, y + 6, Align::Right, if next { ACCENT } else { c }, hhmm(plan.list[i]).as_str()));
+        p.add(Part::text(TIME_R, y + 6, Align::Right, if next { ACCENT } else { c }, hhmm(plan.list[i], hours).as_str()));
     }
     let day = today + plan.list_day as i64;
     p.add(Part::centre(HIJRI_Y, WHITE, hijri_line(s, day).as_str()));
@@ -463,13 +464,13 @@ pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
 }
 
 /// The page next to the watch face: the next prayer and its countdown, the day's times still to come, the town.
-pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &Location) {
+pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &Location, hours: HourFormat) {
     p.start(Screen::Page);
     p.add(Part::centre(PAGE_CAPTION_Y, ACCENT, caption(&plan.next).as_str()));
     let cd = countdown(plan.left);
     p.add(Part::Dots { cx: C as i16, y: PAGE_DOTS_Y as i16, pitch: pitch(cd.as_str(), 9) as u8, c: WHITE, s: Text::from(cd.as_str()) });
     let mut at = Str::from("at ");
-    at.push(hhmm(plan.next.at).as_str());
+    at.push(hhmm(plan.next.at, hours).as_str());
     p.add(Part::centre(PAGE_AT_Y, GREY, at.as_str()));
     let mut k = 0;
     for i in plan.next.idx + 1..NAMES.len() {
@@ -478,7 +479,7 @@ pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
         }
         let y = PAGE_ROWS_Y + k as i32 * PAGE_ROW_H;
         p.add(Part::text(NAME_X, y, Align::Left, WHITE, NAMES[i]));
-        p.add(Part::text(TIME_R, y, Align::Right, WHITE, hhmm(plan.list[i]).as_str()));
+        p.add(Part::text(TIME_R, y, Align::Right, WHITE, hhmm(plan.list[i], hours).as_str()));
         k += 1;
     }
     while k < PAGE_ROWS {

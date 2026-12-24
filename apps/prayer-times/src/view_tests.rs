@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::{plan, Clock, Location, Settings};
 use crate::phone::State;
+use time_of_day::HourFormat;
 use crate::text::Place;
 use cmf_wp2_ui::geom::inside;
 use cmf_wp2_ui::Fb;
@@ -50,8 +51,10 @@ fn screens() -> Vec<(String, Parts)> {
             for h in [0, 3, 5, 9, 13, 16, 18, 19, 21, 23] {
                 let c = clock(m, d, h, 59);
                 let Some(pl) = plan(&s, &loc, &c) else { continue };
-                add(format!("main {m}/{d} {h}:59 {s:?}"), &|p| main_screen(p, &pl, &s, c.days, &loc, State::Ok));
-                add(format!("page {m}/{d} {h}:59 {s:?}"), &|p| page_screen(p, &pl, &s, c.days, &loc));
+                for hr in [HourFormat::TwentyFour, HourFormat::Twelve] {
+                    add(format!("main {m}/{d} {h}:59 {s:?} {hr:?}"), &|p| main_screen(p, &pl, &s, c.days, &loc, State::Ok, hr));
+                    add(format!("page {m}/{d} {h}:59 {s:?} {hr:?}"), &|p| page_screen(p, &pl, &s, c.days, &loc, hr));
+                }
             }
         }
         for scroll in 0..=MAX_SCROLL {
@@ -66,7 +69,7 @@ fn screens() -> Vec<(String, Parts)> {
     for st in STATES {
         for name in ["", "Cairo", WIDE, "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii"] {
             let l = named(late, name);
-            add(format!("main status {st:?} {name}"), &|p| main_screen(p, &pl, &Settings::DEFAULT, c.days, &l, st));
+            add(format!("main status {st:?} {name}"), &|p| main_screen(p, &pl, &Settings::DEFAULT, c.days, &l, st, HourFormat::Twelve));
         }
         add(format!("first run {st:?}"), &|p| first_run(p, st));
         add(format!("phone {st:?}"), &|p| phone_screen(p, st));
@@ -160,10 +163,10 @@ fn partial_redraw_matches_a_full_one() {
         let c = clock(3, 5, h, m);
         let pl = plan(&s, &CAIRO, &c).unwrap();
         let mut p = Parts::new();
-        main_screen(&mut p, &pl, &s, c.days, &CAIRO, if h == 9 { State::NoPhone } else { State::Ok });
+        main_screen(&mut p, &pl, &s, c.days, &CAIRO, if h == 9 { State::NoPhone } else { State::Ok }, HourFormat::TwentyFour);
         main.push(p);
         let mut p = Parts::new();
-        page_screen(&mut p, &pl, &s, c.days, &named(CAIRO, if h == 9 { WIDE } else { "Cairo" }));
+        page_screen(&mut p, &pl, &s, c.days, &named(CAIRO, if h == 9 { WIDE } else { "Cairo" }), HourFormat::TwentyFour);
         page.push(p);
     }
     seqs.push(main);
@@ -208,10 +211,10 @@ fn the_countdown_changes_without_a_clear() {
     let s = Settings::DEFAULT;
     let c = clock(3, 5, 14, 0);
     let mut a = Parts::new();
-    main_screen(&mut a, &plan(&s, &CAIRO, &c).unwrap(), &s, c.days, &CAIRO, State::Ok);
+    main_screen(&mut a, &plan(&s, &CAIRO, &c).unwrap(), &s, c.days, &CAIRO, State::Ok, HourFormat::TwentyFour);
     let c = clock(3, 5, 14, 1);
     let mut b = Parts::new();
-    main_screen(&mut b, &plan(&s, &CAIRO, &c).unwrap(), &s, c.days, &CAIRO, State::Ok);
+    main_screen(&mut b, &plan(&s, &CAIRO, &c).unwrap(), &s, c.days, &CAIRO, State::Ok, HourFormat::TwentyFour);
     let mut px = vec![0u16; (SIZE * SIZE) as usize];
     let mut v = View::new();
     v.show(&mut Fb::new(&mut px), &a);

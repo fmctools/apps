@@ -44,6 +44,7 @@ mod device {
     use crate::view::{self, Missing, Parts, SetHit, Tap, View, LEFT_PILL, MAX_SCROLL, ONE_PILL, RIGHT_PILL};
     use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
     use cmf_wp2_ui::haptic::{Motor, DONE, TICK};
+    use time_of_day::HourFormat;
     use core::ptr::addr_of_mut;
 
     cmf_wp2_app::entry!(main);
@@ -97,6 +98,8 @@ mod device {
         card: Option<(Text<24>, Text<40>)>,
         /// The next prayer's minute (from 1970, local) as last seen: when it changes because the prayer came, a buzz.
         next_abs: Option<i64>,
+        /// The watch's 12 or 24 hour setting, read on start and `RESUME`; 24 hours when the loader can't say.
+        hours: HourFormat,
     }
 
     impl App {
@@ -119,7 +122,7 @@ mod device {
 
         /// The widget card, when its text changed.
         fn card(&mut self, plan: Option<&Plan>) {
-            let card = model::widget(plan, &self.stored, clock(self.api).is_some());
+            let card = model::widget(plan, &self.stored, clock(self.api).is_some(), self.hours);
             if self.card != Some(card) {
                 // -22 on a loader without widgets: final, no retry every turn
                 self.api.widget(card.0.as_str(), card.1.as_str());
@@ -143,7 +146,7 @@ mod device {
                     (None, ..) => view::page_empty(parts, Missing::Location(st)),
                     (_, None, _) => view::page_empty(parts, Missing::Zone),
                     (_, _, None) => view::page_empty(parts, Missing::Sun),
-                    (Some(l), Some(d), Some(p)) => view::page_screen(parts, p, &s, d, &l),
+                    (Some(l), Some(d), Some(p)) => view::page_screen(parts, p, &s, d, &l, self.hours),
                 }
             } else {
                 match self.mode {
@@ -153,7 +156,7 @@ mod device {
                         (None, ..) => view::first_run(parts, st),
                         (_, None, _) => view::no_zone(parts),
                         (Some(l), _, None) => view::polar(parts, &l),
-                        (Some(l), Some(d), Some(p)) => view::main_screen(parts, p, &s, d, &l, st),
+                        (Some(l), Some(d), Some(p)) => view::main_screen(parts, p, &s, d, &l, st, self.hours),
                     },
                 }
             }
@@ -255,7 +258,8 @@ mod device {
         let n = api.load(&mut buf).clamp(0, model::BLOB as i32) as usize;
         let stored = Stored::decode(&buf[..n]).unwrap_or(Stored::EMPTY);
         let mut app =
-            App { api, stored, mode: Mode::Main, scroll: 0, page: api.on_page(), phone: Phone::new(), card: None, next_abs: None };
+            App { api, stored, mode: Mode::Main, scroll: 0, page: api.on_page(), phone: Phone::new(), card: None, next_abs: None,
+                hours: time_of_day::follow(api, HourFormat::TwentyFour) };
         let mut motor = Motor::new(api);
         let mut tap = Tap::default();
         let mut msg = [0u8; MSG_MAX];
@@ -300,11 +304,13 @@ mod device {
                             _ => {}
                         }
                     }
+                    app.hours = time_of_day::follow(api, HourFormat::TwentyFour);
                     app.phone.resume(api.now());
                     app.ask_if_stale();
                     unsafe { (*addr_of_mut!(VIEW)).invalidate() };
                 }
                 RESUME => {
+                    app.hours = time_of_day::follow(api, HourFormat::TwentyFour);
                     app.phone.resume(now);
                     app.ask_if_stale();
                     unsafe { (*addr_of_mut!(VIEW)).invalidate() }
