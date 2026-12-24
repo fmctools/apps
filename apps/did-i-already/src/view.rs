@@ -1,6 +1,6 @@
 //! One thing per screen: its name, a big Yes or No, when, and where in the list.
 
-use crate::clock::{Date, Line, short_date, time_of_day};
+use crate::clock::{Date, Line, short_date};
 use crate::model::Model;
 use cmf_wp2_ui::color::{BLACK, Rgb, WHITE};
 use cmf_wp2_ui::{C, SIZE, Surface, font, text};
@@ -36,8 +36,7 @@ pub fn frame(s: &mut impl Surface, m: &Model, today: Date) {
     let mark = m.marks[i];
     if m.done_today(i, today) {
         text::dots_centre(s, C, ANSWER_Y, "Yes", PITCH, DOT, ORANGE.rgb565());
-        let mut when = Line::new();
-        time_of_day(mark.minute, &mut when);
+        let when = time_of_day::of_day(m.hours, i32::from(mark.minute));
         font::centre(s, C, WHEN_Y, when.as_str(), WHITE.rgb565());
     } else {
         text::dots_centre(s, C, ANSWER_Y, "No", PITCH, DOT, WHITE.rgb565());
@@ -46,9 +45,7 @@ pub fn frame(s: &mut impl Surface, m: &Model, today: Date) {
             when.push("Last ");
             short_date(mark.date, &mut when);
             when.push(", ");
-            let mut t = Line::new();
-            time_of_day(mark.minute, &mut t);
-            when.push(t.as_str());
+            when.push(time_of_day::of_day(m.hours, i32::from(mark.minute)).as_str());
             font::centre(s, C, WHEN_Y, when.as_str(), DIM.rgb565());
         }
     }
@@ -99,6 +96,10 @@ mod tests {
         m.turn(1);
         stays_on_screen(&m, DAY);
         stays_on_screen(&m, Date::NONE);
+        m.hours = time_of_day::HourFormat::TwentyFour;
+        m.turn(-1);
+        stays_on_screen(&m, DAY);
+        stays_on_screen(&m, Date { year: 2026, month: 12, day: 28 });
     }
 
     #[test]

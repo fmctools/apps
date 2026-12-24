@@ -20,6 +20,7 @@ mod device {
     use crate::view::frame;
     use cmf_wp2_app::{Api, BUTTON, CROWN, MESSAGE, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
     use cmf_wp2_ui::haptic::{DONE, Motor, TICK};
+    use time_of_day::HourFormat;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -61,6 +62,7 @@ mod device {
         if n > 0 {
             m.load(&blob[..n as usize]);
         }
+        m.hours = time_of_day::follow(api, HourFormat::Twelve);
         let mut motor = Motor::new(api);
         let mut day = today(api);
         let mut paused = false;
@@ -92,6 +94,7 @@ mod device {
                 }
                 RESUME => {
                     paused = false;
+                    m.hours = time_of_day::follow(api, HourFormat::Twelve);
                     day = today(api);
                     fetch.start(api.now());
                     draw(api, &m, day);

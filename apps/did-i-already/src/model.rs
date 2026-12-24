@@ -3,6 +3,7 @@
 
 use crate::clock::Date;
 use crate::phone::{Items, MAX_ITEMS};
+use time_of_day::HourFormat;
 
 /// What the app starts with until the phone sends a list.
 pub const DEFAULTS: [&str; 4] = ["Took meds", "Fed the cat", "Locked the door", "Stove off"];
@@ -55,6 +56,8 @@ pub enum Tap {
 }
 
 pub struct Model {
+    /// How times are written: the watch's setting, read on start and `RESUME`; 12 hours when the loader can't say.
+    pub hours: HourFormat,
     pub items: Items,
     pub marks: [Mark; MAX_ITEMS],
     /// The mark before the last `Done`, so an undo puts the old "last time" back. Saved with the marks: an undo
@@ -67,6 +70,7 @@ pub struct Model {
 impl Model {
     pub fn new() -> Model {
         Model {
+            hours: HourFormat::Twelve,
             items: Items::of(&DEFAULTS),
             marks: [Mark::NEVER; MAX_ITEMS],
             before: [Mark::NEVER; MAX_ITEMS],
