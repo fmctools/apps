@@ -2,6 +2,7 @@ Your iPhone's open reminders on the watch, list by list as in Reminders on the i
 each with its colour and how many are open, and **All** on top. In a list, overdue ones come first in red, then
 today's, then the next days and the ones without a date, each with its list's colour as a dot. The crown scrolls.
 Tap one and confirm **Done** to tick it off on the phone: the watch buzzes once and the row goes.
+Times are written the way the watch's clock is set, 12 or 24 hours.
 
 Long-press **Reminders** in Apps and choose **Add widget** for a card next to the watch face with how many are due
 today and the next one.

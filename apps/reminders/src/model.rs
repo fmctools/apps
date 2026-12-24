@@ -8,6 +8,7 @@
 
 use companion_rpc::{self as rpc, Call, Reminder, ReminderList};
 use core::fmt::Write;
+use time_of_day::HourFormat;
 
 /// Reminders asked for, the most the phone sends.
 pub const MAX: usize = 20;
@@ -155,6 +156,8 @@ impl Rows {
 }
 
 pub struct Model {
+    /// How times are written: the watch's setting, read on start and `RESUME`; 24 hours when the loader can't say.
+    pub hours: HourFormat,
     /// Every list's (the phone's first 20): the "All" screen, the card, the cache.
     pub all: Rows,
     /// The open list's.
@@ -193,6 +196,7 @@ fn status(s: u8) -> Status {
 impl Model {
     pub const fn new() -> Self {
         Model {
+            hours: HourFormat::TwentyFour,
             all: Rows::new(),
             one: Rows::new(),
             open: None,
@@ -525,9 +529,9 @@ pub fn day_label(d: i32, wall: i32, out: &mut Line) {
     };
 }
 
-/// "18:05".
-pub fn time_label(minute: u16, out: &mut Line) {
-    let _ = write!(out, "{:02}:{:02}", minute / 60 % 24, minute % 60);
+/// "18:05", or "6:05 PM" on 12 hours.
+pub fn time_label(minute: u16, hours: HourFormat, out: &mut Line) {
+    let _ = out.write_str(time_of_day::of_day(hours, i32::from(minute)).as_str());
 }
 
 /// The header of a section.
@@ -547,7 +551,7 @@ pub fn section_label(w: When, wall: i32) -> Line {
 }
 
 /// The grey (or red) line under a reminder's title: its time; for an overdue one its day too.
-pub fn detail(m: &Rows, i: usize, wall: i32) -> Line {
+pub fn detail(m: &Rows, i: usize, wall: i32, hours: HourFormat) -> Line {
     let r = &m.list[i];
     let mut out = Line::new();
     if m.when(i, wall) == When::Overdue {
@@ -557,7 +561,7 @@ pub fn detail(m: &Rows, i: usize, wall: i32) -> Line {
         }
     }
     if r.timed() {
-        time_label(r.minute, &mut out);
+        time_label(r.minute, hours, &mut out);
     }
     out
 }
@@ -574,7 +578,7 @@ pub fn list_name(l: &ReminderList) -> &str {
 
 /// The card left of the watch face, from every list's reminders: how many are due today (overdue too), then the next
 /// one.
-pub fn card_value(m: &Rows, wall: i32) -> Line {
+pub fn card_value(m: &Rows, wall: i32, hours: HourFormat) -> Line {
     let mut out = Line::new();
     let (order, n) = m.order(wall);
     let _ = match (m.fetched, n, m.due_now(wall)) {
@@ -592,7 +596,7 @@ pub fn card_value(m: &Rows, wall: i32) -> Line {
             let _ = out.write_str("Reminder");
             if r.timed() && matches!(m.when(i, wall), When::Today | When::Overdue) {
                 let _ = out.write_str(" ");
-                time_label(r.minute, &mut out);
+                time_label(r.minute, hours, &mut out);
             }
         } else {
             // the card cuts it at 39 bytes with "…"
@@ -612,6 +616,7 @@ mod tests {
 
     // 2026-11-19 (Thursday) 10:00
     const WALL: i32 = 20_776 * 1440 + 600;
+    const TF: HourFormat = HourFormat::TwentyFour;
 
     fn rec(id: u32, day: Option<i8>, minute: Option<u16>, title: &str) -> Vec<u8> {
         let flags = day.is_some() as u8 | (minute.is_some() as u8) << 1 | (title.is_empty() as u8) << 2;
@@ -686,13 +691,16 @@ mod tests {
         let when: Vec<When> = order[..n].iter().map(|&i| m.all.when(i as usize, WALL)).collect();
         assert_eq!(when, [When::Overdue, When::Overdue, When::Today, When::Today, When::Later(1), When::Later(6), When::NoDate]);
         assert_eq!(m.all.due_now(WALL), 4);
-        assert_eq!(detail(&m.all, 0, WALL).as_str(), "Tue 17 Nov");
-        assert_eq!(detail(&m.all, 2, WALL).as_str(), "Today 09:00");
-        assert_eq!(detail(&m.all, 3, WALL).as_str(), "18:00");
-        assert_eq!(detail(&m.all, 1, WALL).as_str(), "");
+        assert_eq!(detail(&m.all, 0, WALL, TF).as_str(), "Tue 17 Nov");
+        assert_eq!(detail(&m.all, 2, WALL, TF).as_str(), "Today 09:00");
+        assert_eq!(detail(&m.all, 3, WALL, TF).as_str(), "18:00");
+        assert_eq!(detail(&m.all, 1, WALL, TF).as_str(), "");
+        let t = HourFormat::Twelve;
+        assert_eq!(detail(&m.all, 2, WALL, t).as_str(), "Today 9:00 AM");
+        assert_eq!(detail(&m.all, 3, WALL, t).as_str(), "6:00 PM");
         assert_eq!(section_label(When::Later(1), WALL).as_str(), "Tomorrow");
         assert_eq!(title(&m.all.list[2]), "Reminder");
-        assert_eq!(card_value(&m.all, WALL).as_str(), "4 due today\nPay rent");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "4 due today\nPay rent");
         // a day later from the cache: everything one day closer, today's 18:00 one now overdue
         let next = WALL + 1440;
         assert_eq!(m.all.when(4, next), When::Today);
@@ -703,16 +711,17 @@ mod tests {
     #[test]
     fn card_states() {
         let mut m = Model::new();
-        assert_eq!(card_value(&m.all, WALL).as_str(), "Open to sync");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "Open to sync");
         m.ask_now(0);
         m.poll(0);
         m.poll(0);
         assert_eq!(m.reply(&msg(2, rpc::OK, 0, 0, &[]), 0, WALL), Got::Saved);
-        assert_eq!(card_value(&m.all, WALL).as_str(), "All done");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "All done");
         let m = answered(&[rec(9, Some(0), Some(1080), "")]);
-        assert_eq!(card_value(&m.all, WALL).as_str(), "1 due today\nReminder 18:00");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "1 due today\nReminder 18:00");
+        assert_eq!(card_value(&m.all, WALL, HourFormat::Twelve).as_str(), "1 due today\nReminder 6:00 PM");
         let m = answered(&[rec(9, Some(2), None, "Taxes")]);
-        assert_eq!(card_value(&m.all, WALL).as_str(), "Nothing due today\nTaxes");
+        assert_eq!(card_value(&m.all, WALL, TF).as_str(), "Nothing due today\nTaxes");
     }
 
     #[test]
