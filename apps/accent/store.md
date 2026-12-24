@@ -7,14 +7,15 @@ Swipe right to leave; the color you were only looking at is not set.
 
 The choices are Follow face and eight colors: Orange (the watch's own), Red, Amber, Green, Teal, Blue, Violet and
 Pink. Each reads at least as clearly on black as the watch's own orange. Follow face is the default and uses the
-color you picked in the watch face's editor, when the watch knows that face's colors.
+color you picked in the watch face's editor, when the watch knows that face's colors. On a Watch Pro 2 with the Ember
+firmware the watch's own screens follow the accent too, in the soft tone of figOS nearest its hue.
 
 Any other color comes from your phone as a hex value, like `#22CFE0`. It shows up as Custom, the last stop on the
 crown, and stays there when you switch to another color.
 
-You can also pick from your phone. In FMC Companion's Apps tab, open Accent, then Settings. Tap a color, or set your own
-with the color picker or a hex value. The page shows the color as the watch will draw it and how well it reads on black.
-The watch takes it the next time Accent opens, even when it is the color you picked there last time. A color you pick on
+You can also pick from your phone. In FMC Companion's Apps tab, open Accent, then Settings. Choose between following the
+watch face and a color of its own, pick the color, and save. The page says when a color is hard to read on black. The
+watch takes it the next time Accent opens, even when it is the color you picked there last time. A color you pick on
 the watch after that stays until you change it again. The page also shows the color the watch had when Accent was last
 open.
 
