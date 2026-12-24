@@ -7,6 +7,7 @@
 
 use cmf_wp2_app::{Column, columns_record};
 use companion_rpc as rpc;
+use time_of_day::HourFormat;
 use core::fmt::Write;
 
 /// After a temperature in text: nothing. The watch's fonts have no degree sign (it draws as a blank the width of
@@ -118,6 +119,8 @@ pub struct Model {
     pub status: Status,
     /// Temperatures in °F instead of °C.
     pub fahrenheit: bool,
+    /// How hours are written: the watch's setting, read on start and `RESUME`; 24 hours when the loader can't say.
+    pub hours: HourFormat,
     /// The phone hasn't stored [`Model::fahrenheit`] yet: sent at the next start until it has.
     unit_unsent: bool,
     pub now: Option<Now>,
@@ -299,6 +302,7 @@ impl Model {
         Model {
             status: Status::Waiting,
             fahrenheit: false,
+            hours: HourFormat::TwentyFour,
             unit_unsent: false,
             now: None,
             no_hours: false,
@@ -590,6 +594,16 @@ impl Model {
         (t, v)
     }
 
+    /// The hour `hod` on a row of the hours page: "09" on 24 hours, "9 AM" on 12.
+    pub fn hour_text(&self, hod: u8) -> Line {
+        let mut l = Line::new();
+        let _ = match self.hours {
+            HourFormat::TwentyFour => write!(l, "{hod:02}"),
+            HourFormat::Twelve => l.write_str(time_of_day::hour(HourFormat::Twelve, hod).as_str()),
+        };
+        l
+    }
+
     /// The columns card (stub 10): now and those of the next three hours that are known. `None` without the current
     /// weather. FMC Companion pushes the same bytes for the same forecast and hour (README.md next to `Cargo.toml`).
     /// The `°` is real here: the stub draws it, unlike the fonts an app gets ([`DEG`]).
@@ -607,7 +621,7 @@ impl Model {
                 continue;
             }
             let (h, (caption, pic, value)) = (self.data.hours[i as usize], &mut cols[n]);
-            let _ = write!(caption, "{:02}:00", hour_label(self.data.hour0, i as u8));
+            let _ = caption.write_str(time_of_day::hour(self.hours, hour_label(self.data.hour0, i as u8)).as_str());
             *pic = widget_icon(h.code, h.night);
             let _ = write!(value, "{}°", self.temp(h.temp));
             n += 1;

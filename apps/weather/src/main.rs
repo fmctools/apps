@@ -26,6 +26,7 @@ mod device {
     use crate::screen::{self, View};
     use cmf_wp2_app::lv::{Batch, Lv, ROOT};
     use cmf_wp2_app::{Api, BUTTON, LV, MESSAGE, MSG_MAX, PAUSE, RESUME};
+    use time_of_day::HourFormat;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -137,6 +138,16 @@ mod device {
             }
         }
 
+        /// The watch's 12 or 24 hour setting, which may have changed while the app was away: redrawn if it did.
+        fn follow_hours(&mut self) {
+            let hours = time_of_day::follow(self.api, HourFormat::TwentyFour);
+            if hours != self.model.hours {
+                self.model.hours = hours;
+                self.draw();
+                self.card();
+            }
+        }
+
         /// The clock moved, or the phone went silent.
         fn tick(&mut self) {
             if self.key(wall(self.api)) != self.shown {
@@ -161,6 +172,7 @@ mod device {
         if n > 0 {
             model.load(&blob[..n as usize]);
         }
+        model.hours = time_of_day::follow(api, HourFormat::TwentyFour);
         model.opened(api.now());
         let view = View::none();
         let mut app =
@@ -184,6 +196,7 @@ mod device {
                 PAUSE => paused = true,
                 RESUME => {
                     paused = false;
+                    app.follow_hours();
                     if app.model.now.is_none() || app.model.stale_min(wall(api)) > FRESH_MIN {
                         app.model.ask_now(api.now());
                     }

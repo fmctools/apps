@@ -990,6 +990,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "time-of-day"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+]
+
+[[package]]
 name = "tip-and-split"
 version = "0.1.0"
 dependencies = [
@@ -1120,6 +1127,7 @@ version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
  "companion-rpc",
+ "time-of-day",
  "wp2-core",
 ]
 
