@@ -6,5 +6,5 @@ Turn the crown to smoothly scroll through the 48-line log ring, tap the screen t
 
 ## Requirements
 
-- The [patched firmware](/firmware) (`stub 37` or later) and the [App Loader](/firmware) with `Api::diag` and `Api::gps`.
+- The [patched firmware](/firmware) (with wp2-vis and log/debug bridge patch applied) and the [App Loader](/firmware) with `Api::diag` and `Api::gps`.
 - Optional: [`cmf-watch-log-bridge`](https://github.com/ztype764/cmf-watch-log-bridge) (`uv run log-bridge watch`) on a paired host over Channel K to decode and save live trace logs.
