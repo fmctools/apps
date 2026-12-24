@@ -1,0 +1,12 @@
+[package]
+name = "log-bridge"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+
+[[bin]]
+name = "log-bridge"
+bench = false

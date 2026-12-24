@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Log Bridge"
+summary = "Live GPS, SNR, and BLE link diagnostics with smooth crown log scrolling"
+version = "0.1.0"
+author = "Ali Umar"
+screenshots = ["shots/live.png", "shots/scrolled.png"]
