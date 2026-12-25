@@ -115,6 +115,9 @@ Most pages need none. After the kit:
 - `settings.say("Checking...")` shows a message while something runs.
 
 [`claude-usage`](../apps/claude-usage/settings.html) uses all of it: a sign-in in steps, and a test of every address.
+[`wallet`](../apps/wallet/settings.html) is a list of things, each stored as one text: a sheet edits one, every change is
+stored at once, so there's no Save under the list, and hidden `<input type="hidden" name="card1">` fields bring them from
+the kit. An error thrown in `settings.run` shows in the open sheet, and its `field` is marked.
 
 ## Something is missing
 

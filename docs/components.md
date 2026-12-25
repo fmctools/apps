@@ -116,7 +116,7 @@ Buttons take `Fill::Accent(accent)` for the main action and `Fill::Grey` for the
 
 A game, a face or a drawing can't show LVGL, so `cmf-look` draws the same things in pixels with the feature `canvas`:
 `canvas::{pill, round, confirm, empty, caption, page_dots}` and the system font's family in `text::{F32, F24}`, with
-soft edges.
+soft edges. `apps/wallet` is built from them: no stock widget draws a barcode.
 
 ## Colors and text
 
