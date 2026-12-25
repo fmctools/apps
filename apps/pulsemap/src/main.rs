@@ -8,7 +8,7 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::map::{
-        action_packet, maneuver_label, sin_cos_256, Effect, Model, ASK, P_HOME, P_WORK,
+        maneuver_label, sin_cos_256, Effect, Model, ASK, HOME_CMD, WORK_CMD,
     };
     use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
     use core::fmt::Write;
@@ -20,8 +20,7 @@ mod device {
     const STALE_MS: u32 = 6000;
 
     const BG_DARK: u16 = 0x0842;
-    const ROAD_MINOR: u16 = 0x2126;
-    const ROAD_MAJOR: u16 = 0x422A;
+    const ROAD_COLOR: u16 = 0x39E9;
     const ROUTE_BLUE: u16 = 0x35FF;
     const ROUTE_PASSED: u16 = 0x528A;
     const GREEN_PILL: u16 = 0x0B88;
@@ -63,7 +62,6 @@ mod device {
         cy: i16,
     ) -> (i16, i16) {
         let (rx, ry) = if heading_up {
-            // Rotate world vector by -course so heading points straight up (-Y on screen)
             (
                 (dx_m * cos_c - dy_m * sin_c) / 256,
                 (dx_m * sin_c + dy_m * cos_c) / 256,
@@ -73,7 +71,7 @@ mod device {
         };
         let sx = cx as i32 + rx / m_per_px;
         let sy = cy as i32 - ry / m_per_px;
-        (sx.clamp(-600, 1000) as i16, sy.clamp(-600, 1000) as i16)
+        (sx.clamp(-1200, 1600) as i16, sy.clamp(-1200, 1600) as i16)
     }
 
     fn draw_seg(api: &Api, x0: i16, y0: i16, x1: i16, y1: i16, thick: u16, color: u16) {
@@ -82,20 +80,21 @@ mod device {
         if (x0 < 0 && x1 < 0) || (x0 >= w && x1 >= w) || (y0 < 0 && y1 < 0) || (y0 >= h && y1 >= h) {
             return;
         }
+        let step_px = (thick.max(2) / 2).max(1) as i16;
         let dx = (x1 - x0).abs();
         let dy = (y1 - y0).abs();
-        let steps = (dx.max(dy) / (thick.max(2) as i16)).clamp(1, 24);
+        let steps = (dx.max(dy) / step_px).max(1) as i32;
         let half = (thick / 2) as i16;
         for i in 0..=steps {
-            let x = x0 + ((x1 - x0) as i32 * i as i32 / steps as i32) as i16;
-            let y = y0 + ((y1 - y0) as i32 * i as i32 / steps as i32) as i16;
+            let x = x0 + ((x1 - x0) as i32 * i / steps) as i16;
+            let y = y0 + ((y1 - y0) as i32 * i / steps) as i16;
             if x >= -half && x < w && y >= -half && y < h {
                 api.rect(x - half, y - half, thick, thick, color);
             }
         }
     }
 
-    fn draw_idle(api: &Api, m: &Model, live: bool) {
+    fn draw_idle(api: &Api, live: bool) {
         let w = api.width;
         let h = api.height;
         let cx = (w / 2) as i16;
@@ -105,14 +104,10 @@ mod device {
         api.text(cx - 56, cy - 82, "PulseMap", ROUTE_BLUE);
         if live {
             api.text(cx - 88, cy - 42, "Ready for route", WHITE);
-            if m.place_flags & P_HOME != 0 {
-                api.rect(cx - 104, cy + 4, 96, 46, GREEN_PILL);
-                api.text(cx - 82, cy + 16, "Home", WHITE);
-            }
-            if m.place_flags & P_WORK != 0 {
-                api.rect(cx + 8, cy + 4, 96, 46, BLUE_PILL);
-                api.text(cx + 32, cy + 16, "Work", WHITE);
-            }
+            api.rect(cx - 104, cy + 4, 96, 46, GREEN_PILL);
+            api.text(cx - 82, cy + 16, "Home", WHITE);
+            api.rect(cx + 8, cy + 4, 96, 46, BLUE_PILL);
+            api.text(cx + 32, cy + 16, "Work", WHITE);
             api.text(cx - 102, cy + 78, "Start nav in Vela", GREY);
         } else {
             api.text(cx - 96, cy - 16, "Waiting for Vela", WHITE);
@@ -132,19 +127,18 @@ mod device {
 
         api.rect(0, 0, w, h, BG_DARK);
 
-        // Nearby streets from G/H/J (rotated in Heading-Up mode)
+        // Nearby streets from N/G/O (matches Vela Android / v-maps)
+        let rscale = m.roads_scale.max(1) as i32;
         for li in 0..m.road_line_count {
             let line = m.road_lines[li];
-            let color = if line.major { ROAD_MAJOR } else { ROAD_MINOR };
-            let thick = if line.major { 4 } else { 2 };
             let start = line.start as usize;
             let end = start + line.len as usize;
             for pi in start..end.saturating_sub(1) {
                 let p0 = m.road_pts[pi];
                 let p1 = m.road_pts[pi + 1];
                 let (x0, y0) = project(
-                    m.roads_ox + p0.x as i32 - s.x,
-                    m.roads_oy + p0.y as i32 - s.y,
+                    m.roads_ox + p0.x as i32 * rscale - s.x,
+                    m.roads_oy + p0.y as i32 * rscale - s.y,
                     mpp,
                     sin_c,
                     cos_c,
@@ -153,8 +147,8 @@ mod device {
                     cy,
                 );
                 let (x1, y1) = project(
-                    m.roads_ox + p1.x as i32 - s.x,
-                    m.roads_oy + p1.y as i32 - s.y,
+                    m.roads_ox + p1.x as i32 * rscale - s.x,
+                    m.roads_oy + p1.y as i32 * rscale - s.y,
                     mpp,
                     sin_c,
                     cos_c,
@@ -162,11 +156,11 @@ mod device {
                     cx,
                     cy,
                 );
-                draw_seg(api, x0, y0, x1, y1, thick, color);
+                draw_seg(api, x0, y0, x1, y1, 3, ROAD_COLOR);
             }
         }
 
-        // Route polyline from B/R/E
+        // Active route polyline (up to 512 pts from B/R/E)
         let scale = m.route_scale.max(1) as i32;
         let prog = (s.progress as usize).min(m.route_len);
         for i in 0..m.route_len.saturating_sub(1) {
@@ -196,15 +190,18 @@ mod device {
             draw_seg(api, x0, y0, x1, y1, 6, col);
         }
 
-        // Position puck (with heading tip in North-Up mode)
+        // Position puck: straight up in Heading-Up, rotated by +course in North-Up
         api.rect(cx - 11, cy - 11, 22, 22, WHITE);
         api.rect(cx - 7, cy - 7, 14, 14, ROUTE_BLUE);
-        let (hx, hy) = project(0, mpp * 18, mpp, sin_c, cos_c, m.heading_up, cx, cy);
-        if m.heading_up {
-            api.rect(cx - 4, cy - 22, 8, 8, WHITE);
+        let (tx, ty) = if m.heading_up {
+            (cx, cy - 18)
         } else {
-            api.rect(hx - 4, hy - 4, 8, 8, WHITE);
-        }
+            (
+                cx + ((sin_c * 18) / 256) as i16,
+                cy - ((cos_c * 18) / 256) as i16,
+            )
+        };
+        api.rect(tx - 4, ty - 4, 8, 8, WHITE);
 
         // Top Galaxy Watch-style turn banner
         let banner_col = if s.arrived() {
@@ -255,6 +252,14 @@ mod device {
         api.show();
     }
 
+    fn redraw(api: &Api, m: &Model, live: bool) {
+        if live && m.has_state && m.state.active() {
+            draw_nav(api, m);
+        } else {
+            draw_idle(api, live);
+        }
+    }
+
     fn main(api: &'static Api) -> i32 {
         let mut m = Model::new();
         let mut heard: Option<u32> = None;
@@ -263,7 +268,7 @@ mod device {
         let mut want = true;
         let mut buf = [0u8; MSG_MAX];
 
-        draw_idle(api, &m, false);
+        draw_idle(api, false);
 
         loop {
             let now = api.now();
@@ -271,10 +276,10 @@ mod device {
                 if let Some(h) = heard {
                     if now.wrapping_sub(h) > STALE_MS {
                         live = false;
-                        m.reset_seq();
+                        m.on_disconnect();
                         asked = None;
                         want = true;
-                        draw_idle(api, &m, false);
+                        draw_idle(api, false);
                     }
                 }
             }
@@ -299,11 +304,7 @@ mod device {
                     want = !m.synced;
                 }
                 if dirty {
-                    if m.has_state && m.state.active() {
-                        draw_nav(api, &m);
-                    } else {
-                        draw_idle(api, &m, live);
-                    }
+                    redraw(api, &m, live);
                 }
                 continue;
             };
@@ -313,24 +314,27 @@ mod device {
                 BUTTON => return 0,
                 CROWN if ev.delta != 0 => {
                     m.adjust_zoom(-ev.delta.signum() as i32);
-                    dirty = true;
+                    if live && m.has_state && m.state.active() {
+                        dirty = true;
+                    }
                 }
                 TOUCH_DOWN => {
-                    if m.has_state && m.state.active() {
+                    if live && m.has_state && m.state.active() {
                         m.heading_up = !m.heading_up;
                         dirty = true;
                     } else if live {
                         let cx = (api.width / 2) as i16;
-                        if ev.x < cx && (m.place_flags & P_HOME != 0) {
-                            let _ = api.send(&action_packet(P_HOME));
-                        } else if ev.x >= cx && (m.place_flags & P_WORK != 0) {
-                            let _ = api.send(&action_packet(P_WORK));
+                        if ev.x < cx {
+                            let _ = api.send(&HOME_CMD);
+                        } else {
+                            let _ = api.send(&WORK_CMD);
                         }
                     }
                 }
                 PAUSE => {}
                 RESUME => {
-                    m.reset_seq();
+                    live = false;
+                    m.on_disconnect();
                     asked = None;
                     want = true;
                     dirty = true;
@@ -353,11 +357,7 @@ mod device {
             }
 
             if dirty {
-                if m.has_state && m.state.active() {
-                    draw_nav(api, &m);
-                } else {
-                    draw_idle(api, &m, live);
-                }
+                redraw(api, &m, live);
             }
         }
     }
