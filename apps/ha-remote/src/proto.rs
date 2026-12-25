@@ -442,6 +442,17 @@ impl Model {
         Some([b'H', b'1', TOGGLE, seq, i as u8, v])
     }
 
+    /// A read after slot `i`'s command came back: the command is over, whatever state the read showed.
+    pub fn settle(&mut self, i: usize) {
+        if self.pending == Some(i as u8) {
+            self.pending = None;
+            self.pending_target = None;
+            self.pending_value = None;
+            self.pending_seq = None;
+            self.error = None;
+        }
+    }
+
     /// A send failed or a command was rejected: drop every trace of it and show the code.
     pub fn cancel_pending(&mut self, code: u8) {
         self.pending = None;

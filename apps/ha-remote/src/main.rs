@@ -92,7 +92,7 @@ mod device {
                     }
                     core::str::from_utf8(&val[..k]).unwrap_or("")
                 }
-                _ => "Label entities watch",
+                _ => "Pick controls on phone",
             }
         };
         api.widget("Home Assistant", value)
