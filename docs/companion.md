@@ -55,8 +55,7 @@ has a Settings row that opens it. No file, no row.
 
 **Build it from the components in [settings.md](settings.md)**: they have the companion's look and do the loading, checking
 and saving described here. Examples from before them: [`before-i-go`](../apps/before-i-go/settings.html) (a
-list), [`fall-alert`](../apps/fall-alert/settings.html) (an address and a token),
-[`wallet`](../apps/wallet/settings.html) (several keys). A figOS app's is
+list), [`fall-alert`](../apps/fall-alert/settings.html) (an address and a token). A figOS app's is
 `figos/<id>/settings.html` ([`agenda`](../figos/agenda/settings.html), how many days).
 
 The page reaches the phone only through `fmc`. Every call returns a Promise:
