@@ -112,6 +112,12 @@ Buttons take `Fill::Accent(accent)` for the main action and `Fill::Grey` for the
 - A `CROWN` event while a list is up means that the App Loader took the crown as the app opened. Answer it with
   `b.knob(list)`, as the template does, or the crown won't scroll the first screen.
 
+## In a canvas app
+
+A game, a face or a drawing can't show LVGL, so `cmf-look` draws the same things in pixels with the feature `canvas`:
+`canvas::{pill, round, confirm, empty, caption, page_dots}` and the system font's family in `text::{F32, F24}`, with
+soft edges.
+
 ## Colors and text
 
 - Colors come from the kit: `WHITE`, `GREY` and the accent. The accent is `look::accent(api)`, never a constant.

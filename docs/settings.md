@@ -82,6 +82,9 @@ or when what's stored isn't one of the choices.
 | One that deletes | `<button type="button" id="clear" class="delete">Clear the list</button>` |
 | A fact in a card | `<p id="who">Not signed in.</p>` in place of a `label` |
 | What few people need | `<details><summary>Use a gist instead</summary> … </details>`, around whole sections |
+| Things with fields of their own, such as cards | `<button type="button">Gym <small>QR code</small></button>` in a card, a row each. A tap opens a sheet |
+| The same rows in an order the user drags them into | `<div class="row"><button type="button" class="grip" aria-label="Move Gym"></button><button type="button">…</button></div>`. After a move the list gets a `sort` event; the page reads the new order from its rows |
+| A sheet over the page | `<dialog><form><header><button type="button">Cancel</button><h2 tabindex="-1" autofocus>Edit card</h2><button>Save</button></header><output></output>` sections `</form></dialog>` after the page's form. `showModal()` opens it, Cancel closes it, Save is yours: the form's `onsubmit`. Its fields have no `name`: the page stores them |
 | Rows that come and go | `<div id="steps" hidden> … </div>` around sections and buttons |
 
 The kit writes the messages under Save, or where you put an `<output></output>`: what's wrong, with the field marked, or

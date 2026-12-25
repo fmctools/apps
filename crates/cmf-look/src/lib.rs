@@ -16,6 +16,10 @@
 
 #[cfg(feature = "canvas")]
 pub mod canvas;
+#[cfg(feature = "canvas")]
+mod inter;
+#[cfg(feature = "canvas")]
+pub mod text;
 pub mod dots;
 pub mod glyph;
 mod parts;
