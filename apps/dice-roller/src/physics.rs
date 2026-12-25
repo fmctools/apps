@@ -1,7 +1,7 @@
-//! Физика броска и отскока кости внутри круглого экрана 466x466 + PRNG (xorshift32).
+//! Throw and bounce physics of a die inside the round 466x466 screen + PRNG (xorshift32).
 
 pub const SCREEN_CENTER: i32 = 233;
-/// Эффективный радиус отскока с учётом размера карточки дайса (~48 px от центра дайса).
+/// Effective bounce radius allowing for the size of the die card (~48 px from the die centre).
 pub const BOUNCE_RADIUS: i32 = 172;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -62,7 +62,7 @@ impl DieKind {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct DiceColor {
     pub name: &'static str,
-    /// Цвет в формате RGB565 для LVGL `STYLE` (ABI 1.2)
+    /// Color in RGB565 for the LVGL `STYLE` (ABI 1.2)
     pub rgb565: i32,
 }
 
@@ -108,7 +108,7 @@ impl Rng {
     }
 }
 
-/// Состояние летящей кости в координатах с фиксированной точкой (1/16 пикселя).
+/// State of a flying die in fixed-point coordinates (1/16 pixel).
 pub struct PhysicsBody {
     pub x_fp: i32,
     pub y_fp: i32,
@@ -132,11 +132,11 @@ impl PhysicsBody {
         }
     }
 
-    /// Запуск броска (тап или поворот короны с заданной силой `power` 1..=5).
+    /// Starts a throw (tap or crown turn with the given `power` 1..=5).
     pub fn throw(&mut self, rng: &mut Rng, die: DieKind, power: i32) {
         let p = power.clamp(1, 5);
         let angle_idx = (rng.next_u32() % 8) as usize;
-        // 8 направлений в фиксированной точке (cos, sin) * 16
+        // 8 fixed-point directions (cos, sin) * 16
         const DIRS: [(i32, i32); 8] = [
             (16, 4), (12, 11), (4, 16), (-11, 12),
             (-16, -4), (-12, -11), (-4, -16), (11, -12),
@@ -150,7 +150,7 @@ impl PhysicsBody {
         self.current_face = rng.roll(die);
     }
 
-    /// Один шаг симуляции (~25 мс). Возвращает `true`, если кость ударилась о край круга (нужен виброотклик!).
+    /// One simulation step (~25 ms). Returns `true` if the die hit the edge of the circle (a haptic hit is needed!).
     pub fn step(&mut self, rng: &mut Rng, die: DieKind) -> bool {
         if !self.rolling {
             return false;
@@ -159,7 +159,7 @@ impl PhysicsBody {
         self.x_fp += self.vx_fp;
         self.y_fp += self.vy_fp;
 
-        // Трение (замедление ~92% за тик)
+        // Friction (slowdown ~92% per tick)
         self.vx_fp = (self.vx_fp * 92) / 100;
         self.vy_fp = (self.vy_fp * 92) / 100;
 
@@ -171,12 +171,12 @@ impl PhysicsBody {
         let mut hit_wall = false;
         if dist2 >= max_r2 {
             hit_wall = true;
-            // Отражение от нормали окружности с потерей 20% импульса
+            // Reflect off the circle normal with 20% momentum loss
             let r = isqrt(dist2 as u32).max(1) as i32;
             let nx = (x_px << 8) / r;
             let ny = (y_px << 8) / r;
 
-            // Возвращаем внутрь границы
+            // Pull back inside the boundary
             self.x_fp = ((nx * (BOUNCE_RADIUS - 2)) >> 8) << 4;
             self.y_fp = ((ny * (BOUNCE_RADIUS - 2)) >> 8) << 4;
 

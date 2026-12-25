@@ -1,20 +1,20 @@
-//! Детектор встряхивания по акселерометру (сэмплы в mg, 25 Гц).
+//! Shake detector over the accelerometer (samples in mg, 25 Hz).
 
-/// Порог «толчка» по умолчанию: модуль ускорения, при котором сэмпл считается ударом встряхивания.
-/// В покое около 1000 mg (1 g), обычные жесты и ходьба дают примерно до 1500 mg,
-/// поэтому 2000 mg отсекает бытовую тряску и ловит осознанное встряхивание.
+/// Default "peak" threshold: acceleration magnitude at which a sample counts as a shake impact.
+/// At rest it is about 1000 mg (1 g); ordinary gestures and walking reach about 1500 mg,
+/// so 2000 mg rejects everyday shaking and catches a deliberate shake.
 pub const SHAKE_MG: i32 = 2000;
 
-/// Сколько толчков нужно, чтобы засчитать встряхивание.
+/// How many peaks are needed to count as a shake.
 pub const SHAKE_PEAKS: u8 = 2;
 
-/// Окно, в которое должны уложиться толчки.
+/// Window in which the peaks must fit.
 pub const SHAKE_WINDOW_MS: u32 = 900;
 
-/// Минимальный зазор между толчками: один удар не должен считаться дважды.
+/// Minimum gap between peaks: one impact must not be counted twice.
 pub const SHAKE_MIN_GAP_MS: u32 = 100;
 
-/// Пауза после срабатывания: одно встряхивание — один бросок.
+/// Post-trigger cooldown: one shake gives one roll.
 pub const SHAKE_COOLDOWN_MS: u32 = 1500;
 
 pub struct ShakeDetector {
@@ -51,7 +51,7 @@ impl ShakeDetector {
         now.wrapping_sub(then)
     }
 
-    /// Один сэмпл ускорения. `true` — встряхивание подтверждено, пора бросать.
+    /// One acceleration sample. `true` means the shake is confirmed, time to roll.
     pub fn feed(&mut self, ms: u32, ax: i16, ay: i16, az: i16) -> bool {
         let (x, y, z) = (ax as i64, ay as i64, az as i64);
         let m2 = x * x + y * y + z * z;
@@ -125,7 +125,7 @@ mod tests {
     fn ordinary_wrist_motion_does_not_fire() {
         let mut d = det();
         let mut ms = 0;
-        // 1.5 g — бодрый взмах рукой, но ниже порога
+        // 1.5 g — a brisk arm swing, but below the threshold
         for _ in 0..50 {
             assert!(!d.feed(ms, 1100, 900, 400));
             ms += 40;
@@ -153,7 +153,7 @@ mod tests {
         assert!(!d.feed(80, 0, 0, 1000));
         assert!(!d.feed(200, 0, 0, 1000));
         assert!(d.feed(240, -2200, 0, 0));
-        // кулдаун: следующая пара толчков сразу не срабатывает
+        // cooldown: the next pair of peaks does not fire right away
         assert!(!d.feed(400, 2200, 0, 0));
         assert!(!d.feed(560, -2200, 0, 0));
     }
@@ -172,11 +172,11 @@ mod tests {
     fn peaks_too_far_apart_reset() {
         let mut d = det();
         assert!(!d.feed(0, 2100, 0, 0));
-        // запоздалый толчок открывает новое окно, а не складывается с первым
+        // a late peak opens a new window instead of combining with the first
         let second = SHAKE_WINDOW_MS + 200;
         assert!(!d.feed(second, 2100, 0, 0));
         assert!(!d.feed(second + 40, 0, 0, 1000));
-        // и это окно тоже успело истечь
+        // and that window has expired too
         assert!(!d.feed(second + SHAKE_WINDOW_MS + 100, 2100, 0, 0));
     }
 
@@ -196,7 +196,7 @@ mod tests {
         assert!(!d.feed(160, -2300, 0, 0));
         assert!(!d.feed(320, 3100, 0, 0));
         assert!(d.feed(480, -3100, 0, 0));
-        // снизили порог — старая пара больше не считается
+        // lowered the threshold — the old pair no longer counts
         let mut d = ShakeDetector::new(3000);
         assert!(!d.feed(0, 2200, 0, 0));
         d.set_threshold_mg(1800);

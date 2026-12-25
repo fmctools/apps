@@ -1,4 +1,4 @@
-//! Настройки способов броска и порога встряхивания.
+//! Roll-method and shake-threshold settings.
 
 pub const MIN_THRESHOLD_MG: i32 = 1500;
 pub const MAX_THRESHOLD_MG: i32 = 3500;
@@ -40,7 +40,7 @@ impl Settings {
         self.threshold_mg = Self::clamp_threshold(mg);
     }
 
-    /// `steps > 0` — поднять порог, `steps < 0` — опустить; значение зажимается в границы.
+    /// `steps > 0` raises the threshold, `steps < 0` lowers it; the value is clamped to the limits.
     pub fn adjust_threshold(&mut self, steps: i32) {
         self.set_threshold(self.threshold_mg + steps * THRESHOLD_STEP_MG);
     }

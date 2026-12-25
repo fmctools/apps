@@ -45,13 +45,13 @@ const CRIT: u16 = 0x07E0;
 const FAIL: u16 = 0xF800;
 const RESULT_TOP: i16 = 254;
 
-// Прокрутка цифр: старт частый, к концу интервал растёт — колесо «останавливается».
-// Полутакт: вспышка вибро на смене цифр, затем пауза; интервал растёт на каждом шаге.
+// Digit scroll: starts fast, the interval grows towards the end — the wheel "slows down".
+// Half-step: a vibration pulse on each digit change, then a pause; the interval grows on every step.
 const ROLL_STEPS: u16 = 12;
 const ROLL_HALF_FIRST: u16 = 16;
 const ROLL_HALF_MAX: u16 = 130;
 
-/// Период сэмплов акселерометра из `Api::motion()`: 25 Гц.
+/// Sample period of the accelerometer in `Api::motion()`: 25 Hz.
 const MOTION_SAMPLE_MS: u32 = 40;
 
 fn darken(c: u16) -> u16 {
@@ -356,7 +356,7 @@ fn chip_at(x: i16, y: i16) -> i32 {
     chip
 }
 
-// ---- Экран настроек ----
+// ---- Settings screen ----
 const SROW_X: i16 = 83;
 const SROW_W: i16 = 300;
 const SROW_H: i16 = 42;
@@ -579,7 +579,7 @@ fn app_main(api: &cmf_wp2_app::Api) -> i32 {
                 }
                 if rolling && !setup {
                     if !roll_pulse {
-                        // пауза между вспышками: тишина, чтобы к концу вибро шло отдельными толчками
+                        // pause between pulses: silence, so the vibration at the end comes as separate ticks
                         let _ = api.vibrate(0, 0);
                         roll_pulse = true;
                     } else if roll_step < ROLL_STEPS {
@@ -592,11 +592,9 @@ fn app_main(api: &cmf_wp2_app::Api) -> i32 {
                         sum = total;
                         shake = if roll_step % 2 == 0 { 4 } else { -4 };
                         draw_result(api, &pool[..len], &results[..len], sum, true, shake, hints);
-                        // вибро в такт смене цифр: к концу реже и мягче
-                        // вибро в такт смене цифр: к концу тише и ниже
-                        // отдача как у стартового толчка: сила не затухает, меняется только ритм
+                        // feedback like the start pulse: strength does not fade, only the rhythm changes
                         let _ = api.vibrate(320, 90);
-                        // интервал между цифрами растёт, но не больше ROLL_HALF_MAX
+                        // interval between digits grows, but not above ROLL_HALF_MAX
                         roll_half = ((roll_half as u32 * 125 / 100).min(ROLL_HALF_MAX as u32)) as u16;
                         roll_pulse = false;
                     } else {

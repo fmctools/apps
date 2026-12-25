@@ -1,4 +1,4 @@
 name = "Dice Roller"
-summary = "Тап, корона или встряхивание бросают D4–D100; долгий тап открывает настройки"
+summary = "Tap, crown or shake roll D4–D100; hold anywhere to open settings"
 version = "0.1.5"
 author = "MultiTool"
