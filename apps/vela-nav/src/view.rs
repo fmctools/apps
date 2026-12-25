@@ -11,7 +11,9 @@ use crate::font::{Font, poly};
 use crate::fonts::{L, S, XL};
 use crate::proto::{Model, man};
 use crate::sign::{Sign, head};
-use cmf_wp2_ui::draw::{arc, disc, line, ring, stroke};
+use crate::map::{self, Fade, Lens, SUB};
+use crate::screen::{Run, Screen, Tape};
+use cmf_wp2_ui::draw::{disc, ring};
 use cmf_wp2_ui::motion::{Q14, cos, isqrt, sin};
 use cmf_wp2_ui::text::fitted;
 use cmf_wp2_ui::{C, CHAR, Rgb, SIZE, Surface, geom};
@@ -37,175 +39,6 @@ const ARC_HALF: u32 = 8192; // 45°
 /// Map scales the crown steps through, in metres per pixel.
 pub const ZOOMS: [i32; 6] = [1, 2, 3, 5, 8, 13];
 pub const ZOOM_DEFAULT: usize = 2;
-
-/// How far each part of the screen is from the route ahead: cells of `CELL` px, each a distance in half cells.
-/// Rebuilt each frame; 3.5 KB, so it lives in a static on the watch.
-pub struct Fade {
-    d: [u8; GRID * GRID],
-}
-const CELL: i32 = 8;
-const GRID: usize = (SIZE as usize).div_ceil(CELL as usize);
-/// Streets are at full strength up to this far from the route, and gone from the second.
-const FADE_PX: (i32, i32) = (24, 160);
-const SHADES: usize = 16;
-
-impl Fade {
-    pub const fn new() -> Fade {
-        Fade { d: [255; GRID * GRID] }
-    }
-
-    fn seed(&mut self, x: i32, y: i32) {
-        if (0..SIZE).contains(&x) && (0..SIZE).contains(&y) {
-            self.d[(y / CELL) as usize * GRID + (x / CELL) as usize] = 0;
-        }
-    }
-
-    /// The shade (0 none .. SHADES-1 full) of a street at (x, y).
-    fn shade(&self, x: i32, y: i32) -> usize {
-        if !(0..SIZE).contains(&x) || !(0..SIZE).contains(&y) {
-            return 0;
-        }
-        let px = self.d[(y / CELL) as usize * GRID + (x / CELL) as usize] as i32 * (CELL / 2);
-        let (near, far) = FADE_PX;
-        if px <= near {
-            SHADES - 1
-        } else if px >= far {
-            0
-        } else {
-            ((far - px) * (SHADES as i32 - 1) / (far - near)) as usize
-        }
-    }
-
-    /// Seeds the car and the route ahead, then spreads: a two-pass chamfer distance, 2 a cell straight and 3
-    /// diagonally.
-    fn build(&mut self, m: &Model, at: Pose, mpp: i32) {
-        self.d.fill(255);
-        self.seed(CAR.0, CAR.1);
-        let st = &m.state;
-        if m.route_len >= 2 {
-            let from = (st.progress as usize).clamp(1, m.route_len) - 1;
-            let mut prev: Option<(i32, i32)> = None;
-            for i in from..m.route_len {
-                let p = project(m.route[i], at.pos(), at.course, mpp);
-                if let Some(q) = prev
-                    && let Some((a, b)) = clip(q, p, 0, SIZE - 1)
-                {
-                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                    let steps = dx.abs().max(dy.abs()) / (CELL / 2) + 1;
-                    for k in 0..=steps {
-                        self.seed(a.0 + dx * k / steps, a.1 + dy * k / steps);
-                    }
-                }
-                prev = Some(p);
-            }
-        }
-        let g = GRID;
-        let d = &mut self.d;
-        let relax = |v: &mut u8, n: u8, cost: u8| *v = (*v).min(n.saturating_add(cost));
-        for y in 0..g {
-            for x in 0..g {
-                let mut v = d[y * g + x];
-                if x > 0 {
-                    relax(&mut v, d[y * g + x - 1], 2);
-                }
-                if y > 0 {
-                    relax(&mut v, d[(y - 1) * g + x], 2);
-                    if x > 0 {
-                        relax(&mut v, d[(y - 1) * g + x - 1], 3);
-                    }
-                    if x + 1 < g {
-                        relax(&mut v, d[(y - 1) * g + x + 1], 3);
-                    }
-                }
-                d[y * g + x] = v;
-            }
-        }
-        for y in (0..g).rev() {
-            for x in (0..g).rev() {
-                let mut v = d[y * g + x];
-                if x + 1 < g {
-                    relax(&mut v, d[y * g + x + 1], 2);
-                }
-                if y + 1 < g {
-                    relax(&mut v, d[(y + 1) * g + x], 2);
-                    if x > 0 {
-                        relax(&mut v, d[(y + 1) * g + x - 1], 3);
-                    }
-                    if x + 1 < g {
-                        relax(&mut v, d[(y + 1) * g + x + 1], 3);
-                    }
-                }
-                d[y * g + x] = v;
-            }
-        }
-    }
-}
-
-impl Default for Fade {
-    fn default() -> Self {
-        Fade::new()
-    }
-}
-
-/// The streets around, under the route: minor 3 px, major 5 px, each pixel run shaded by how far it is from the
-/// route.
-fn roads(s: &mut impl Surface, m: &Model, fade: &Fade, at: Pose, mpp: i32) {
-    let r = m.roads();
-    let ramp = |c: Rgb| {
-        let mut out = [BLACK; SHADES];
-        for (i, v) in out.iter_mut().enumerate() {
-            *v = BLACK.mix(c, i as i32 * cmf_wp2_ui::ONE / (SHADES as i32 - 1));
-        }
-        out
-    };
-    let (minor, major) = (ramp(ROAD_MINOR), ramp(ROAD_MAJOR));
-    for l in &r.lines[..r.n_lines] {
-        let (colours, w) = if l.major { (&major, 5) } else { (&minor, 3) };
-        let mut prev: Option<(i32, i32)> = None;
-        for p in r.line(l) {
-            let p = project(p, at.pos(), at.course, mpp);
-            if let Some(q) = prev
-                && let Some((a, b)) = clip(q, p, -w, SIZE + w)
-            {
-                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                let len = isqrt(256 * (dx * dx + dy * dy));
-                if len > 0 {
-                    let (ux, uy) = (dx * Q14 * 16 / len, dy * Q14 * 16 / len);
-                    let q2 = (Q14 as i64) * (Q14 as i64);
-                    // `along` is the distance from `a` in Q14 px
-                    let shade = |along: i32| {
-                        let x = a.0 + (ux as i64 * along as i64 / q2) as i32;
-                        let y = a.1 + (uy as i64 * along as i64 / q2) as i32;
-                        colours[fade.shade(x, y)]
-                    };
-                    // only the stretches that are not faded out: a black stroke on black is wasted rects
-                    let total = (len + 8) / 16;
-                    let lit = |k: i32| {
-                        let k = k.min(total);
-                        fade.shade(
-                            a.0 + ((ux as i64 * k as i64) >> 14) as i32,
-                            a.1 + ((uy as i64 * k as i64) >> 14) as i32,
-                        ) > 0
-                    };
-                    let step = CELL / 2;
-                    let mut k = 0;
-                    while k <= total {
-                        if !lit(k) {
-                            k += step;
-                            continue;
-                        }
-                        let start = (k - step).max(0);
-                        while k <= total && lit(k) {
-                            k += step;
-                        }
-                        stroke(s, a.0, a.1, ux, uy, start, k.min(total), w, 0, shade, BLACK);
-                    }
-                }
-            }
-            prev = Some(p);
-        }
-    }
-}
 
 /// Text over the map: a black outline, then the text. Returns the pen position after it.
 fn ink(f: &Font, s: &mut impl Surface, x: i32, y: i32, t: &str, c: Rgb) -> i32 {
@@ -248,7 +81,7 @@ impl Glide {
             return;
         }
         let gap = self.last.map_or(0, |t| now.wrapping_sub(t)).clamp(300, 1500);
-        let jump = (to.x - self.to.x).abs().max((to.y - self.to.y).abs()) > SNAP_M;
+        let jump = (to.x - self.to.x).abs().max((to.y - self.to.y).abs()) > SNAP_M * 16;
         self.from = if self.last.is_none() || jump { to } else { self.at(now) };
         (self.to, self.t0, self.dur, self.last) = (to, now, gap, Some(now));
     }
@@ -363,7 +196,7 @@ fn launcher_note(m: &Model) -> ((&'static str, Option<&'static str>), bool) {
     }
 }
 
-/// The car's position (metres, the route's frame) and heading (1/65536 turns clockwise from north).
+/// The car's position (sixteenths of a metre, the route's frame) and heading (1/65536 turns clockwise from north).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pose {
     pub x: i32,
@@ -373,11 +206,7 @@ pub struct Pose {
 
 impl Pose {
     pub fn of(st: &crate::proto::State) -> Pose {
-        Pose { x: st.x, y: st.y, course: st.course }
-    }
-
-    fn pos(self) -> [i32; 2] {
-        [self.x, self.y]
+        Pose { x: st.x.saturating_mul(16), y: st.y.saturating_mul(16), course: st.course }
     }
 
     /// `k` (0..=ONE) of the way from `self` to `to`, turning the short way round.
@@ -389,12 +218,12 @@ impl Pose {
         Pose { x: lerp(self.x, to.x), y: lerp(self.y, to.y), course }
     }
 
-    /// The largest change between the two on screen at `mpp` metres a pixel, in pixels (turning counts as the
-    /// move of a point at the screen's edge).
-    pub fn moved_px(self, to: Pose, mpp: i32) -> i32 {
+    /// The largest change between the two on screen at `mpp` metres a pixel, in sixteenths of a pixel (turning counts
+    /// as the move of a point at the screen's edge).
+    pub fn moved(self, to: Pose, mpp: i32) -> i32 {
         let d = ((to.x - self.x).abs().max((to.y - self.y).abs()) / mpp.max(1)) as i64;
         let turn = (to.course.wrapping_sub(self.course) as i16 as i64).abs();
-        d.max(turn * C as i64 * 6 / 65536) as i32
+        d.max(turn * (C * SUB) as i64 * 6 / 65536) as i32
     }
 }
 
@@ -486,17 +315,6 @@ pub fn arrival(clock: (u8, u8), s: u32, h24: bool) -> Buf {
     b
 }
 
-/// A route point in metres → screen pixels, heading up around `CAR`. Far points are clamped (they only feed the
-/// clipper).
-pub fn project(p: [i32; 2], car: [i32; 2], course: u16, mpp: i32) -> (i32, i32) {
-    let (dx, dy) = (p[0] as i64 - car[0] as i64, p[1] as i64 - car[1] as i64);
-    let (s, c) = (sin(course) as i64, cos(course) as i64);
-    let right = (dx * c - dy * s) / (Q14 as i64 * mpp as i64);
-    let ahead = (dx * s + dy * c) / (Q14 as i64 * mpp as i64);
-    const LIM: i64 = 1 << 20;
-    ((CAR.0 as i64 + right.clamp(-LIM, LIM)) as i32, (CAR.1 as i64 - ahead.clamp(-LIM, LIM)) as i32)
-}
-
 /// Cohen–Sutherland: the part of a segment inside `[lo, hi]²`, or `None`.
 pub fn clip(mut a: (i32, i32), mut b: (i32, i32), lo: i32, hi: i32) -> Option<((i32, i32), (i32, i32))> {
     let code =
@@ -528,30 +346,6 @@ pub fn clip(mut a: (i32, i32), mut b: (i32, i32), lo: i32, hi: i32) -> Option<((
         }
     }
     None
-}
-
-#[allow(clippy::too_many_arguments)]
-fn polyline(s: &mut impl Surface, m: &Model, from: usize, to: usize, w: i32, c: Rgb, at: Pose, mpp: i32) {
-    let (car, course) = (at.pos(), at.course);
-    let mut prev: Option<(i32, i32)> = None;
-    for i in from..to {
-        let p = project(m.route[i], car, course, mpp);
-        if let Some(q) = prev
-            && let Some((a, b)) = clip(q, p, -w, SIZE + w)
-        {
-            line(s, a.0, a.1, b.0, b.1, w, c, BLACK);
-        }
-        prev = Some(p);
-    }
-    // Round every joint in a second pass: a segment's soft end would otherwise darken the one before it, and
-    // the bends would have notches. The disc's soft edge is painted solid (bg = c), so a radius one short of
-    // the line's half width fills it to the line's own soft edge without a bump.
-    for i in from + 1..to.saturating_sub(1) {
-        let p = project(m.route[i], car, course, mpp);
-        if geom::inside(p.0, p.1) {
-            disc(s, p.0, p.1, w / 2 - 1, c, c);
-        }
-    }
 }
 
 /// Direction `a` (turns, clockwise from up) as a screen vector of length `r`.
@@ -633,11 +427,12 @@ pub fn icon(s: &mut impl Surface, code: u8, cx: i32, cy: i32, r: i32, c: Rgb) {
     g.draw(s, cx - r - m, cy - r - m, cx + r + m, cy + r + m, c.rgb565(), 0);
 }
 
-/// The car: a chevron pointing up, lit on its left face, with a black rim so it reads over the white route.
+/// The car: a chevron pointing up, lit on its left face, with a black rim so it reads over the white route. It lies
+/// mostly behind the car's position, over road already driven, so the turn just ahead stays in sight.
 fn car(s: &mut impl Surface, fix: bool) {
     let (x, y) = CAR;
-    let shape = |k: i32| [(x, y - 24 - k), (x + 18 + k, y + 18 + k), (x, y + 8 + k / 2), (x - 18 - k, y + 18 + k)];
-    poly(s, &shape(5), 0, |_| 0);
+    let shape = |k: i32| [(x, y - 10 - k), (x + 13 + k, y + 18 + k), (x, y + 11 + k / 2), (x - 13 - k, y + 18 + k)];
+    poly(s, &shape(3), 0, |_| 0);
     let (lit, dark) = if fix { (WHITE.rgb565(), SHADE.rgb565()) } else { (GREY.rgb565(), TRACK.rgb565()) };
     poly(s, &shape(0), 0, |px| if px < x { lit } else { dark });
 }
@@ -675,15 +470,10 @@ fn message(s: &mut impl Surface, title: &str, sub: &str) {
     small(s, C + 38, sub, GREY);
 }
 
-/// The top: the time now, small; the time left, big, with the distance left and the arrival; the road.
-fn header(s: &mut impl Surface, m: &Model, clock: Option<(u8, u8)>) {
+/// What the line at the top says: the time left, the distance left, and the arrival when the watch knows the time.
+fn left(m: &Model, clock: Option<(u8, u8)>) -> (Buf, Buf, Option<Buf>) {
     let st = &m.state;
     let rem = st.remaining_s as u32;
-    if let Some(c) = clock {
-        let now = arrival(c, 0, st.clock24());
-        ink(&S, s, C - S.width(now.as_str()) / 2, 38, now.as_str(), GREY);
-    }
-    // "5 min" / "1 h 05" big, its numbers white and its units grey
     let far = st.remaining_s == crate::proto::CLAMPED;
     let left = at_least(duration(rem), far);
     let mut rest = Buf::new();
@@ -691,6 +481,12 @@ fn header(s: &mut impl Surface, m: &Model, clock: Option<(u8, u8)>) {
     let _ = write!(rest, " · {}", at_least(dist, st.remaining_10m == crate::proto::CLAMPED).as_str());
     // past the field's range the arrival time would be a guess
     let eta = clock.filter(|_| !far).map(|c| arrival(c, rem, st.clock24()));
+    (left, rest, eta)
+}
+
+/// "5 min" / "1 h 05" big, its numbers white and its units grey; the distance and the arrival beside it.
+fn header(s: &mut impl Surface, m: &Model, clock: Option<(u8, u8)>) {
+    let (left, rest, eta) = left(m, clock);
     let y = 88;
     let max = room(&L, y, 4);
     let mut w = L.width(left.as_str()) + S.width(rest.as_str());
@@ -712,7 +508,6 @@ fn header(s: &mut impl Surface, m: &Model, clock: Option<(u8, u8)>) {
         x = ink(&S, s, x, y, " · ", GREY);
         ink(&S, s, x, y, e.as_str(), WHITE);
     }
-    small(s, 120, m.text(), WHITE);
 }
 
 /// The share of the route behind the car, 0..=ONE, from the road distance left and the route line's length.
@@ -725,15 +520,37 @@ pub fn done(m: &Model) -> i32 {
     ((total - left) * cmf_wp2_ui::ONE as i64 / total) as i32
 }
 
+/// The arc along the bottom, `k` (0..=ONE) of it filled from its left end.
 fn progress(s: &mut impl Surface, k: i32) {
     let (r0, r1) = ARC_R;
     let span = 2 * ARC_HALF;
-    let right = (0x4000 - ARC_HALF) as u16;
-    arc(s, C, C, r0, r1, right, span, TRACK, None, BLACK);
-    // filled from the left end, which is the start of the arc's span when going anticlockwise
     let fill = span * k.clamp(0, cmf_wp2_ui::ONE) as u32 / cmf_wp2_ui::ONE as u32;
-    if fill > 0 {
-        arc(s, C, C, r0, r1, (0x4000 + ARC_HALF - fill) as u16, fill, WHITE, None, BLACK);
+    // the direction the fill has come to: what is clockwise of it (towards the left end) is filled
+    let at = (0x4000 + ARC_HALF - fill) as u16;
+    let (ux, uy) = (cos(at), sin(at));
+    // only the rows and columns the arc is in: a quarter of the ring, whose ends lie on the diagonals
+    for y in r0 * 7 / 10..=r1 {
+        let mut run: Option<(i32, u16)> = None;
+        for x in -y..=y + 1 {
+            // how much of the pixel the ring covers, in sixteenths, from the distance to the centre
+            let d2 = x * x + y * y;
+            let c = if x > y || d2 < (r0 - 1) * (r0 - 1) || d2 > (r1 + 1) * (r1 + 1) {
+                0
+            } else {
+                let d = isqrt(d2 << 8);
+                let cover = (d - r0 * 16).min(r1 * 16 - d) + 8;
+                let lit = ((ux * y - uy * x + Q14 / 2) >> 4).clamp(0, cmf_wp2_ui::ONE);
+                BLACK.mix(TRACK.mix(WHITE, if fill > 0 { lit } else { 0 }), cover.clamp(0, 16) * 64).rgb565()
+            };
+            if run.is_none_or(|r| r.1 != c) {
+                if let Some((from, c)) = run
+                    && c != 0
+                {
+                    s.rect(C + from, C + y, x - from, 1, c);
+                }
+                run = Some((x, c));
+            }
+        }
     }
     let rm = (r0 + r1) / 2;
     let end = |a: u32| {
@@ -747,31 +564,145 @@ fn progress(s: &mut impl Surface, k: i32) {
     disc(s, rgt.0, rgt.1, (r1 - r0) / 2, if fill >= span { WHITE } else { TRACK }, BLACK);
 }
 
-/// The next turn, big at the bottom: arrow, distance, unit; the one after it small when it comes quickly.
-fn turn(s: &mut impl Surface, m: &Model) {
+/// The baseline of the distance to the next turn.
+const TURN_Y: i32 = 378;
+const TURN_ICON_W: i32 = 72;
+
+/// The distance to the next turn, and where the arrow with it starts and it ends: the two are centred together.
+fn turn_line(m: &Model) -> (Buf, i32, i32) {
     let st = &m.state;
-    let y = 378; // baseline of the distance
-    if st.maneuver == man::OFF_ROUTE {
-        icon(s, man::OFF_ROUTE, C - 96, y - 28, 30, ACCENT);
-        ink(&L, s, C - 50, y - 26, "Off route", ACCENT);
-        ink(&S, s, C - 50, y + 8, "Rerouting…", GREY);
-        return;
-    }
     let d = at_least(distance(st.dist_m as u32, st.imperial()), st.dist_m == crate::proto::CLAMPED);
     let (num, unit) = d.as_str().split_once(' ').unwrap_or((d.as_str(), ""));
-    let (iw, gap, ugap) = (72, 22, 8);
-    let w = iw + gap + XL.width(num) + ugap + L.width(unit);
-    let x = C - w / 2;
-    icon(s, st.maneuver, x + iw / 2, y - XL.cap / 2, 34, WHITE);
-    let after = ink(&XL, s, x + iw + gap, y, num, WHITE);
-    let end = ink(&L, s, after + ugap, y, unit, GREY);
-    if st.after != man::NONE && st.after_m <= 300 {
-        icon(s, st.after, end + 26, y - L.cap - 30, 13, GREY);
+    let w = TURN_ICON_W + 22 + XL.width(num) + 8 + L.width(unit);
+    (d, C - w / 2, C - w / 2 + w)
+}
+
+/// The next turn's arrow, big at the bottom; the one after it small when it comes quickly.
+fn turn_icons(s: &mut impl Surface, m: &Model) {
+    let st = &m.state;
+    if st.maneuver == man::OFF_ROUTE {
+        return icon(s, man::OFF_ROUTE, C - 96, TURN_Y - 28, 30, ACCENT);
+    }
+    let (_, x, end) = turn_line(m);
+    icon(s, st.maneuver, x + TURN_ICON_W / 2, TURN_Y - XL.cap / 2, 34, WHITE);
+    if soon_after(m) {
+        icon(s, st.after, end + 26, TURN_Y - L.cap - 30, 13, GREY);
     }
 }
 
-/// The whole screen.
-pub fn draw(s: &mut impl Surface, m: &Model, ctx: &Ctx, fade: &mut Fade) {
+fn soon_after(m: &Model) -> bool {
+    m.state.after != man::NONE && m.state.after_m <= 300
+}
+
+/// The distance to the next turn and its unit, beside the arrow.
+fn turn(s: &mut impl Surface, m: &Model) {
+    if m.state.maneuver == man::OFF_ROUTE {
+        ink(&L, s, C - 50, TURN_Y - 26, "Off route", ACCENT);
+        ink(&S, s, C - 50, TURN_Y + 8, "Rerouting…", GREY);
+        return;
+    }
+    let (d, x, _) = turn_line(m);
+    let (num, unit) = d.as_str().split_once(' ').unwrap_or((d.as_str(), ""));
+    let after = ink(&XL, s, x + TURN_ICON_W + 22, TURN_Y, num, WHITE);
+    ink(&L, s, after + 8, TURN_Y, unit, GREY);
+}
+
+/// What lies over the map, in drawing order. Each piece is recorded on the tape when what it shows changes, and played
+/// back every frame: drawing it takes far longer than its pixels.
+const PIECES: usize = 8;
+
+/// What piece `i` shows, as a hash that is never 0.
+fn piece_key(i: usize, m: &Model, clock: Option<(u8, u8)>) -> u32 {
+    let st = &m.state;
+    let mut h = 0x811c_9dc5u32;
+    let mut add = |b: &[u8]| b.iter().for_each(|&b| h = (h ^ b as u32).wrapping_mul(0x0100_0193));
+    match i {
+        0 => add(&[st.fix() as u8]),
+        1 => add(&[st.limit]),
+        2 => clock.iter().for_each(|c| add(&[c.0, c.1, st.clock24() as u8])),
+        3 => {
+            let (left, rest, eta) = left(m, clock);
+            add(left.as_str().as_bytes());
+            add(rest.as_str().as_bytes());
+            eta.iter().for_each(|e| add(e.as_str().as_bytes()));
+        }
+        4 => add(m.text().as_bytes()),
+        5 => {
+            let (_, x, end) = turn_line(m);
+            add(&[st.maneuver, if soon_after(m) { st.after } else { 0 }, x as u8, end as u8]);
+        }
+        6 if st.maneuver == man::OFF_ROUTE => add(b"off"),
+        6 => add(turn_line(m).0.as_str().as_bytes()),
+        _ => add(&done(m).to_le_bytes()),
+    }
+    h.max(1)
+}
+
+fn piece(i: usize, s: &mut Screen, m: &Model, clock: Option<(u8, u8)>) {
+    let st = &m.state;
+    match i {
+        0 => car(s, st.fix()),
+        1 if st.limit > 0 => limit_badge(s, st.limit, 388, 282),
+        1 => {}
+        2 => {
+            if let Some(c) = clock {
+                let now = arrival(c, 0, st.clock24());
+                ink(&S, s, C - S.width(now.as_str()) / 2, 38, now.as_str(), GREY);
+            }
+        }
+        3 => header(s, m, clock),
+        4 => small(s, 120, m.text(), WHITE),
+        5 => turn_icons(s, m),
+        6 => turn(s, m),
+        _ => progress(s, done(m)),
+    }
+}
+
+/// What a drive keeps from frame to frame.
+pub struct Cache {
+    pub fade: Fade,
+    tape: Tape<PIECES>,
+}
+
+/// Runs the tape wants room for, `PIECES` times the largest piece (the test drives' largest is under 3 000).
+pub const TAPE_RUNS: usize = PIECES * 4096;
+
+impl Cache {
+    pub const fn new() -> Cache {
+        Cache { fade: Fade::new(), tape: Tape::new() }
+    }
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Cache::new()
+    }
+}
+
+/// The pieces over the map, from the tape in `runs`; without room for one they are drawn anew. At most one piece is
+/// recorded a frame once all are there, so a second's changes do not land on one frame.
+fn pieces(s: &mut Screen, m: &Model, clock: Option<(u8, u8)>, tape: &mut Tape<PIECES>, runs: &mut [Run]) {
+    let mut recorded = false;
+    for i in 0..PIECES {
+        if runs.is_empty() {
+            piece(i, s, m, clock);
+            continue;
+        }
+        let (key, was) = (piece_key(i, m, clock), tape.key[i]);
+        if key != was && (was == 0 || !recorded) {
+            recorded = true;
+            if !tape.record(runs, i, key, |s| piece(i, s, m, clock)) {
+                tape.key[i] = 0;
+                piece(i, s, m, clock);
+                continue;
+            }
+        }
+        s.play(tape.piece(runs, i));
+    }
+}
+
+/// The whole screen. `runs` is room for the tape; empty, everything is drawn anew.
+pub fn draw(s: &mut Screen, m: &Model, ctx: &Ctx, cache: &mut Cache, runs: &mut [Run]) {
     let st = &m.state;
     if !m.has_state || !ctx.live {
         return message(s, "Vela Nav", if m.has_state { "Phone out of reach" } else { "Waiting for your phone…" });
@@ -786,30 +717,27 @@ pub fn draw(s: &mut impl Surface, m: &Model, ctx: &Ctx, fade: &mut Fade) {
         small(s, 308, m.text(), GREY);
         return;
     }
-    let mpp = ZOOMS[ctx.zoom.min(ZOOMS.len() - 1)];
-    let at = ctx.pose.unwrap_or(Pose::of(st));
-    s.rect(0, 0, SIZE, SIZE, 0);
+    let lens = Lens::new(ctx.pose.unwrap_or(Pose::of(st)), ZOOMS[ctx.zoom.min(ZOOMS.len() - 1)]);
+    s.clear();
     if m.roads().n_lines > 0 {
-        fade.build(m, at, mpp);
-        roads(s, m, fade, at, mpp);
+        cache.fade.build(m, &lens, [ROAD_MINOR, ROAD_MAJOR]);
+        map::roads(s, m, &cache.fade, &lens);
     }
     if m.route_len >= 2 {
-        let p = (st.progress as usize).clamp(1, m.route_len);
-        polyline(s, m, 0, p, 10, PASSED, at, mpp);
-        polyline(s, m, p - 1, m.route_len, 16, WHITE, at, mpp);
-        let end = project(m.route[m.route_len - 1], at.pos(), at.course, mpp);
+        let line = &m.route[..m.route_len];
+        // the line changes from passed to ahead under the car, wherever the glide has it
+        let (next, here) = map::split(line, &lens, st.progress as usize);
+        let on_screen = |p: &[i32; 2]| lens.to(*p);
+        map::route(s, line[..next].iter().map(on_screen).chain([here]), 10, PASSED);
+        map::route(s, core::iter::once(here).chain(line[next..].iter().map(on_screen)), 16, WHITE);
+        let end = lens.to(line[line.len() - 1]);
+        let end = (end.0 >> 4, end.1 >> 4);
         if geom::inside(end.0, end.1) {
             disc(s, end.0, end.1, 13, BLACK, WHITE);
             disc(s, end.0, end.1, 9, RED, BLACK);
         }
     }
-    car(s, st.fix());
-    if st.limit > 0 {
-        limit_badge(s, st.limit, 388, 282);
-    }
-    header(s, m, ctx.clock);
-    turn(s, m);
-    progress(s, done(m));
+    pieces(s, m, ctx.clock, &mut cache.tape, runs);
 }
 
 #[cfg(test)]
@@ -817,9 +745,13 @@ mod tests {
     use super::*;
     use crate::proto::enc::{route, state};
     use crate::proto::{F_ACTIVE, F_CLOCK24, F_FIX, State};
-    use cmf_wp2_ui::Fb;
     use std::boxed::Box;
     use std::vec;
+
+    fn at(s: &Screen, x: i32, y: i32) -> u16 {
+        let Screen::Px(px) = s else { unreachable!() };
+        px[(y * SIZE + x) as usize]
+    }
 
     #[test]
     fn formats() {
@@ -840,13 +772,16 @@ mod tests {
 
     #[test]
     fn heading_up() {
+        let to = |p, x: i32, y: i32, course, mpp| {
+            let (x, y) = Lens::new(Pose { x: x * 16, y: y * 16, course }, mpp).to(p);
+            (x >> 4, y >> 4)
+        };
         // heading east (a quarter turn): a point 100 m east is straight ahead, one 100 m south is to the right
-        assert_eq!(project([100, 0], [0, 0], 0x4000, 1), (CAR.0, CAR.1 - 100));
-        assert_eq!(project([0, -100], [0, 0], 0x4000, 1), (CAR.0 + 100, CAR.1));
-        assert_eq!(project([0, 100], [0, 0], 0, 2), (CAR.0, CAR.1 - 50));
+        assert_eq!(to([100, 0], 0, 0, 0x4000, 1), (CAR.0, CAR.1 - 100));
+        assert_eq!(to([0, -100], 0, 0, 0x4000, 1), (CAR.0 + 100, CAR.1));
+        assert_eq!(to([0, 100], 0, 0, 0, 2), (CAR.0, CAR.1 - 50));
         // far away does not overflow
-        let far = project([2_000_000_000, -2_000_000_000], [-2_000_000_000, 2_000_000_000], 0x2000, 1);
-        assert!(far.0 > SIZE);
+        assert!(to([2_000_000_000, -2_000_000_000], -100_000_000, 100_000_000, 0x2000, 1).0 > SIZE);
     }
 
     #[test]
@@ -885,30 +820,31 @@ mod tests {
     fn draws_a_drive() {
         let m = model();
         let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        let mut fb = Fb::new(&mut px);
+        let mut fb = Screen::Px(&mut px);
         draw(
             &mut fb,
             &m,
             &Ctx { live: true, clock: Some((17, 0)), zoom: ZOOM_DEFAULT, pose: None, pending: None },
-            &mut Box::new(Fade::new()),
+            &mut Box::new(Cache::new()), &mut []
         );
         // the route ahead passes above the car, the car is drawn, the turn goes right of the centre
-        assert_eq!(fb.at(CAR.0, CAR.1 - 50), WHITE.rgb565());
+        assert_eq!(at(&fb, CAR.0, CAR.1 - 50), WHITE.rgb565());
         // the car: lit left face, shaded right face, a black rim above its tip
-        assert_eq!(fb.at(CAR.0 - 5, CAR.1 + 4), WHITE.rgb565());
-        assert_eq!(fb.at(CAR.0 + 5, CAR.1 + 4), SHADE.rgb565());
-        assert_eq!(fb.at(CAR.0, CAR.1 - 27), 0);
-        assert_eq!(fb.at(388, 262), WHITE.rgb565()); // limit badge, above its digits
-        assert_eq!(fb.at(388, 282 - 28), RED.rgb565());
+        assert_eq!(at(&fb, CAR.0 - 4, CAR.1 + 6), WHITE.rgb565());
+        assert_eq!(at(&fb, CAR.0 + 4, CAR.1 + 6), SHADE.rgb565());
+        assert_eq!(at(&fb, CAR.0, CAR.1 - 11), 0);
+        // and the route is in sight right in front of it
+        assert_eq!(at(&fb, CAR.0, CAR.1 - 15), WHITE.rgb565());
+        assert_eq!(at(&fb, 388, 262), WHITE.rgb565()); // limit badge, above its digits
+        assert_eq!(at(&fb, 388, 282 - 28), RED.rgb565());
         // 1.2 km left of a 1.18 km line: nothing done yet, the arc is all track
         assert_eq!(done(&m), 0);
-        assert_eq!(fb.at(C, C + 218), TRACK.rgb565());
-        assert!(fb.rects < 20_000, "{}", fb.rects);
+        assert_eq!(at(&fb, C, C + 218), TRACK.rgb565());
         // nothing lit outside the circle
         for y in 0..SIZE {
             for x in 0..SIZE {
                 if !geom::inside(x, y) {
-                    assert_eq!(fb.at(x, y), 0, "lit at {x},{y}");
+                    assert_eq!(at(&fb, x, y), 0, "lit at {x},{y}");
                 }
             }
         }
@@ -926,14 +862,13 @@ mod tests {
         });
         assert_eq!(m.roads().n_lines, 2);
         let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        let mut fb = Fb::new(&mut px);
-        let mut fade = Box::new(Fade::new());
-        draw(&mut fb, &m, &Ctx { live: true, clock: None, zoom: ZOOM_DEFAULT, pose: None, pending: None }, &mut fade);
+        let mut fb = Screen::Px(&mut px);
+        let mut fade = Box::new(Cache::new());
+        draw(&mut fb, &m, &Ctx { live: true, clock: None, zoom: ZOOM_DEFAULT, pose: None, pending: None }, &mut fade, &mut []);
         // 100 m ahead of the car at 3 m/px: the cross street, full strength beside the route, gone 200 px away
         let y = CAR.1 - 100 / 3;
-        assert_eq!(fb.at(C + 30, y), ROAD_MINOR.rgb565());
-        assert_eq!(fb.at(C - 220, y), 0);
-        assert!(fb.rects < 30_000, "{}", fb.rects);
+        assert_eq!(at(&fb, C + 30, y), ROAD_MINOR.rgb565());
+        assert_eq!(at(&fb, C - 220, y), 0);
     }
 
     #[test]
@@ -946,8 +881,8 @@ mod tests {
         assert_eq!(half.course, 65000u16.wrapping_add(518));
         assert_eq!(a.toward(b, 1024), b);
         assert_eq!(a.toward(b, 0), a);
-        assert!(a.moved_px(b, 3) >= 33);
-        assert_eq!(a.moved_px(a, 3), 0);
+        assert!(a.moved(b, 3) >= 33);
+        assert_eq!(a.moved(a, 3), 0);
     }
 
     #[test]
@@ -966,8 +901,8 @@ mod tests {
         g.target(p(60, 1000), 3500);
         assert_eq!(g.at(3500).x, 30);
         // a reroute far away is not glided across the map
-        g.target(p(5000, 0), 4000);
-        assert_eq!(g.at(4000), p(5000, 0));
+        g.target(p(50_000, 0), 4000);
+        assert_eq!(g.at(4000), p(50_000, 0));
     }
 
     #[test]
@@ -977,16 +912,16 @@ mod tests {
         m.apply(&crate::proto::enc::msg(b'P', 1, &[crate::proto::P_HOME, 0]));
         assert_eq!(m.places, crate::proto::P_HOME);
         let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        let mut fb = Fb::new(&mut px);
+        let mut fb = Screen::Px(&mut px);
         let ctx = |pending| Ctx { live: true, clock: None, zoom: ZOOM_DEFAULT, pose: None, pending };
-        draw(&mut fb, &m, &ctx(None), &mut Box::new(Fade::new()));
+        draw(&mut fb, &m, &ctx(None), &mut Box::new(Cache::new()), &mut []);
         let (home, work) = (BUTTONS[0].2 + 4, BUTTONS[1].2 + 4);
-        assert_eq!(fb.at(C, home), PILL.rgb565()); // Home is set
-        assert_ne!(fb.at(C, work), PILL.rgb565()); // Work is not: dimmed
+        assert_eq!(at(&fb, C, home), PILL.rgb565()); // Home is set
+        assert_ne!(at(&fb, C, work), PILL.rgb565()); // Work is not: dimmed
         drop(fb);
-        let mut fb = Fb::new(&mut px);
-        draw(&mut fb, &m, &ctx(Some(crate::proto::P_HOME)), &mut Box::new(Fade::new()));
-        assert_eq!(fb.at(C, home), WHITE.rgb565()); // tapped: lit while the phone starts it
+        let mut fb = Screen::Px(&mut px);
+        draw(&mut fb, &m, &ctx(Some(crate::proto::P_HOME)), &mut Box::new(Cache::new()), &mut []);
+        assert_eq!(at(&fb, C, home), WHITE.rgb565()); // tapped: lit while the phone starts it
         assert_eq!(button_at(BUTTONS[0].2 + 30), Some(crate::proto::P_HOME));
         assert_eq!(button_at(BUTTONS[1].2 + 30), Some(crate::proto::P_WORK));
         assert_eq!(button_at(60), None);
@@ -1000,11 +935,11 @@ mod tests {
         m.state.remaining_10m = 59;
         assert_eq!(done(&m), 512);
         let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        let mut fb = Fb::new(&mut px);
+        let mut fb = Screen::Px(&mut px);
         progress(&mut fb, 512);
         // half full: white left of 6 o'clock, track right of it
-        assert_eq!(fb.at(C - 40, C + 214), WHITE.rgb565());
-        assert_eq!(fb.at(C + 40, C + 214), TRACK.rgb565());
+        assert_eq!(at(&fb, C - 40, C + 214), WHITE.rgb565());
+        assert_eq!(at(&fb, C + 40, C + 214), TRACK.rgb565());
     }
 
     #[test]
@@ -1036,25 +971,42 @@ mod tests {
         m.apply(&crate::proto::enc::msg(b'P', 1, &[crate::proto::P_HOME, crate::proto::START_ON_PHONE]));
         assert_eq!(m.start, crate::proto::START_ON_PHONE);
         let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        let mut fb = Fb::new(&mut px);
+        let mut fb = Screen::Px(&mut px);
         let ctx = Ctx { live: true, clock: None, zoom: ZOOM_DEFAULT, pose: None, pending: None };
-        draw(&mut fb, &m, &ctx, &mut Box::new(Fade::new()));
-        assert!((NOTE_Y.0 - 18..NOTE_Y.1).any(|y| (0..SIZE).any(|x| fb.at(x, y) == ACCENT.rgb565())), "the note is lit");
+        draw(&mut fb, &m, &ctx, &mut Box::new(Cache::new()), &mut []);
+        assert!((NOTE_Y.0 - 18..NOTE_Y.1).any(|y| (0..SIZE).any(|x| at(&fb, x, y) == ACCENT.rgb565())), "the note is lit");
     }
 
     #[test]
     fn every_icon_stays_in_its_box() {
         for code in 0..=13 {
             let mut px = vec![0u16; (SIZE * SIZE) as usize];
-            let mut fb = Fb::new(&mut px);
+            let mut fb = Screen::Px(&mut px);
             icon(&mut fb, code, C, C, 32, WHITE);
             for y in 0..SIZE {
                 for x in 0..SIZE {
-                    if fb.at(x, y) != 0 {
+                    if at(&fb, x, y) != 0 {
                         assert!((x - C).abs() <= 40 && (y - C).abs() <= 40, "icon {code} at {x},{y}");
                     }
                 }
             }
+        }
+    }
+
+    /// What recording each piece over the map costs: the runs it takes and host time, for comparing them.
+    /// `cargo test -p vela-nav piece_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn piece_cost() {
+        let m = model();
+        let mut runs = vec![Run::default(); TAPE_RUNS];
+        let mut tape = Tape::<PIECES>::new();
+        for i in 0..PIECES {
+            let t = std::time::Instant::now();
+            for _ in 0..50 {
+                assert!(tape.record(&mut runs, i, 1, |s| piece(i, s, &m, Some((17, 0)))));
+            }
+            std::println!("piece {i}: {} runs, {} us", tape.piece(&runs, i).len(), t.elapsed().as_micros() / 50);
         }
     }
 }
