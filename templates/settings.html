@@ -71,6 +71,29 @@
   :disabled { opacity: .5 }
   summary { padding: 6px 16px; color: var(--quiet) }
   details > * + * { margin-top: 16px }
+  section > div button[type=button] { min-height: 48px; border-radius: 0; background: none; text-align: start }
+  section > div button:active { opacity: 1; background: var(--fill) }
+  button:has(> small) { display: flex; align-items: center; gap: 12px }
+  button:has(> small)::after { content: ""; flex: none; width: 8px; height: 8px; margin-right: 3px; border: solid var(--quiet); border-width: 0 2px 2px 0; rotate: -45deg }
+  button small { flex: none; margin-left: auto; font-size: inherit; color: var(--quiet) }
+  .row { display: flex }
+  .row > .grip[type=button] { flex: none; width: 52px; padding: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab }
+  .row > .grip:active { background: none }
+  .row > .grip + button { padding-left: 0 }
+  .grip::before { content: ""; display: block; width: 20px; height: 12px; margin: auto; background: linear-gradient(var(--quiet) 0 0) 0 0 / 100% 2px no-repeat, linear-gradient(var(--quiet) 0 0) 0 50% / 100% 2px no-repeat, linear-gradient(var(--quiet) 0 0) 0 100% / 100% 2px no-repeat }
+  .row:only-child > .grip { display: none }
+  .row:only-child > .grip + button { padding-left: 16px }
+  .dragged { position: relative; z-index: 1; background: var(--card); box-shadow: 0 2px 12px #0004 }
+  dialog { width: 100%; max-width: 592px; height: calc(100dvh - 12px); max-height: none; margin: 12px auto 0; padding: 0 16px 40px; border: 0; border-radius: 16px 16px 0 0; outline: 0; background: var(--back); color: var(--ink); translate: 0 100%; transition: translate .25s ease-out, overlay .25s allow-discrete, display .25s allow-discrete }
+  dialog[open] { translate: 0 0 }
+  @starting-style { dialog[open] { translate: 0 100% } }
+  @media (prefers-color-scheme: dark) { dialog { --back: #1c1c1e; --card: #2c2c2e; --fill: #3a3a3c } }
+  dialog::backdrop { background: #0006 }
+  :root:has(dialog[open]) { overflow: hidden }
+  dialog header { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin-bottom: -12px; padding: 12px 0; background: var(--back) }
+  dialog header h2 { margin: 0; outline: 0; font-size: 17px; font-weight: 600; color: var(--ink); text-transform: none }
+  dialog header button { justify-self: start; width: auto; min-height: 44px; padding: 0 18px }
+  dialog header button:last-child { justify-self: end }
   form > p, form > output { margin-top: 0 }
   output { font-size: 15px; color: var(--good) }
   output.bad { color: var(--bad) }
@@ -97,7 +120,7 @@
     const title = f => f.labels?.[0]?.firstChild?.textContent.trim() || f.name
     const fail = (text, field) => { throw Object.assign(new Error(text), { field }) }
     const say = (text, bad) => {
-      const o = document.querySelector("form output")
+      const o = document.querySelector("dialog[open] output") ?? form().querySelector("output")
       o.className = bad ? "bad" : ""
       o.textContent = text
     }
@@ -202,12 +225,69 @@
       root.setProperty("--on-accent", .2126 * r + .7152 * g + .0722 * b > .2 ? "#1c1c1c" : "#fff")
     }
 
+    // Rows dragged by their `.grip` into another order; the arrow keys on it do the same. The list then gets a `sort`
+    // event. The neighbours move in the page, not the row: taken out of it, the row would lose the finger.
+    // ponytail: the page doesn't scroll by itself at the screen's edge; add that for lists longer than a screen
+    const still = row => row.getAnimations().forEach(a => a.cancel())
+    const swap = (row, down) => {
+      const other = down ? row.nextElementSibling : row.previousElementSibling
+      if (!other) return false
+      const from = other.getBoundingClientRect().top
+      still(other)
+      down ? row.before(other) : row.after(other)
+      const by = from - other.getBoundingClientRect().top
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) other.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: 150, easing: "ease-out" })
+      return true
+    }
+    const sorted = row => row.parentElement.dispatchEvent(new Event("sort", { bubbles: true }))
+    const drag = e => {
+      const grip = e.target.closest?.(".grip"), row = grip?.parentElement
+      if (!row || e.button || !e.isPrimary) return
+      e.preventDefault()
+      grip.setPointerCapture(e.pointerId)
+      still(row)
+      const top = () => row.getBoundingClientRect().top, start = e.clientY
+      let grab, by = 0, moved = false
+      const move = e => {
+        if (grab == null) {
+          if (Math.abs(e.clientY - start) < 4) return
+          grab = start - top()
+          row.classList.add("dragged")
+        }
+        const to = e.clientY - grab
+        let at = top() - by
+        for (let o; (o = row.previousElementSibling) && to < at - o.offsetHeight / 2; at = top() - by) moved = swap(row, false)
+        for (let o; (o = row.nextElementSibling) && to > at + o.offsetHeight / 2; at = top() - by) moved = swap(row, true)
+        const list = row.parentElement.getBoundingClientRect()
+        by = Math.min(Math.max(to, list.top), list.bottom - row.offsetHeight) - at
+        row.style.translate = `0 ${by}px`
+      }
+      const end = () => {
+        done.abort()
+        row.classList.remove("dragged")
+        row.style.translate = ""
+        if (moved) sorted(row)
+      }
+      const done = new AbortController(), { signal } = done
+      grip.addEventListener("pointermove", move, { signal })
+      for (const n of ["pointerup", "pointercancel"]) grip.addEventListener(n, end, { signal })
+    }
+    const arrow = e => {
+      const row = e.target.closest?.(".grip")?.parentElement
+      if (!row || (e.key != "ArrowUp" && e.key != "ArrowDown")) return
+      e.preventDefault()
+      if (swap(row, e.key == "ArrowDown")) sorted(row)
+    }
+
     const kit = { check, run, load, say, bytes }
     document.addEventListener("DOMContentLoaded", () => {
-      if (!document.querySelector("form output")) form().querySelector("button:not([type=button])").after(document.createElement("output"))
+      if (!form().querySelector("output")) form().querySelector("button:not([type=button])").after(document.createElement("output"))
       form().insertAdjacentHTML("beforeend", "<p>These settings go to the watch over Bluetooth, where someone nearby could read them."
         + (secrets().length ? " The token stays on this phone. To remove it, open Headers on the app's page." : "") + "</p>")
       if (/^#[0-9a-f]{6}$/i.test(form().dataset.accent)) paint(form().dataset.accent)
+      form().addEventListener("pointerdown", drag)
+      form().addEventListener("keydown", arrow)
+      all("dialog header [type=button]").forEach(b => b.onclick = () => b.closest("dialog").close())
       form().noValidate = true
       form().onsubmit = e => { e.preventDefault(); run(save) }
       all("form [name]").forEach(f => first[f.name] = f.value)

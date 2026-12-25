@@ -58,7 +58,7 @@ fn inside(px: i32, py: i32, s: (i32, i32, i32, i32)) -> bool {
 }
 
 /// `ink` over `fill` at `cover` sixteenths, per RGB565 channel.
-fn mix(fill: u16, ink: u16, cover: u32) -> u16 {
+pub(crate) fn mix(fill: u16, ink: u16, cover: u32) -> u16 {
     let ch = |shift: u16, mask: u16| {
         let (f, i) = (u32::from(fill >> shift & mask), u32::from(ink >> shift & mask));
         ((f * (16 - cover) + i * cover + 8) / 16) as u16 & mask
