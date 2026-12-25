@@ -1,0 +1,6 @@
+name = "Ring Breaker"
+summary = "Round brick breaker with 8 levels and bonuses: the crown moves your paddle around the screen"
+version = "0.1.0"
+author = "slavikpro"
+screenshots = ["shots/ready.png", "shots/playing.png", "shots/over.png"]
+custom_ui = "game"
