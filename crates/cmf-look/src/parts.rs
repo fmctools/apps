@@ -1,5 +1,5 @@
-//! The rest of the components `docs/components.md` lists: titles, rows with an icon, delete and back rows, facts and
-//! notes, and the controls that carry a value (slider, progress, ring, roller), each in the look of
+//! The rest of the components `docs/components.md` lists: titles, rows with an icon, delete and back rows, sign rows,
+//! facts and notes, and the controls that carry a value (slider, progress, ring, roller), each in the look of
 //! `docs/ui-style.md`.
 
 use super::*;
@@ -16,13 +16,98 @@ pub const SLIDER_H: i32 = 192;
 /// A [`list`] with a title above its cards: pass the accent on the app's first screen, [`WHITE`] on a sub-page.
 /// Returns (list, bar), as `list`.
 pub fn titled_list(b: &mut Batch, text: &str, color: i32) -> Result<(Obj, Obj), LvError> {
-    let (page, bar) = list(b)?;
+    let (page, bar, _) = titled_list_in(b, ROOT, text, color)?;
+    Ok((page, bar))
+}
+
+/// A [`titled_list`] inside `parent`, a page of a [`pager`] or [`hpager`], as [`list_in`]. Returns (list, bar,
+/// title); change the title with `b.text(title, ..)`.
+pub fn titled_list_in(b: &mut Batch, parent: Obj, text: &str, color: i32) -> Result<(Obj, Obj, Obj), LvError> {
+    let (page, bar) = list_in(b, parent)?;
     b.style(page, Prop::PadTop, 0, stock::TITLE_Y)?;
     let t = label(b, page, text, color)?;
     b.size(t, CARD_W, LINE_H)?;
     b.long_mode(t, LongMode::Dot)?;
     b.style(t, Prop::TextAlign, 0, 2)?;
-    Ok((page, bar))
+    Ok((page, bar, t))
+}
+
+/// A [`sign_row`]'s mark: a rounded bar on the card's left, and where the text starts after it.
+pub const MARK_X: i32 = 34;
+pub const MARK_W: i32 = 10;
+pub const MARK_H: i32 = 64;
+pub const MARK_TEXT_X: i32 = 60;
+/// A [`sign_row`]'s column for the big value, on the card's right.
+pub const SIGN_W: i32 = 112;
+pub const SIGN_R: i32 = 34;
+
+/// The objects of a [`sign_row`]. `big` and `unit` are [`ROOT`] when the row was made without them.
+#[derive(Clone, Copy, Debug)]
+pub struct Sign {
+    pub card: Obj,
+    pub name: Obj,
+    pub value: Obj,
+    pub big: Obj,
+    pub unit: Obj,
+}
+
+/// A card read as a station's departure sign: a bar in `mark` (a transit line's color, a team's), the name, its
+/// value in grey under it, and `big` in [`BIG_FONT`] on the right with a grey `unit` under it ("4" over "min").
+/// Empty `big`: no column, the lines take the card's width. Empty `unit`: `big` alone, centred. Change texts with
+/// `b.text`; `big` or `unit` going from empty to not is a new row. Composed: no stock screen has it.
+pub fn sign_row(
+    b: &mut Batch,
+    parent: Obj,
+    mark: i32,
+    name: &str,
+    value: &str,
+    (big, unit): (&str, &str),
+) -> Result<Sign, LvError> {
+    let c = card(b, parent)?;
+    let m = b.create(Class::Obj, c)?;
+    b.size(m, MARK_W, MARK_H)?;
+    clear_pads(b, m)?;
+    b.style(m, Prop::Radius, 0, MARK_W / 2)?;
+    b.style(m, Prop::BgColor, 0, mark)?;
+    b.style(m, Prop::BgOpa, 0, 255)?;
+    b.flags(m, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    b.align(m, Align::LeftMid, MARK_X as i16, 0)?;
+    let right = if big.is_empty() { TEXT_X } else { SIGN_W + SIGN_R + 6 };
+    let w = CARD_W - MARK_TEXT_X - right;
+    let n = line(b, c, name, WHITE, (MARK_TEXT_X, NAME_DY, w))?;
+    let v = line(b, c, value, GREY, (MARK_TEXT_X, VALUE_DY + (LINE_H - NOTE_H) as i16 / 2, w))?;
+    b.style(v, Prop::TextFont, 0, NOTE_FONT as i32)?;
+    let mut s = Sign { card: c, name: n, value: v, big: ROOT, unit: ROOT };
+    if big.is_empty() {
+        return Ok(s);
+    }
+    s.big = label(b, c, big, WHITE)?;
+    b.style(s.big, Prop::TextFont, 0, BIG_FONT as i32)?;
+    b.style(s.big, Prop::TextAlign, 0, 3)?;
+    b.size(s.big, SIGN_W, BIG_H)?;
+    b.long_mode(s.big, LongMode::Dot)?;
+    b.align(s.big, Align::RightMid, -SIGN_R as i16, if unit.is_empty() { 0 } else { UNIT_DY })?;
+    if !unit.is_empty() {
+        s.unit = label(b, c, unit, GREY)?;
+        b.style(s.unit, Prop::TextFont, 0, NOTE_FONT as i32)?;
+        b.style(s.unit, Prop::TextAlign, 0, 3)?;
+        b.size(s.unit, SIGN_W, NOTE_H)?;
+        b.align(s.unit, Align::RightMid, -SIGN_R as i16, UNIT_BELOW)?;
+    }
+    Ok(s)
+}
+
+/// Line box of [`BIG_FONT`], how far `big` sits from the card's middle when a unit goes under it, and the unit's
+/// middle below the card's.
+const BIG_H: i32 = 60;
+const UNIT_DY: i16 = -14;
+const UNIT_BELOW: i16 = 30;
+
+/// Draws a [`sign_row`]'s news in `accent` (a train that is due, a line in trouble), or back in its usual colors
+/// (`None`): `big` when the row has it, else the grey value.
+pub fn set_hot(b: &mut Batch, s: Sign, accent: Option<i32>) -> Result<(), LvError> {
+    let (o, usual) = if s.big != ROOT { (s.big, WHITE) } else { (s.value, GREY) };
+    ink(b, o, accent.map_or(usual, accent_text))
 }
 
 /// Hides a screen's `root` with its scroll `bar`, or shows it again and gives it the crown: the way to a sub-page
@@ -234,6 +319,24 @@ mod tests {
         submit(&mut b, "layer, progress, ring, roller");
         show(&mut b, page, true).unwrap();
         submit(&mut b, "show");
+        let p = hpager::<3>(&mut b, 3).unwrap();
+        submit(&mut b, "hpager");
+        let (on_page, _, title) = titled_list_in(&mut b, p.pages[1], "Belmont", ACCENT).unwrap();
+        b.text(title, "Fullerton").unwrap();
+        submit(&mut b, "titled_list_in");
+        let sr = sign_row(&mut b, on_page, 0xF800, "Howard", "Red, then 9, 17", ("4", "min")).unwrap();
+        set_hot(&mut b, sr, Some(ACCENT)).unwrap();
+        submit(&mut b, "sign_row");
+        let sr = sign_row(&mut b, on_page, 0x001F, "O'Hare", "Blue", ("Due", "")).unwrap();
+        assert_eq!(sr.unit, ROOT);
+        submit(&mut b, "sign_row, big alone");
+        let sr = sign_row(&mut b, on_page, 0x07E0, "Green Line", "Normal service", ("", "")).unwrap();
+        assert_eq!(sr.big, ROOT);
+        set_hot(&mut b, sr, Some(ACCENT)).unwrap();
+        set_hot(&mut b, sr, None).unwrap();
+        submit(&mut b, "sign_row, no big");
+        let (_, _) = list_in(&mut b, p.pages[2]).unwrap();
+        submit(&mut b, "list_in");
 
         let e = Event { kind: LV, x: s.0 as i16, y: VALUE_CHANGED, delta: 55, ..Event::default() };
         assert_eq!(changed(&e, s), Some(55));
