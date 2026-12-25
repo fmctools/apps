@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
-pub const ROUTE_MAX: usize = 256;
-pub const ROAD_PTS_MAX: usize = 320;
-pub const ROAD_LINES_MAX: usize = 64;
+pub const ROUTE_MAX: usize = 512;
+pub const ROAD_PTS_MAX: usize = 480;
+pub const ROAD_LINES_MAX: usize = 40;
 pub const ROAD_MAX_LEN: usize = 100;
 
 pub const F_ACTIVE: u8 = 1 << 0;
@@ -11,14 +11,9 @@ pub const F_IMPERIAL: u8 = 1 << 3;
 pub const F_FIX: u8 = 1 << 4;
 pub const F_SNAPSHOT: u8 = 1 << 6;
 
-pub const P_HOME: u8 = 1;
-pub const P_WORK: u8 = 2;
-
 pub const ASK: [u8; 3] = [b'n', b'1', b'Q'];
-
-pub fn action_packet(kind: u8) -> [u8; 4] {
-    [b'n', b'1', b'A', kind]
-}
+pub const HOME_CMD: [u8; 3] = [b'n', b'1', b'H'];
+pub const WORK_CMD: [u8; 3] = [b'n', b'1', b'W'];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
@@ -63,7 +58,6 @@ pub struct Pt {
 pub struct RoadLine {
     pub start: u16,
     pub len: u8,
-    pub major: bool,
 }
 
 pub struct Model {
@@ -74,30 +68,39 @@ pub struct Model {
     pub road: [u8; ROAD_MAX_LEN],
     pub road_len: usize,
 
+    // Active route (up to 512 points)
     pub route: [Pt; ROUTE_MAX],
     pub route_len: usize,
     pub route_scale: u8,
+    route_building: bool,
     route_build_id: u8,
-    route_build: [Pt; ROUTE_MAX],
-    route_build_len: usize,
+    route_build_target: usize,
     route_build_scale: u8,
+    route_build: [Pt; ROUTE_MAX],
+    route_got: [u64; ROUTE_MAX / 64],
 
+    // Nearby streets from N/G/O (matches v-maps / Vela Android)
     pub roads_ox: i32,
     pub roads_oy: i32,
+    pub roads_scale: u8,
     pub road_pts: [Pt; ROAD_PTS_MAX],
     pub road_lines: [RoadLine; ROAD_LINES_MAX],
     pub road_line_count: usize,
+    roads_building: bool,
     roads_build_id: u8,
     roads_build_ox: i32,
     roads_build_oy: i32,
+    roads_build_scale: u8,
+    roads_build_expected_lines: u8,
     roads_build_pts: [Pt; ROAD_PTS_MAX],
     roads_build_lines: [RoadLine; ROAD_LINES_MAX],
     roads_build_pts_len: usize,
     roads_build_lines_len: usize,
+    roads_build_cur_line: Option<u8>,
+    roads_build_cur_start: usize,
+    roads_build_cur_len: usize,
 
-    pub place_flags: u8,
-    pub place_status: u8,
-    pub zoom: u8, // 0..=4 (scales metres per pixel)
+    pub zoom: u8, // 0..=4 (metres per pixel)
     pub heading_up: bool,
 }
 
@@ -134,32 +137,42 @@ impl Model {
             route: [Pt { x: 0, y: 0 }; ROUTE_MAX],
             route_len: 0,
             route_scale: 1,
+            route_building: false,
             route_build_id: 0,
-            route_build: [Pt { x: 0, y: 0 }; ROUTE_MAX],
-            route_build_len: 0,
+            route_build_target: 0,
             route_build_scale: 1,
+            route_build: [Pt { x: 0, y: 0 }; ROUTE_MAX],
+            route_got: [0; ROUTE_MAX / 64],
             roads_ox: 0,
             roads_oy: 0,
+            roads_scale: 1,
             road_pts: [Pt { x: 0, y: 0 }; ROAD_PTS_MAX],
-            road_lines: [RoadLine { start: 0, len: 0, major: false }; ROAD_LINES_MAX],
+            road_lines: [RoadLine { start: 0, len: 0 }; ROAD_LINES_MAX],
             road_line_count: 0,
+            roads_building: false,
             roads_build_id: 0,
             roads_build_ox: 0,
             roads_build_oy: 0,
+            roads_build_scale: 1,
+            roads_build_expected_lines: 0,
             roads_build_pts: [Pt { x: 0, y: 0 }; ROAD_PTS_MAX],
-            roads_build_lines: [RoadLine { start: 0, len: 0, major: false }; ROAD_LINES_MAX],
+            roads_build_lines: [RoadLine { start: 0, len: 0 }; ROAD_LINES_MAX],
             roads_build_pts_len: 0,
             roads_build_lines_len: 0,
-            place_flags: 0,
-            place_status: 0,
+            roads_build_cur_line: None,
+            roads_build_cur_start: 0,
+            roads_build_cur_len: 0,
             zoom: 2,
             heading_up: true,
         }
     }
 
-    pub fn reset_seq(&mut self) {
+    pub fn on_disconnect(&mut self) {
         self.seq = None;
         self.synced = false;
+        self.has_state = false;
+        self.route_building = false;
+        self.roads_building = false;
     }
 
     pub fn road_str(&self) -> &str {
@@ -178,6 +191,40 @@ impl Model {
             3 => 5,
             _ => 8,
         }
+    }
+
+    fn all_route_points_got(&self, count: usize) -> bool {
+        if count == 0 || count > ROUTE_MAX {
+            return false;
+        }
+        let full_words = count / 64;
+        for w in 0..full_words {
+            if self.route_got[w] != u64::MAX {
+                return false;
+            }
+        }
+        let rem = count % 64;
+        if rem > 0 {
+            let mask = (1u64 << rem) - 1;
+            if (self.route_got[full_words] & mask) != mask {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn flush_cur_road_line(&mut self) {
+        if self.roads_build_cur_line.take().is_some()
+            && self.roads_build_cur_len >= 2
+            && self.roads_build_lines_len < ROAD_LINES_MAX
+        {
+            self.roads_build_lines[self.roads_build_lines_len] = RoadLine {
+                start: self.roads_build_cur_start as u16,
+                len: self.roads_build_cur_len.min(u8::MAX as usize) as u8,
+            };
+            self.roads_build_lines_len += 1;
+        }
+        self.roads_build_cur_len = 0;
     }
 
     pub fn apply(&mut self, msg: &[u8]) -> Effect {
@@ -223,14 +270,24 @@ impl Model {
                 self.road_len = n;
                 if resync { Effect::Resync } else { Effect::Changed }
             }
+            // Begin route: id u8, count u16, scale u8
             b'B' if body.len() >= 4 => {
-                self.route_build_id = body[0];
                 let count = u16le(body, 1) as usize;
+                if count == 0 || count > ROUTE_MAX {
+                    self.route_building = false;
+                    return if resync { Effect::Resync } else { Effect::Ignored };
+                }
+                self.route_building = true;
+                self.route_build_id = body[0];
+                self.route_build_target = count;
                 self.route_build_scale = body[3].max(1);
-                self.route_build_len = count.min(ROUTE_MAX);
+                for w in self.route_got.iter_mut() {
+                    *w = 0;
+                }
                 if resync { Effect::Resync } else { Effect::Ignored }
             }
-            b'R' if body.len() >= 4 && body[0] == self.route_build_id => {
+            // Route chunk: id u8, start u16, n u8, n * (x i16, y i16)
+            b'R' if self.route_building && body.len() >= 4 && body[0] == self.route_build_id => {
                 let start = u16le(body, 1) as usize;
                 let n = body[3] as usize;
                 let mut off = 4;
@@ -239,72 +296,85 @@ impl Model {
                         break;
                     }
                     let idx = start + i;
-                    if idx < ROUTE_MAX {
+                    if idx < self.route_build_target && idx < ROUTE_MAX {
                         self.route_build[idx] = Pt { x: i16le(body, off), y: i16le(body, off + 2) };
+                        self.route_got[idx / 64] |= 1u64 << (idx % 64);
                     }
                     off += 4;
                 }
                 if resync { Effect::Resync } else { Effect::Ignored }
             }
-            b'E' if body.len() >= 3 && body[0] == self.route_build_id => {
-                let len = self.route_build_len.min(ROUTE_MAX);
-                self.route[..len].copy_from_slice(&self.route_build[..len]);
-                self.route_len = len;
-                self.route_scale = self.route_build_scale;
-                if resync { Effect::Resync } else { Effect::Changed }
+            // End route: id u8, count u16 (reject if count mismatches or any chunk is missing)
+            b'E' if self.route_building && body.len() >= 3 && body[0] == self.route_build_id => {
+                let count = u16le(body, 1) as usize;
+                self.route_building = false;
+                if count == self.route_build_target && self.all_route_points_got(count) {
+                    self.route[..count].copy_from_slice(&self.route_build[..count]);
+                    self.route_len = count;
+                    self.route_scale = self.route_build_scale;
+                    if resync { Effect::Resync } else { Effect::Changed }
+                } else {
+                    if resync { Effect::Resync } else { Effect::Ignored }
+                }
             }
-            b'G' if body.len() >= 9 => {
+            // Nearby roads begin (Vela Android / v-maps N): id u8, lines u8, scale u8, cx i32, cy i32
+            b'N' if body.len() >= 11 => {
+                self.roads_building = true;
                 self.roads_build_id = body[0];
-                self.roads_build_ox = i32le(body, 1);
-                self.roads_build_oy = i32le(body, 5);
+                self.roads_build_expected_lines = body[1];
+                self.roads_build_scale = body[2].max(1);
+                self.roads_build_ox = i32le(body, 3);
+                self.roads_build_oy = i32le(body, 7);
                 self.roads_build_pts_len = 0;
                 self.roads_build_lines_len = 0;
+                self.roads_build_cur_line = None;
+                self.roads_build_cur_len = 0;
                 if resync { Effect::Resync } else { Effect::Ignored }
             }
-            b'H' if !body.is_empty() && body[0] == self.roads_build_id => {
-                let mut off = 1;
-                while off + 2 <= body.len() && self.roads_build_lines_len < ROAD_LINES_MAX {
-                    let n = body[off] as usize;
-                    let major = body[off + 1] != 0;
-                    off += 2;
-                    if n < 2 || off + n * 4 > body.len() {
+            // Nearby roads chunk (Vela Android / v-maps G): id u8, line u8, start u8, n u8, n * (x i16, y i16)
+            b'G' if self.roads_building && body.len() >= 4 && body[0] == self.roads_build_id => {
+                let line = body[1];
+                let n = body[3] as usize;
+                if self.roads_build_cur_line != Some(line) {
+                    self.flush_cur_road_line();
+                    self.roads_build_cur_line = Some(line);
+                    self.roads_build_cur_start = self.roads_build_pts_len;
+                    self.roads_build_cur_len = 0;
+                }
+                let mut off = 4;
+                for _ in 0..n {
+                    if off + 4 > body.len() || self.roads_build_pts_len >= ROAD_PTS_MAX {
                         break;
                     }
-                    if self.roads_build_pts_len + n > ROAD_PTS_MAX {
-                        break;
-                    }
-                    let start = self.roads_build_pts_len as u16;
-                    for _ in 0..n {
-                        self.roads_build_pts[self.roads_build_pts_len] = Pt {
-                            x: i16le(body, off),
-                            y: i16le(body, off + 2),
-                        };
-                        self.roads_build_pts_len += 1;
-                        off += 4;
-                    }
-                    self.roads_build_lines[self.roads_build_lines_len] = RoadLine {
-                        start,
-                        len: n as u8,
-                        major,
+                    self.roads_build_pts[self.roads_build_pts_len] = Pt {
+                        x: i16le(body, off),
+                        y: i16le(body, off + 2),
                     };
-                    self.roads_build_lines_len += 1;
+                    self.roads_build_pts_len += 1;
+                    self.roads_build_cur_len += 1;
+                    off += 4;
                 }
                 if resync { Effect::Resync } else { Effect::Ignored }
             }
-            b'J' if body.len() >= 1 && body[0] == self.roads_build_id => {
-                let pl = self.roads_build_pts_len;
-                let ll = self.roads_build_lines_len;
-                self.road_pts[..pl].copy_from_slice(&self.roads_build_pts[..pl]);
-                self.road_lines[..ll].copy_from_slice(&self.roads_build_lines[..ll]);
-                self.road_line_count = ll;
-                self.roads_ox = self.roads_build_ox;
-                self.roads_oy = self.roads_build_oy;
-                if resync { Effect::Resync } else { Effect::Changed }
-            }
-            b'P' if body.len() >= 2 => {
-                self.place_flags = body[0];
-                self.place_status = body[1];
-                if resync { Effect::Resync } else { Effect::Changed }
+            // Nearby roads end (Vela Android / v-maps O): id u8, lines u8, points u16
+            b'O' if self.roads_building && body.len() >= 4 && body[0] == self.roads_build_id => {
+                let lines = body[1];
+                let points = u16le(body, 2) as usize;
+                self.flush_cur_road_line();
+                self.roads_building = false;
+                if lines == self.roads_build_expected_lines && points == self.roads_build_pts_len {
+                    let pl = self.roads_build_pts_len;
+                    let ll = self.roads_build_lines_len;
+                    self.road_pts[..pl].copy_from_slice(&self.roads_build_pts[..pl]);
+                    self.road_lines[..ll].copy_from_slice(&self.roads_build_lines[..ll]);
+                    self.road_line_count = ll;
+                    self.roads_ox = self.roads_build_ox;
+                    self.roads_oy = self.roads_build_oy;
+                    self.roads_scale = self.roads_build_scale;
+                    if resync { Effect::Resync } else { Effect::Changed }
+                } else {
+                    if resync { Effect::Resync } else { Effect::Ignored }
+                }
             }
             _ => {
                 if resync { Effect::Resync } else { Effect::Ignored }
