@@ -26,7 +26,8 @@ you tap Home or Work, the phone shows a notification: tap it to start the drive.
 ## Requirements
 
 - The [patched firmware](/firmware) (`fw-wp2.bin` from 2026-11-13 or later) and the [App Loader](/firmware)
-  (2026-11-13 or later).
+  (2026-11-13 or later). The map is smoothest on a Watch Pro 2 with a loader that has direct display (version 3 does);
+  on an older one it works the same, with fewer frames.
 - One of these, on the phone that is paired with the watch in Nothing X:
   - Vela for Android with the watch link, [APK on GitHub](https://github.com/arunk140/esp32-vela/releases/latest).
     In Vela: Settings > Nav device > CMF watch test, pick the watch, turn on **Show navigation on the watch**.

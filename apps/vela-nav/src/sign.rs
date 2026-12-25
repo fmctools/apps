@@ -3,11 +3,11 @@
 //! seam wherever two antialiased edges meet; this has none.
 
 use cmf_wp2_ui::color::blend565;
-use cmf_wp2_ui::motion::{cos, sin};
+use cmf_wp2_ui::motion::{cos, isqrt, sin};
 use cmf_wp2_ui::{ONE, Surface};
 
 /// Sub-pixel units a pixel.
-const U: i64 = 16;
+const U: i32 = 16;
 
 #[derive(Clone, Copy)]
 enum Part {
@@ -66,38 +66,51 @@ impl Sign {
         self
     }
 
-    /// Distance from `p` (in 1/U px) to the part's edge, in 1/U px; negative inside.
-    fn dist(&self, part: &Part, p: (i64, i64)) -> i64 {
-        let half = self.w as i64 * U / 2;
-        let q = |v: (i32, i32)| (v.0 as i64 * U + U / 2, v.1 as i64 * U + U / 2);
+    /// Distance from `p` (in 1/U px) to the part's edge, in 1/U px; negative inside. `len` is the length of each of the
+    /// part's sides ([Sign::sides]). Only asked inside the part's box, so nothing here outgrows 32 bits.
+    fn dist(&self, part: &Part, len: &[i32; 3], p: (i32, i32)) -> i32 {
+        let half = self.w * U / 2;
         match *part {
             Part::Seg(a, b) => {
-                let (a, b) = (q(a), q(b));
+                let (a, b) = (mid(a), mid(b));
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                let len2 = dx * dx + dy * dy;
-                let t = if len2 == 0 { 0 } else { ((p.0 - a.0) * dx + (p.1 - a.1) * dy).clamp(0, len2) };
-                let (cx, cy) = if len2 == 0 { a } else { (a.0 + dx * t / len2, a.1 + dy * t / len2) };
-                near((p.0 - cx).pow(2) + (p.1 - cy).pow(2), half, (self.halo as i64 + 1) * U)
+                let (px, py) = (p.0 - a.0, p.1 - a.1);
+                let along = px * dx + py * dy;
+                if along <= 0 || len[0] == 0 {
+                    isqrt(px * px + py * py) - half
+                } else if along >= dx * dx + dy * dy {
+                    isqrt((p.0 - b.0).pow(2) + (p.1 - b.1).pow(2)) - half
+                } else {
+                    (px * dy - py * dx).abs() / len[0] - half
+                }
             }
             Part::Ring(c, r) => {
-                let c = q(c);
-                (isqrt((p.0 - c.0).pow(2) + (p.1 - c.1).pow(2)) - r as i64 * U).abs() - half
+                let c = mid(c);
+                (isqrt((p.0 - c.0).pow(2) + (p.1 - c.1).pow(2)) - r * U).abs() - half
             }
             Part::Tri(t) => {
-                let v = [q(t[0]), q(t[1]), q(t[2])];
+                let v = [mid(t[0]), mid(t[1]), mid(t[2])];
                 let area = (v[1].0 - v[0].0) * (v[2].1 - v[0].1) - (v[1].1 - v[0].1) * (v[2].0 - v[0].0);
                 let sign = if area > 0 { 1 } else { -1 };
                 (0..3)
                     .map(|i| {
                         let (a, b) = (v[i], v[(i + 1) % 3]);
-                        let (ex, ey) = (b.0 - a.0, b.1 - a.1);
-                        let len = isqrt(ex * ex + ey * ey).max(1);
                         // outward distance from the edge's line
-                        -sign * (ex * (p.1 - a.1) - ey * (p.0 - a.0)) / len
+                        -sign * ((b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0)) / len[i].max(1)
                     })
                     .max()
                     .unwrap_or(0)
             }
+        }
+    }
+
+    /// The lengths of a part's sides, in 1/U px.
+    fn sides(part: &Part) -> [i32; 3] {
+        let len = |a: (i32, i32), b: (i32, i32)| isqrt(((b.0 - a.0).pow(2) + (b.1 - a.1).pow(2)) * U * U);
+        match *part {
+            Part::Seg(a, b) => [len(a, b), 0, 0],
+            Part::Ring(..) => [0; 3],
+            Part::Tri(t) => [len(t[0], t[1]), len(t[1], t[2]), len(t[2], t[0])],
         }
     }
 
@@ -121,9 +134,9 @@ impl Sign {
     /// the box `x0..x1`, `y0..y1`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&self, s: &mut impl Surface, x0: i32, y0: i32, x1: i32, y1: i32, c: u16, bg: u16) {
-        let mut boxes = [(0, 0, 0, 0); 24];
+        let mut boxes = [((0, 0, 0, 0), [0; 3]); 24];
         for (b, part) in boxes.iter_mut().zip(&self.parts[..self.n]) {
-            *b = self.bbox(part);
+            *b = (self.bbox(part), Sign::sides(part));
         }
         let bg = if self.halo > 0 { 0 } else { bg };
         // 0 nothing, 1..=16 the sign's coverage, 17 the outline
@@ -131,21 +144,21 @@ impl Sign {
         for (k, v) in shade.iter_mut().enumerate().take(17) {
             *v = blend565(bg, c, k as i32 * ONE / 16);
         }
-        let outline = self.halo as i64 * U + U / 2;
+        let outline = self.halo * U + U / 2;
         for y in y0..y1 {
             let mut run: Option<(i32, usize)> = None;
             for x in x0..=x1 {
                 let k = if x == x1 {
                     usize::MAX // flush
                 } else {
-                    let p = (x as i64 * U + U / 2, y as i64 * U + U / 2);
+                    let p = mid((x, y));
                     let d = self.parts[..self.n]
                         .iter()
                         .zip(&boxes)
-                        .filter(|(_, b)| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3)
-                        .map(|(part, _)| self.dist(part, p))
+                        .filter(|(_, (b, _))| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3)
+                        .map(|(part, (_, len))| self.dist(part, len, p))
                         .min()
-                        .unwrap_or(i64::MAX / 2);
+                        .unwrap_or(i32::MAX / 2);
                     let k = (U / 2 - d).clamp(0, U) as usize;
                     if k == 0 && d < outline { 17 } else { k }
                 };
@@ -175,30 +188,7 @@ pub fn head(tip: (i32, i32), a: u16, h: i32) -> [(i32, i32); 3] {
     [tip, (base.0 + side.0, base.1 + side.1), (base.0 - side.0, base.1 - side.1)]
 }
 
-/// The distance from `d2`, a squared distance, to a stroke of half width `half`, with the square root taken only
-/// where it matters: well inside is `-U`, beyond `reach` outside is `reach`.
-fn near(d2: i64, half: i64, reach: i64) -> i64 {
-    let out = half + reach;
-    if d2 >= out * out {
-        return reach;
-    }
-    let inn = (half - U).max(0);
-    if d2 <= inn * inn && half >= U {
-        return -U;
-    }
-    isqrt(d2) - half
-}
-
-fn isqrt(n: i64) -> i64 {
-    if n < 2 {
-        return n.max(0);
-    }
-    let mut x = 1i64 << ((64 - n.leading_zeros()).div_ceil(2));
-    loop {
-        let y = (x + n / x) / 2;
-        if y >= x {
-            return x;
-        }
-        x = y;
-    }
+/// The middle of a pixel, in 1/U px.
+fn mid(v: (i32, i32)) -> (i32, i32) {
+    (v.0 * U + U / 2, v.1 * U + U / 2)
 }
