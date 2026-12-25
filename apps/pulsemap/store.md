@@ -1,6 +1,6 @@
-A live street-map navigation view inspired by Samsung Galaxy Watch: a dark AMOLED street view, floating next-turn banner, heading-up or north-up toggle, crown-controlled zoom, and ETA pill with quick destination presets.
+A Samsung Galaxy Watch–inspired live street-map navigation view powered by the Vela `n1` BLE protocol: dark AMOLED nearby streets, active route polyline, true heading-up or north-up map rotation, crown zoom, floating next-turn banner with road name, ETA pill, and Home/Work shortcuts.
 
 ## Requirements
 
 - The patched firmware and App Loader from [FMC Firmware](/firmware) (note: Watch 3 Pro builds are currently emulator-only).
-- A phone companion streaming route geometry and maneuver packets over BLE.
+- **Vela for Android** (OpenStreetMap-based navigation with the CMF Watch link enabled) or **FMC Companion** sending `n1` navigation packets over BLE.
