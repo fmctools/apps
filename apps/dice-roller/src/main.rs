@@ -453,7 +453,7 @@ fn draw_settings(api: &Api, s: &Settings, motion_ok: bool) {
         api.rect(track_x, SLIDER_Y, fill as u16, SLIDER_H as u16, ACCENT);
     }
 
-    text_centered(api, 344, "crown / slider: threshold", HINT);
+    text_centered(api, 344, "crown/slider: limit", HINT);
     api.rect(BACK_X, BACK_Y, BACK_W as u16, BACK_H as u16, CARD);
     text_centered(api, BACK_Y + 12, "BACK", 0xFFFF);
     api.show();
