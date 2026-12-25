@@ -11,9 +11,7 @@ use crate::app::{App, Board, Focus, Saving, State, Which};
 use crate::cta::{self, Level, Route};
 use crate::places;
 use crate::text::Str;
-use cmf_look as look;
-use cmf_wp2_app::lv::*;
-use cmf_wp2_app::stock;
+use cmf_look::{self as look, Batch, Lv, LvError, Obj, ROOT};
 
 const ROWS_MAX: usize = 12;
 /// Near you, six saved stops, Alerts.
@@ -22,19 +20,6 @@ pub const PAGES_MAX: usize = 8;
 const GROUPS_MAX: usize = 4;
 /// A saved stop this close to the watch is the one the app opens on.
 const CLOSE_M: u32 = 500;
-const SMALL: i32 = look::SMALL_FONT as i32;
-const BIG: i32 = look::BIG_FONT as i32;
-/// The line's color bar on a card, and where the card's text starts after it.
-const BAR_X: i16 = 34;
-const BAR_W: i32 = 10;
-const BAR_H: i32 = 64;
-const TEXT_X: i16 = 60;
-/// The minutes' column on the right of a card.
-const BIG_W: i32 = 112;
-const BIG_R: i16 = -34;
-/// The page's title and the grey line under it, above the first card.
-const HEAD_Y: i32 = 40;
-const HEAD_H: i32 = 76;
 
 /// One page of the pager.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -115,9 +100,9 @@ pub enum Action {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// The page's title and a grey line under it.
+    /// The page's title and a grey note under it.
     Header,
-    /// A card with the line's color bar, a name, a smaller grey line, and the minutes large on the right.
+    /// A sign row: the line's color mark, a name, a grey line, and the minutes large on the right.
     Line,
     /// A stock card: a name, a grey value under it.
     Card,
@@ -524,20 +509,21 @@ struct Drawn {
     title: Obj,
     line: Obj,
     right: Obj,
+    /// A `sign_row`: its news can be drawn in the accent.
+    sign: bool,
     action: Action,
     shape: u32,
     texts: [u32; 3],
     accent: bool,
 }
 
-const NONE: Drawn = Drawn { obj: ROOT, title: ROOT, line: ROOT, right: ROOT, action: Action::None, shape: 0, texts: [0; 3], accent: false };
+const NONE: Drawn =
+    Drawn { obj: ROOT, title: ROOT, line: ROOT, right: ROOT, sign: false, action: Action::None, shape: 0, texts: [0; 3], accent: false };
 
 fn shape_of(r: &Row) -> u32 {
     let c = r.color.to_le_bytes();
     // drawn differently: a card with minutes or without, with "min" under them or "Due", with a grey line or not
-    // a note's height comes from its length
-    let lines = if r.kind == Kind::Note { r.line.len().div_ceil(26) as u8 } else { 0 };
-    let k = [r.kind as u8, r.right.is_empty() as u8, (r.right.as_str() == "Due") as u8, c[0], c[1], r.line.is_empty() as u8, lines];
+    let k = [r.kind as u8, r.right.is_empty() as u8, (r.right.as_str() == "Due") as u8, c[0], c[1], r.line.is_empty() as u8];
     hash(&[&k])
 }
 
@@ -545,27 +531,28 @@ fn texts_of(r: &Row) -> [u32; 3] {
     [hash(&[r.title.as_str().as_bytes()]), hash(&[r.line.as_str().as_bytes()]), hash(&[r.right.as_str().as_bytes()])]
 }
 
-/// A page with its content built: its place in the pager, its objects.
+/// A page with its content built: its place in the pager, its list.
 #[derive(Clone, Copy)]
 struct Built {
     at: usize,
     list: Obj,
-    clock: Obj,
     n: u8,
     drawn: [Drawn; ROWS_MAX],
 }
 
 pub struct Screen {
-    pager: Option<stock::HPager<PAGES_MAX>>,
-    /// The page next to the face: one page, no pager.
+    pager: Option<look::HPager<PAGES_MAX>>,
+    /// The page next to the face: one page on a layer of its own, no pager.
     single: bool,
+    layer: Obj,
     pages: [Page; PAGES_MAX],
     n_pages: usize,
     /// The page shown and its two neighbours.
     built: [Option<Built>; 3],
     accent: i32,
-    clock: bool,
-    time: Str<8>,
+    /// A fresh clock (it shows only on a Watch 3 Pro), and the one of each page.
+    clock: Option<look::Clock>,
+    clocks: [Option<look::Clock>; PAGES_MAX],
 }
 
 impl Screen {
@@ -573,18 +560,19 @@ impl Screen {
         Screen {
             pager: None,
             single: false,
+            layer: ROOT,
             pages: [Page::Near; PAGES_MAX],
             n_pages: 0,
             built: [None; 3],
             accent: look::ACCENT,
-            clock: false,
-            time: Str::new(),
+            clock: None,
+            clocks: [None; PAGES_MAX],
         }
     }
 
-    /// `single`: the page next to the face, one page and no pager. `clock`: the app draws the time (Watch 3 Pro).
-    pub fn setup(&mut self, single: bool, clock: bool) {
-        (self.single, self.clock) = (single, clock);
+    /// `single`: the page next to the face, one page and no pager. `clock`: `look::Clock::new(api)`.
+    pub fn setup(&mut self, single: bool, clock: look::Clock) {
+        (self.single, self.clock) = (single, Some(clock));
     }
 
     /// The pager's page `e` settled on, if it is its page event.
@@ -597,7 +585,13 @@ impl Screen {
         self.built.iter().flatten().flat_map(|p| p.drawn[..p.n as usize].iter()).find(|d| d.obj == obj).map_or(Action::None, |d| d.action)
     }
 
-    /// Lays the pages out: a new pager when they changed, on page `at`. Gives whether it built anew.
+    /// What page `i` is drawn on: a page of the pager, or the layer of the one page.
+    fn parent(&self, i: usize) -> Obj {
+        self.pager.as_ref().map_or(self.layer, |p| p.pages[i])
+    }
+
+    /// Lays the pages out: a new pager when they changed, on page `at`, with a clock on each. Gives whether it built
+    /// anew.
     pub fn layout(&mut self, b: &mut Batch, lv: &Lv, pages: &[Page], at: usize) -> Result<bool, LvError> {
         let shown = if self.single { &pages[at..=at] } else { pages };
         if self.n_pages == shown.len() && self.pages[..shown.len()] == *shown {
@@ -606,12 +600,22 @@ impl Screen {
         self.clear(b, lv)?;
         self.pages[..shown.len()].copy_from_slice(shown);
         self.n_pages = shown.len();
-        if !self.single {
-            let mut p = stock::hpager::<PAGES_MAX>(b, shown.len())?;
+        if self.single {
+            self.layer = look::layer(b)?;
+        } else {
+            let mut p = look::hpager::<PAGES_MAX>(b, shown.len())?;
             p.jump(b, at)?;
-            b.submit(lv)?;
             self.pager = Some(p);
         }
+        b.submit(lv)?;
+        // before the lists, which scroll over it as the stock lists do
+        for k in 0..shown.len() {
+            if let Some(mut c) = self.clock {
+                c.add(b, self.parent(k))?;
+                self.clocks[k] = Some(c);
+            }
+        }
+        b.submit(lv)?;
         Ok(true)
     }
 
@@ -626,19 +630,16 @@ impl Screen {
 
     /// Everything goes: the next `layout` builds anew.
     pub fn clear(&mut self, b: &mut Batch, lv: &Lv) -> Result<(), LvError> {
-        match self.pager.take() {
-            Some(p) => b.del(p.obj)?,
-            None => {
-                for p in self.built.iter().flatten() {
-                    b.del(p.list)?;
-                    if p.clock != ROOT {
-                        b.del(p.clock)?;
-                    }
-                }
-            }
+        if let Some(p) = self.pager.take() {
+            b.del(p.obj)?;
+        }
+        if self.layer != ROOT {
+            b.del(self.layer)?;
+            self.layer = ROOT;
         }
         b.submit(lv)?;
         self.built = [None; 3];
+        self.clocks = [None; PAGES_MAX];
         self.n_pages = 0;
         Ok(())
     }
@@ -647,9 +648,6 @@ impl Screen {
     pub fn reset_page(&mut self, b: &mut Batch, lv: &Lv, i: usize) -> Result<(), LvError> {
         if let Some(p) = self.built.iter_mut().find(|p| p.is_some_and(|p| p.at == i)).and_then(Option::take) {
             b.del(p.list)?;
-            if p.clock != ROOT {
-                b.del(p.clock)?;
-            }
             b.submit(lv)?;
         }
         Ok(())
@@ -665,26 +663,21 @@ impl Screen {
         Ok(())
     }
 
-    /// The time, "04:08", on every page built.
-    pub fn time(&mut self, b: &mut Batch, lv: &Lv, text: &str) -> Result<(), LvError> {
-        if self.time.as_str() == text {
-            return Ok(());
+    /// The time on every page, when the minute changed.
+    pub fn tick(&mut self, b: &mut Batch, lv: &Lv, api: &cmf_wp2_app::Api) -> Result<(), LvError> {
+        let mut changed = false;
+        for c in self.clocks.iter_mut().flatten() {
+            changed |= c.tick(b, api)?;
         }
-        self.time = Str::from(text);
-        for p in self.built.iter().flatten().filter(|p| p.clock != ROOT) {
-            b.text(p.clock, text)?;
-        }
-        b.submit(lv)
+        if changed { b.submit(lv) } else { Ok(()) }
     }
 
     /// Draws `spec` on page `i`: in place when only text changed, else anew. `accent`: the user's accent.
     pub fn show(&mut self, b: &mut Batch, lv: &Lv, i: usize, spec: &Spec, accent: i32) -> Result<(), LvError> {
         if accent != self.accent {
             self.accent = accent;
-            for p in self.built {
-                if let Some(p) = p {
-                    self.reset_page(b, lv, p.at)?;
-                }
+            for p in self.built.into_iter().flatten() {
+                self.reset_page(b, lv, p.at)?;
             }
         }
         if let Some(p) = self.built.iter_mut().flatten().find(|p| p.at == i) {
@@ -694,25 +687,30 @@ impl Screen {
             }
             self.reset_page(b, lv, i)?;
         }
-        let parent = self.pager.map_or(ROOT, |p| p.pages[i]);
-        let mut clock = ROOT;
-        if self.clock {
-            // before the list, which scrolls over it as the stock lists do
-            clock = b.create(Class::Label, parent)?;
-            b.style(clock, Prop::TextFont, 0, SMALL)?;
-            b.align(clock, Align::TopMid, 0, 7)?;
-            b.text(clock, self.time.as_str())?;
-        }
-        let list = list(b, parent)?;
+        let parent = self.parent(i);
+        let mut p = Built { at: i, list: ROOT, n: 0, drawn: [NONE; ROWS_MAX] };
+        // every page starts with its title, and a note under it
+        let rows = spec.rows();
+        let head = rows.first().filter(|r| r.kind == Kind::Header);
+        let title = match head {
+            Some(r) => {
+                let (list, _, title) = look::titled_list_in(b, parent, r.title.as_str(), look::accent_text(accent))?;
+                p.list = list;
+                title
+            }
+            None => {
+                p.list = look::list_in(b, parent)?.0;
+                ROOT
+            }
+        };
         b.submit(lv)?;
-        let mut p = Built { at: i, list, clock, n: 0, drawn: [NONE; ROWS_MAX] };
-        for (k, r) in spec.rows().iter().enumerate() {
-            let mut d = match r.kind {
-                Kind::Header => header(b, list, r)?,
-                Kind::Line => line(b, list, r, accent)?,
-                Kind::Card => card(b, list, r)?,
-                Kind::Action => action(b, list, r, accent)?,
-                Kind::Note => note(b, list, r)?,
+        for (k, r) in rows.iter().enumerate() {
+            let mut d = match head {
+                Some(r) if k == 0 => {
+                    let line = if r.line.is_empty() { ROOT } else { look::note(b, p.list, r.line.as_str())? };
+                    Drawn { title, line, ..NONE }
+                }
+                _ => row(b, p.list, r, accent)?,
             };
             b.submit(lv)?;
             (d.action, d.shape, d.texts, d.accent) = (r.action, shape_of(r), texts_of(r), r.accent);
@@ -759,7 +757,7 @@ fn update(b: &mut Batch, lv: &Lv, p: &mut Built, spec: &Spec, accent: i32) -> Re
             b.text(d.right, r.right.as_str())?;
         }
         if r.accent != d.accent {
-            recolor(b, d, r, accent)?;
+            hot(b, d, r, accent)?;
         }
         (d.texts, d.accent) = (t, r.accent);
         b.submit(lv)?;
@@ -767,140 +765,43 @@ fn update(b: &mut Batch, lv: &Lv, p: &mut Built, spec: &Spec, accent: i32) -> Re
     Ok(())
 }
 
-/// The colors that follow `accent`: the minutes of a train that is due, the grey line of a line in trouble.
-fn recolor(b: &mut Batch, d: &Drawn, r: &Row, accent: i32) -> Result<(), LvError> {
-    let hot = look::accent_text(accent);
-    if d.right != ROOT {
-        b.style(d.right, Prop::TextColor, 0, if r.accent { hot } else { look::WHITE })?;
-    } else if d.line != ROOT {
-        b.style(d.line, Prop::TextColor, 0, if r.accent { hot } else { look::GREY })?;
+/// The minutes of a train that is due, or the grey line of a line in trouble, in the accent.
+fn hot(b: &mut Batch, d: &Drawn, r: &Row, accent: i32) -> Result<(), LvError> {
+    if !d.sign {
+        return Ok(());
     }
-    Ok(())
+    let s = look::Sign { card: d.obj, name: d.title, value: d.line, big: d.right, unit: ROOT };
+    look::set_hot(b, s, r.accent.then_some(accent))
 }
 
-/// The stock list inside `parent` (a page of the pager, or the screen): the title, then the cards, scrolled by the
-/// crown and a drag, with the round scroll bar.
-fn list(b: &mut Batch, parent: Obj) -> Result<Obj, LvError> {
-    let list = b.create(Class::Obj, parent)?;
-    b.size(list, look::SCREEN, look::SCREEN)?;
-    for p in [Prop::PadRight, Prop::BorderWidth, Prop::Radius, Prop::BgOpa] {
-        b.style(list, p, 0, 0)?;
-    }
-    b.style(list, Prop::PadTop, 0, HEAD_Y)?;
-    b.style(list, Prop::PadLeft, 0, (look::SCREEN - look::CARD_W) / 2)?;
-    b.style(list, Prop::PadBottom, 0, look::SCREEN / 2 - look::CARD_H / 2)?;
-    b.style(list, Prop::PadRow, 0, look::CARD_GAP)?;
-    b.flex(list, Flow::Column, FlexAlign::Start, FlexAlign::Start, FlexAlign::Start)?;
-    b.scroll_bar(list)?;
-    b.knob(list)?;
-    Ok(list)
-}
-
-/// A label that ignores touches, `w` wide, cut with dots.
-fn text(b: &mut Batch, parent: Obj, s: &str, w: i32, font: i32, color: i32) -> Result<Obj, LvError> {
-    let l = b.create(Class::Label, parent)?;
-    b.size(l, w, if font == BIG { 60 } else if font == SMALL { 34 } else { 40 })?;
-    b.text(l, s)?;
-    if font != 0 {
-        b.style(l, Prop::TextFont, 0, font)?;
-    }
-    if color != look::WHITE {
-        b.style(l, Prop::TextColor, 0, color)?;
-    }
-    b.long_mode(l, LongMode::Dot)?;
-    b.flags(l, &[], &[Flag::Clickable, Flag::Scrollable])?;
-    Ok(l)
-}
-
-fn header(b: &mut Batch, list: Obj, r: &Row) -> Result<Drawn, LvError> {
-    let o = b.create(Class::Obj, list)?;
-    b.size(o, look::CARD_W, HEAD_H)?;
-    for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight, Prop::BorderWidth] {
-        b.style(o, p, 0, 0)?;
-    }
-    // black, so it covers the time when the list scrolls up, as the cards do
-    b.style(o, Prop::BgColor, 0, look::BLACK)?;
-    b.style(o, Prop::BgOpa, 0, 255)?;
-    b.flags(o, &[], &[Flag::Clickable, Flag::Scrollable])?;
-    // the glass is narrower up here: about 320 px across at the title
-    let title = text(b, o, r.title.as_str(), 320, 0, look::WHITE)?;
-    b.style(title, Prop::TextAlign, 0, 2)?;
-    b.align(title, Align::TopMid, 0, 0)?;
-    let line = text(b, o, r.line.as_str(), 340, SMALL, look::GREY)?;
-    b.style(line, Prop::TextAlign, 0, 2)?;
-    b.align(line, Align::TopMid, 0, 40)?;
-    Ok(Drawn { title, line, ..NONE })
-}
-
-/// A stock card with the line's color bar, the name, a smaller grey line, and the minutes large on the right.
-fn line(b: &mut Batch, list: Obj, r: &Row, accent: i32) -> Result<Drawn, LvError> {
-    let c = look::card(b, list)?;
-    let bar = b.create(Class::Obj, c)?;
-    b.size(bar, BAR_W, BAR_H)?;
-    for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight, Prop::BorderWidth] {
-        b.style(bar, p, 0, 0)?;
-    }
-    b.style(bar, Prop::Radius, 0, BAR_W / 2)?;
-    b.style(bar, Prop::BgColor, 0, r.color)?;
-    b.style(bar, Prop::BgOpa, 0, 255)?;
-    b.align(bar, Align::LeftMid, BAR_X, 0)?;
-    b.flags(bar, &[], &[Flag::Clickable, Flag::Scrollable])?;
-    let has_right = !r.right.is_empty();
-    let w = look::CARD_W - TEXT_X as i32 - if has_right { BIG_W + 40 } else { 40 };
-    let title = text(b, c, r.title.as_str(), w, 0, look::WHITE)?;
-    b.align(title, Align::LeftMid, TEXT_X, look::NAME_DY)?;
-    let line = text(b, c, r.line.as_str(), w, SMALL, look::GREY)?;
-    b.align(line, Align::LeftMid, TEXT_X, look::VALUE_DY + 2)?;
-    let mut d = Drawn { obj: c, title, line, ..NONE };
-    if has_right {
-        let due = r.right.as_str() == "Due";
-        d.right = text(b, c, r.right.as_str(), BIG_W, BIG, look::WHITE)?;
-        b.style(d.right, Prop::TextAlign, 0, 3)?;
-        b.align(d.right, Align::RightMid, BIG_R, if due { 0 } else { -14 })?;
-        if !due {
-            let unit = text(b, c, "min", BIG_W, SMALL, look::GREY)?;
-            b.style(unit, Prop::TextAlign, 0, 3)?;
-            b.align(unit, Align::RightMid, BIG_R, 30)?;
+/// A row below the title, from the kit.
+fn row(b: &mut Batch, list: Obj, r: &Row, accent: i32) -> Result<Drawn, LvError> {
+    Ok(match r.kind {
+        // a line's next train, as a station's sign shows it: the minutes large on the right, "min" under them
+        Kind::Line => {
+            let unit = if r.right.is_empty() || r.right.as_str() == "Due" { "" } else { "min" };
+            let s = look::sign_row(b, list, r.color, r.title.as_str(), r.line.as_str(), (r.right.as_str(), unit))?;
+            let d = Drawn { obj: s.card, title: s.name, line: s.value, right: s.big, sign: true, ..NONE };
+            if r.accent {
+                hot(b, &d, r, accent)?;
+            }
+            d
         }
-    }
-    recolor(b, &d, r, accent)?;
-    Ok(d)
-}
-
-fn card(b: &mut Batch, list: Obj, r: &Row) -> Result<Drawn, LvError> {
-    let c = look::card(b, list)?;
-    let w = look::CARD_W - 2 * look::TEXT_X;
-    let title = text(b, c, r.title.as_str(), w, 0, look::WHITE)?;
-    if r.line.is_empty() {
-        b.align(title, Align::LeftMid, look::TEXT_X as i16, 0)?;
-        return Ok(Drawn { obj: c, title, ..NONE });
-    }
-    b.align(title, Align::LeftMid, look::TEXT_X as i16, look::NAME_DY)?;
-    let line = text(b, c, r.line.as_str(), w, 0, look::GREY)?;
-    b.align(line, Align::LeftMid, look::TEXT_X as i16, look::VALUE_DY)?;
-    Ok(Drawn { obj: c, title, line, ..NONE })
-}
-
-fn action(b: &mut Batch, list: Obj, r: &Row, accent: i32) -> Result<Drawn, LvError> {
-    let (c, title) = look::action_row(b, list, r.title.as_str(), accent)?;
-    Ok(Drawn { obj: c, title, ..NONE })
-}
-
-/// Wrapped grey text, in the cards' text column.
-fn note(b: &mut Batch, list: Obj, r: &Row) -> Result<Drawn, LvError> {
-    let lines = r.line.len().div_ceil(26).max(1) as i32;
-    let l = b.create(Class::Label, list)?;
-    b.size(l, look::CARD_W, lines * 34 + 8)?;
-    b.style(l, Prop::PadLeft, 0, look::TEXT_X)?;
-    b.style(l, Prop::PadRight, 0, look::TEXT_X)?;
-    b.text(l, r.line.as_str())?;
-    b.style(l, Prop::TextFont, 0, SMALL)?;
-    b.style(l, Prop::TextColor, 0, look::GREY)?;
-    b.style(l, Prop::BgColor, 0, look::BLACK)?;
-    b.style(l, Prop::BgOpa, 0, 255)?;
-    b.long_mode(l, LongMode::Wrap)?;
-    b.flags(l, &[], &[Flag::Clickable, Flag::Scrollable])?;
-    Ok(Drawn { line: l, ..NONE })
+        Kind::Action => {
+            let (obj, title) = look::action_row(b, list, r.title.as_str(), accent)?;
+            Drawn { obj, title, ..NONE }
+        }
+        Kind::Note => Drawn { line: look::note(b, list, r.line.as_str())?, ..NONE },
+        // a title below the first row is a card with its name only
+        Kind::Card | Kind::Header if r.line.is_empty() || r.kind == Kind::Header => {
+            let (obj, title) = look::row(b, list, r.title.as_str())?;
+            Drawn { obj, title, ..NONE }
+        }
+        Kind::Card | Kind::Header => {
+            let (obj, title, line) = look::value_row(b, list, r.title.as_str(), r.line.as_str())?;
+            Drawn { obj, title, line, ..NONE }
+        }
+    })
 }
 
 /// The fonts: the system font, the clock's smaller one, the big one for the minutes. A batch of their own.
@@ -908,13 +809,7 @@ pub fn fonts(b: &mut Batch) -> Result<(), LvError> {
     look::font(b)
 }
 
-/// The screen black, labels white: the first batch of the screen.
+/// The first batch of the screen.
 pub fn theme(b: &mut Batch) -> Result<(), LvError> {
-    look::theme(b)?;
-    b.style(ROOT, Prop::BgColor, 0, look::BLACK)
-}
-
-/// "04:08", as the stock screens write the time.
-pub fn clock_text(hour: u8, minute: u8) -> Str<8> {
-    crate::str_of!(8, "{:02}:{:02}", hour, minute)
+    look::theme(b)
 }

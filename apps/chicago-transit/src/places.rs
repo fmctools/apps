@@ -64,20 +64,27 @@ pub fn metres(lat: i32, lon: i32, lat2: i32, lon2: i32) -> u32 {
     // 1e-5 degrees: 111.3 cm north-south, 82.9 cm east-west at Chicago's 41.9 degrees north
     let dy = (lat2 - lat) as i64 * 1113;
     let dx = (lon2 - lon) as i64 * 829;
-    (isqrt((dy * dy + dx * dx) as u64) / 1000) as u32
+    isqrt((dy * dy + dx * dx) as u64) / 1000
 }
 
-fn isqrt(n: u64) -> u64 {
-    if n < 2 {
-        return n;
+/// The square root rounded down, two bits at a time: no 64-bit division, whose code would take about 900 bytes of
+/// an image that is close to full. Under 2^64 the root fits a `u32`.
+fn isqrt(n: u64) -> u32 {
+    let (mut x, mut r) = (n, 0u64);
+    let mut bit = 1u64 << 62;
+    while bit > x {
+        bit >>= 2;
     }
-    let mut x = n;
-    let mut y = x.div_ceil(2);
-    while y < x {
-        x = y;
-        y = (x + n / x) / 2;
+    while bit != 0 {
+        if x >= r + bit {
+            x -= r + bit;
+            r = (r >> 1) + bit;
+        } else {
+            r >>= 1;
+        }
+        bit >>= 2;
     }
-    x
+    r as u32
 }
 
 /// The `n` nearest stations as (index in [`STATIONS`], metres), nearest first, filling `out`.
@@ -210,5 +217,40 @@ mod tests {
         assert_eq!(line("Pink Line"), Some(6));
         assert_eq!(line("22"), None);
         assert_eq!(LINES[0].color, 0xC066);
+    }
+
+    /// The root as Newton's method gives it, the way `metres` took it before.
+    fn newton(n: u64) -> u64 {
+        if n < 2 {
+            return n;
+        }
+        let (mut x, mut y) = (n, n.div_ceil(2));
+        while y < x {
+            x = y;
+            y = (x + n / x) / 2;
+        }
+        x
+    }
+
+    #[test]
+    fn the_root_is_rounded_down() {
+        let mut n = 1u64;
+        while n < 1 << 63 {
+            for v in [n - 1, n, n + 1, n * 3 / 2] {
+                assert_eq!(u64::from(isqrt(v)), newton(v), "{v}");
+            }
+            n <<= 1;
+        }
+        for v in (0..100_000u64).chain((1..2000u64).map(|k| k * k)).chain((1..2000u64).map(|k| k * k - 1)) {
+            assert_eq!(u64::from(isqrt(v)), newton(v), "{v}");
+        }
+        // every pair of stations, as `metres` gave it before
+        for a in STATIONS {
+            for b in STATIONS {
+                let (dy, dx) = ((b.lat - a.lat) as i64 * 1113, (b.lon - a.lon) as i64 * 829);
+                let before = (newton((dy * dy + dx * dx) as u64) / 1000) as u32;
+                assert_eq!(metres(a.lat, a.lon, b.lat, b.lon), before);
+            }
+        }
     }
 }
