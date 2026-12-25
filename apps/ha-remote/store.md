@@ -1,5 +1,6 @@
 Control up to ten Home Assistant entities from your watch: lights, switches, fans, plugs, anything that turns on and
-off. You pick them on your phone, each with its own name, section, icon and place, so everyone in a household can
+off (light, switch, fan, input_boolean, automation, script, siren, humidifier, remote). Covers, valves and groups have
+no on and off in Home Assistant, so the page doesn't offer them. You pick them on your phone, each with its own name, section, icon and place, so everyone in a household can
 have their own set. FMC Companion carries each request to Home Assistant, so there is no other phone app to install.
 
 - One card per control, grouped by section, in your order. The icon fills with the watch face's accent color while
@@ -30,7 +31,8 @@ own token if they like.
 
 Picked nothing? Then the watch shows the entities that have the Home Assistant label `watch` instead (up to ten, in
 order of entity id; `watch_fav` marks the favorites), the way the app worked before 0.4. That way reads all of them
-in one template, and Home Assistant answers templates only for administrators, so it needs an administrator's token.
+in one template, and Home Assistant answers templates only for administrators, so it needs an administrator's token. A
+labelled cover, valve or group shows up there but doesn't move when tapped.
 
 ## Settings
 

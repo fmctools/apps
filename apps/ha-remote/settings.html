@@ -47,8 +47,9 @@
   const MAX = 10, PER_KEY = 5, FAVORITES = 5, NAME_MAX = 15, SECTION_MAX = 10
   // a state over this many bytes is more than FMC Companion passes to the watch (miniapp-rpc, TOO_LARGE)
   const BODY_MAX = 3751
-  // what turns on and off with homeassistant.turn_on / turn_off
-  const DOMAINS = ["light", "switch", "fan", "input_boolean", "cover", "automation", "script", "siren", "humidifier", "remote", "group"]
+  // what the watch turns on and off: homeassistant.turn_on / turn_off call the domain's own turn_on / turn_off, which
+  // these have (a cover, a valve or a group has none, so a tap would do nothing)
+  const DOMAINS = ["light", "switch", "fan", "input_boolean", "automation", "script", "siren", "humidifier", "remote"]
   const ICONS = [["0", "From the name"], ["1", "Bulb"], ["2", "Ceiling light"], ["3", "Fan"]]
 
   let picks = [], found = new Map()
@@ -116,6 +117,7 @@
 
   const adding = id => {
     if (!validEntity(id)) throw new Error(`“${id}” isn't an entity id. It looks like light.kitchen: small letters, digits and _.`)
+    if (!DOMAINS.includes(id.split(".")[0])) throw new Error(`The watch turns on and off only these: ${DOMAINS.join(", ")}.`)
     if (!fits(id)) throw new Error(`“${id}” is too long for the watch together with the address.`)
     if (picks.some(p => p.entity == id)) throw new Error(`${id} is on the watch already.`)
     if (picks.length >= MAX) throw new Error(`The watch takes up to ${MAX} controls.`)

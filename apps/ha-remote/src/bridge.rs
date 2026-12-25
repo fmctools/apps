@@ -353,8 +353,8 @@ pub fn parse_pick(l: &[u8], url_len: usize) -> Option<Pick<'_>> {
 }
 
 /// The answer to `GET /api/states/<entity>`: Home Assistant's compact JSON, `{"entity_id":"…","state":"…",
-/// "attributes":{…},…}` in that order. The id must be the one asked for. `on` for `on` and `open`;
-/// `unavailable` and `unknown` are not available. The brightness is Home Assistant's 0-255 as percent.
+/// "attributes":{…},…}` in that order. The id must be the one asked for. `on` for `on`; `unavailable` and
+/// `unknown` are not available. The brightness is Home Assistant's 0-255 as percent.
 pub fn parse_state(body: &[u8], entity: &[u8]) -> Option<State> {
     let rest = body.strip_prefix(b"{\"entity_id\":\"")?.strip_prefix(entity)?.strip_prefix(b"\",\"state\":\"")?;
     let end = rest.iter().position(|&c| c == b'"')?;
@@ -370,7 +370,7 @@ pub fn parse_state(body: &[u8], entity: &[u8]) -> Option<State> {
         })
         .unwrap_or(0);
     Some(State {
-        on: s == b"on" || s == b"open",
+        on: s == b"on",
         available: s != b"unavailable" && s != b"unknown",
         brightness,
     })
@@ -624,10 +624,10 @@ impl Bridge {
             }
             Op::Pick(k) => {
                 if code.is_none() && k == 0 {
-                    // nothing picked: the labels
-                    self.picks = 0;
+                    // nothing picked: the labels. Picks shown until now go at once (`staged` is empty), so a
+                    // template Home Assistant refuses doesn't leave controls on screen that were taken off the watch.
                     self.begin(Op::Fetch, now, 0);
-                    return Effect::Ignored;
+                    return if self.picks > 0 { self.use_picks(m) } else { Effect::Ignored };
                 }
                 if code.is_some() {
                     self.stage(n);
@@ -1047,7 +1047,7 @@ mod tests {
         assert_eq!(parse_state(&json("light.x", "on", r#""brightness":1"#), b"light.x").unwrap().brightness, 0);
         assert!(!parse_state(&json("switch.k", "unavailable", ""), b"switch.k").unwrap().available);
         assert!(!parse_state(&json("switch.k", "unknown", ""), b"switch.k").unwrap().available);
-        assert!(parse_state(&json("cover.garage", "open", ""), b"cover.garage").unwrap().on);
+        assert!(!parse_state(&json("fan.attic", "off", ""), b"fan.attic").unwrap().on);
         // "brightness" inside a name is not the attribute
         let s = parse_state(&json("light.x", "on", r#""friendly_name":"a,\"brightness\":99""#), b"light.x").unwrap();
         assert_eq!(s.brightness, 0);
@@ -1187,6 +1187,21 @@ mod tests {
         feed(&mut b, http(id, 200, b"[]"), 8, &mut m);
         state(&mut b, 8 + AFTER_COMMAND_MS, &mut m, "switch.kettle", 200, &json("switch.kettle", "off", ""));
         assert!(m.pending.is_none() && !m.buttons[0].on);
+    }
+
+    #[test]
+    fn picks_taken_off_go_before_the_labels_answer() {
+        let (mut b, mut m) = picked(PICKS, None);
+        state(&mut b, 0, &mut m, "switch.kettle", 200, &json("switch.kettle", "on", ""));
+        b.reply(CHANGED, 5, &mut m);
+        give(&mut b, 5, &mut m, URL_KEY, Some(b"https://ha.example.net"));
+        assert_eq!(give(&mut b, 5, &mut m, PICK_KEYS[0], None), Effect::Configured);
+        assert!(m.buttons.iter().all(|b| !b.enabled) && m.favorites[0] == proto::NO_FAVORITE && b.picks == 0);
+        assert!(m.toggle_frame(0, 1).is_none());
+        let (id, _, p) = request(&mut b, 5, &mut m);
+        assert_eq!(parts(&p).1, b"https://ha.example.net/api/template");
+        feed(&mut b, http(id, 401, b"401: Unauthorized"), 5, &mut m);
+        assert!(m.note == Some(note::TOKEN_OR_PICK) && m.buttons.iter().all(|b| !b.enabled));
     }
 
     #[test]
