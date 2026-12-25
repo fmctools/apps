@@ -427,11 +427,12 @@ pub fn icon(s: &mut impl Surface, code: u8, cx: i32, cy: i32, r: i32, c: Rgb) {
     g.draw(s, cx - r - m, cy - r - m, cx + r + m, cy + r + m, c.rgb565(), 0);
 }
 
-/// The car: a chevron pointing up, lit on its left face, with a black rim so it reads over the white route.
+/// The car: a chevron pointing up, lit on its left face, with a black rim so it reads over the white route. It lies
+/// mostly behind the car's position, over road already driven, so the turn just ahead stays in sight.
 fn car(s: &mut impl Surface, fix: bool) {
     let (x, y) = CAR;
-    let shape = |k: i32| [(x, y - 24 - k), (x + 18 + k, y + 18 + k), (x, y + 8 + k / 2), (x - 18 - k, y + 18 + k)];
-    poly(s, &shape(5), 0, |_| 0);
+    let shape = |k: i32| [(x, y - 10 - k), (x + 13 + k, y + 18 + k), (x, y + 11 + k / 2), (x - 13 - k, y + 18 + k)];
+    poly(s, &shape(3), 0, |_| 0);
     let (lit, dark) = if fix { (WHITE.rgb565(), SHADE.rgb565()) } else { (GREY.rgb565(), TRACK.rgb565()) };
     poly(s, &shape(0), 0, |px| if px < x { lit } else { dark });
 }
@@ -723,10 +724,12 @@ pub fn draw(s: &mut Screen, m: &Model, ctx: &Ctx, cache: &mut Cache, runs: &mut 
         map::roads(s, m, &cache.fade, &lens);
     }
     if m.route_len >= 2 {
-        let p = (st.progress as usize).clamp(1, m.route_len);
         let line = &m.route[..m.route_len];
-        map::route(s, &line[..p], &lens, 10, PASSED);
-        map::route(s, &line[p - 1..], &lens, 16, WHITE);
+        // the line changes from passed to ahead under the car, wherever the glide has it
+        let (next, here) = map::split(line, &lens, st.progress as usize);
+        let on_screen = |p: &[i32; 2]| lens.to(*p);
+        map::route(s, line[..next].iter().map(on_screen).chain([here]), 10, PASSED);
+        map::route(s, core::iter::once(here).chain(line[next..].iter().map(on_screen)), 16, WHITE);
         let end = lens.to(line[line.len() - 1]);
         let end = (end.0 >> 4, end.1 >> 4);
         if geom::inside(end.0, end.1) {
@@ -827,9 +830,11 @@ mod tests {
         // the route ahead passes above the car, the car is drawn, the turn goes right of the centre
         assert_eq!(at(&fb, CAR.0, CAR.1 - 50), WHITE.rgb565());
         // the car: lit left face, shaded right face, a black rim above its tip
-        assert_eq!(at(&fb, CAR.0 - 5, CAR.1 + 4), WHITE.rgb565());
-        assert_eq!(at(&fb, CAR.0 + 5, CAR.1 + 4), SHADE.rgb565());
-        assert_eq!(at(&fb, CAR.0, CAR.1 - 27), 0);
+        assert_eq!(at(&fb, CAR.0 - 4, CAR.1 + 6), WHITE.rgb565());
+        assert_eq!(at(&fb, CAR.0 + 4, CAR.1 + 6), SHADE.rgb565());
+        assert_eq!(at(&fb, CAR.0, CAR.1 - 11), 0);
+        // and the route is in sight right in front of it
+        assert_eq!(at(&fb, CAR.0, CAR.1 - 15), WHITE.rgb565());
         assert_eq!(at(&fb, 388, 262), WHITE.rgb565()); // limit badge, above its digits
         assert_eq!(at(&fb, 388, 282 - 28), RED.rgb565());
         // 1.2 km left of a 1.18 km line: nothing done yet, the arc is all track

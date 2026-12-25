@@ -59,8 +59,8 @@ class Phone:
 
 
 def route_points() -> list[tuple[int, int]]:
-    """North 1 000 m, then east 1 000 m, a point every 50 m."""
-    return [(0, i * 50) for i in range(21)] + [(i * 50, 1000) for i in range(1, 21)]
+    """North 1 000 m, then east 1 000 m. Vela thins the line it sends: a straight road is its two ends."""
+    return [(0, 0), (0, 1000), (1000, 1000)]
 
 
 def grid() -> list[tuple[bool, list[tuple[int, int]]]]:

@@ -40,11 +40,43 @@ impl Lens {
     }
 }
 
-/// Calls `f` with each stretch of the line through `pts` that is within `m` px of the screen.
-pub fn stretches(lens: &Lens, pts: impl Iterator<Item = [i32; 2]>, m: i32, mut f: impl FnMut(Pt, Pt)) {
+/// Where the car is along `line`, on the screen: the index of the first point ahead of it, and the spot on the line.
+/// `next` is the phone's index of that point, a hint: the phone goes by the share of the way driven, and the car on the
+/// screen glides after the phone's, so the piece nearest the car, a few points either way, is the one it is on.
+pub fn split(line: &[[i32; 2]], lens: &Lens, next: usize) -> (usize, Pt) {
+    const REACH: usize = 6;
+    // squared distance another piece must be nearer by, so a road driven twice keeps the phone's: 2 px
+    const NEARER: i64 = (2 * SUB as i64).pow(2);
+    let car = (CAR.0 * SUB + SUB / 2, CAR.1 * SUB + SUB / 2);
+    let next = next.clamp(1, line.len() - 1);
+    let mut best = (i64::MAX, next, car);
+    let mut look = |i: usize| {
+        let (a, b) = (lens.to(line[i - 1]), lens.to(line[i]));
+        let (dx, dy) = ((b.0 - a.0) as i64, (b.1 - a.1) as i64);
+        let (dot, len2) = ((car.0 - a.0) as i64 * dx + (car.1 - a.1) as i64 * dy, dx * dx + dy * dy);
+        let k = (dot * 4096 / len2.max(1)).clamp(0, 4096);
+        let p = (a.0 + ((dx * k) >> 12) as i32, a.1 + ((dy * k) >> 12) as i32);
+        let d = ((p.0 - car.0) as i64).pow(2) + ((p.1 - car.1) as i64).pow(2);
+        if best.0 == i64::MAX || d + NEARER < best.0 {
+            best = (d, i, p);
+        }
+    };
+    look(next);
+    for k in 1..=REACH {
+        if next > k {
+            look(next - k);
+        }
+        if next + k < line.len() {
+            look(next + k);
+        }
+    }
+    (best.1, best.2)
+}
+
+/// Calls `f` with each stretch of the line through `pts`, points on the screen, that is within `m` px of it.
+pub fn stretches(pts: impl Iterator<Item = Pt>, m: i32, mut f: impl FnMut(Pt, Pt)) {
     let mut prev: Option<Pt> = None;
     for p in pts {
-        let p = lens.to(p);
         if let Some(q) = prev
             && let Some((a, b)) = clip(q, p, -m * SUB, (SIZE + m) * SUB - 1)
         {
@@ -121,7 +153,7 @@ impl Fade {
         self.seed((CAR.0 * SUB, CAR.1 * SUB));
         if m.route_len >= 2 {
             let from = (m.state.progress as usize).clamp(1, m.route_len) - 1;
-            stretches(lens, m.route[from..m.route_len].iter().copied(), 0, |a, b| {
+            stretches(m.route[from..m.route_len].iter().map(|p| lens.to(*p)), 0, |a, b| {
                 let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                 let steps = dx.abs().max(dy.abs()) / (CELL * SUB / 2) + 1;
                 let (sx, sy) = ((dx << 8) / steps, (dy << 8) / steps);
@@ -165,15 +197,15 @@ pub fn roads(s: &mut Screen, m: &Model, fade: &Fade, lens: &Lens) {
     let r = m.roads();
     for l in &r.lines[..r.n_lines] {
         let w = if l.major { 5 } else { 3 };
-        stretches(lens, r.line(l), w, |a, b| band(s, a, b, w, |x, y| fade.at(l.major, x, y)));
+        stretches(r.line(l).map(|p| lens.to(p)), w, |a, b| band(s, a, b, w, |x, y| fade.at(l.major, x, y)));
     }
 }
 
 /// The route's points `pts` as a line `w` px wide, its bends rounded.
-pub fn route(s: &mut Screen, pts: &[[i32; 2]], lens: &Lens, w: i32, c: Rgb) {
+pub fn route(s: &mut Screen, pts: impl Iterator<Item = Pt>, w: i32, c: Rgb) {
     let shade = shade_of(c.rgb565());
     let mut prev: Option<(Pt, Pt)> = None;
-    stretches(lens, pts.iter().copied(), w, |a, b| {
+    stretches(pts, w, |a, b| {
         band(s, a, b, w, |_, _| Some(&shade));
         if let Some((p, q)) = prev
             && q == a
@@ -389,7 +421,8 @@ mod tests {
     fn a_bend_leaves_no_hole() {
         let lens = Lens::new(Pose { x: 0, y: 0, course: 0 }, 1);
         let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        route(&mut Screen::Px(&mut px), &[[0, -50], [0, 60], [90, 60], [20, 130]], &lens, 16, Rgb(255, 255, 255));
+        let line = [[0, -50], [0, 60], [90, 60], [20, 130]];
+        route(&mut Screen::Px(&mut px), line.iter().map(|p| lens.to(*p)), 16, Rgb(255, 255, 255));
         for p in [[0, 0], [0, 60], [45, 60], [90, 60], [55, 95]] {
             let (x, y) = lens.to(p);
             for (dx, dy) in [(0, 0), (4, 0), (-4, 0), (0, 4), (0, -4)] {
@@ -403,9 +436,33 @@ mod tests {
         let shot = |x: i32| {
             let mut px = vec![0u16; (SIZE * SIZE) as usize];
             let lens = Lens::new(Pose { x, y: 0, course: 0 }, 3);
-            route(&mut Screen::Px(&mut px), &[[0, -50], [0, 60]], &lens, 16, Rgb(255, 255, 255));
+            route(&mut Screen::Px(&mut px), [[0, -50], [0, 60]].iter().map(|p| lens.to(*p)), 16, Rgb(255, 255, 255));
             px
         };
         assert!(shot(0) != shot(12), "a quarter of a pixel (0.75 m at 3 m/px) moved nothing");
+    }
+
+    #[test]
+    fn the_line_changes_colour_at_the_car() {
+        let line = [[0, 0], [0, 100], [100, 100]];
+        let car = (CAR.0 * SUB + SUB / 2, CAR.1 * SUB + SUB / 2);
+        let near = |p: Pt| (p.0 - car.0).abs() <= 2 && (p.1 - car.1).abs() <= 2;
+        let at = |x: i32, y: i32| Lens::new(Pose { x: x * 16, y: y * 16, course: 0 }, 1);
+        // half way up the first piece
+        let (next, p) = split(&line, &at(0, 50), 1);
+        assert!(next == 1 && near(p), "{next} {p:?}");
+        // the phone is past the corner already, the car on the screen is not there yet
+        let (next, p) = split(&line, &at(0, 90), 2);
+        assert!(next == 1 && near(p), "{next} {p:?}");
+        // the phone's index lags: the car is round the corner already
+        let (next, p) = split(&line, &at(40, 100), 1);
+        assert!(next == 2 && near(p), "{next} {p:?}");
+        // a road driven out and back: the way the phone says
+        let twice = [[0, 0], [0, 100], [0, 0]];
+        assert_eq!((split(&twice, &at(0, 50), 1).0, split(&twice, &at(0, 50), 2).0), (1, 2));
+        // beside the road: the nearest spot on it; before its start and past its end: the ends
+        assert_eq!(split(&line, &at(8, 50), 1).0, 1);
+        assert_eq!(split(&line, &at(0, -20), 1).1, at(0, -20).to([0, 0]));
+        assert_eq!(split(&line, &at(150, 100), 9), (2, at(150, 100).to([100, 100])));
     }
 }
