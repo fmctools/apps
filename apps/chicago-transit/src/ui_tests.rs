@@ -5,13 +5,29 @@ use crate::app::App;
 use crate::app::Which;
 use crate::ui::{self, Action, Gps, Kind, Page, Picked, Screen, Spec};
 use cmf_wp2_app::{Api, Event, Time, lv::*, stock};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use wp2_core::lvcmd::{self, Table};
 
-thread_local! {static STATE: RefCell<(Table, u8, usize, usize)> = RefCell::new((Table::new(), 0, 0, 0));}
+thread_local! {
+    static STATE: RefCell<(Table, u8, usize, usize)> = RefCell::new((Table::new(), 0, 0, 0));
+    /// The accent service answers as a Watch 3 Pro's loader: the pages then draw a clock.
+    static WP3: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A request to the accent service: its magic, and where the face's model is in the answer.
+const ACCENT_REQ: [u8; 4] = [0x1E, 128, 0, 0];
+const ACCENT_MODEL: usize = 17;
 
 extern "C" fn submit(p: *const u8, n: usize) -> i32 {
     let bytes = unsafe { std::slice::from_raw_parts(p, n) };
+    if n == 132 && bytes[..4] == ACCENT_REQ {
+        if !WP3.with(Cell::get) {
+            return -22;
+        }
+        // SAFETY: the SDK's request buffer, a static it writes and reads back
+        unsafe { *p.cast_mut().add(ACCENT_MODEL) = 1 };
+        return 0;
+    }
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         if let Err(e) = lvcmd::validate(bytes, &s.0, s.1) {
@@ -147,7 +163,7 @@ fn draw(b: &mut Batch, lv: &Lv, app: &App, screen: &mut Screen, spec: &mut Spec,
     if !screen.layout(b, lv, pages, at).unwrap() {
         screen.go(b, lv, at).unwrap();
     }
-    screen.time(b, lv, "04:08").unwrap();
+    screen.tick(b, lv, &api()).unwrap();
     let (shown, at) = screen.shown(pages, at);
     screen.keep_near(b, lv, at).unwrap();
     for (i, p) in shown.iter().enumerate() {
@@ -156,6 +172,12 @@ fn draw(b: &mut Batch, lv: &Lv, app: &App, screen: &mut Screen, spec: &mut Spec,
             screen.show(b, lv, i, spec, stock::ACCENT).unwrap();
         }
     }
+}
+
+/// A clock as `main` makes one, on a Watch 3 Pro (`wp3`, it shows) or a Watch Pro 2.
+fn clock(wp3: bool) -> cmf_look::Clock {
+    WP3.with(|w| w.set(wp3));
+    cmf_look::Clock::new(&api())
 }
 
 fn live() -> usize {
@@ -180,9 +202,12 @@ fn every_page_fits_the_loader() {
     let mut spec = Box::new(Spec::new());
     let (_, n) = ui::pages(&app);
     assert_eq!(n, 8, "Near you, six stops, Alerts");
-    for clock in [true, false] {
+    let mut first = [0; 2];
+    for wp3 in [true, false] {
         let mut screen = Box::new(Screen::new());
-        screen.setup(false, clock);
+        screen.setup(false, clock(wp3));
+        draw(&mut b, &lv, &app, &mut screen, &mut spec, 0, Gps::On, PICKED, 0);
+        first[wp3 as usize] = live();
         // swipe through every page and back, with every alert open
         for at in (0..n).chain((0..n).rev()) {
             for gps in [Gps::On, Gps::Off] {
@@ -198,9 +223,10 @@ fn every_page_fits_the_loader() {
         }
         screen.clear(&mut b, &lv).unwrap();
     }
+    assert_eq!(first[1] - first[0], n, "a clock on each page of a Watch 3 Pro");
     // next to the face: one page, no pager
     let mut screen = Box::new(Screen::new());
-    screen.setup(true, true);
+    screen.setup(true, clock(true));
     for at in 0..n {
         draw(&mut b, &lv, &app, &mut screen, &mut spec, at, Gps::On, PICKED, 0);
     }
@@ -208,7 +234,7 @@ fn every_page_fits_the_loader() {
     // an empty app too: cards that say why
     let empty = Box::new(App::new());
     let mut screen = Box::new(Screen::new());
-    screen.setup(false, true);
+    screen.setup(false, clock(true));
     for at in 0..2 {
         draw(&mut b, &lv, &empty, &mut screen, &mut spec, at, Gps::On, PICKED, 0);
     }
@@ -248,7 +274,7 @@ fn a_tick_draws_in_place() {
     let (lv, mut b) = start_lv();
     let app = full_app();
     let mut screen = Box::new(Screen::new());
-    screen.setup(false, true);
+    screen.setup(false, clock(true));
     let mut spec = Box::new(Spec::new());
     draw(&mut b, &lv, &app, &mut screen, &mut spec, 1, Gps::On, PICKED, 0);
     let objects = live();

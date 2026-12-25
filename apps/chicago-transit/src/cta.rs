@@ -246,7 +246,7 @@ pub fn parse_bus(b: &[u8], mut each: impl FnMut(u16, &[u8], Arrival)) -> Result<
                 flags |= DELAYED;
                 0
             }
-            m => core::str::from_utf8(m).ok().and_then(|m| m.trim().parse::<i32>().ok()).unwrap_or(0),
+            m => core::str::from_utf8(m).ok().and_then(|m| m.trim_ascii().parse::<i32>().ok()).unwrap_or(0),
         };
         let mut dest = Str::new();
         dest.push_json(json::field(o, "des").unwrap_or(b""));

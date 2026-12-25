@@ -88,7 +88,7 @@ pub fn field<'a>(b: &'a [u8], key: &str) -> Option<&'a [u8]> {
 
 /// A field as a number: `12`, `"12"`.
 pub fn number(b: &[u8], key: &str) -> Option<i32> {
-    core::str::from_utf8(field(b, key)?).ok()?.trim().parse().ok()
+    core::str::from_utf8(field(b, key)?).ok()?.trim_ascii().parse().ok()
 }
 
 /// A field as a flag: `true`, `"1"`, `1`, `"true"`.

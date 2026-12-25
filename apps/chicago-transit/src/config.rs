@@ -46,7 +46,7 @@ impl Key {
 
 /// A key setting's value: `$` for one FMC Companion keeps itself, else the key. Anything else: no key.
 pub fn parse_key(v: &[u8]) -> Key {
-    let k = core::str::from_utf8(v).unwrap_or("").trim();
+    let k = core::str::from_utf8(v).unwrap_or("").trim_ascii();
     if k == "$" {
         Key::Phone
     } else if (8..=KEY_MAX).contains(&k.len()) && k.bytes().all(|c| c.is_ascii_alphanumeric()) {

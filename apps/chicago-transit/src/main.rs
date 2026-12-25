@@ -119,8 +119,7 @@ mod device {
             unsafe { (&mut *core::ptr::addr_of_mut!(APP), &mut *core::ptr::addr_of_mut!(SCREEN), &mut *core::ptr::addr_of_mut!(SPEC)) };
         let single = api.on_page();
         // the Watch 3 Pro's loader draws no time over an app: the pages show it, as the stock screens do
-        let clock = cmf_wp2_app::accent::Accent::open(api).and_then(|a| a.face()).is_ok_and(|f| f.model == 1);
-        screen.setup(single, clock);
+        screen.setup(single, cmf_look::Clock::new(api));
         let mut accent = cmf_look::accent(api);
         let mut gps = gps_on(api, app);
         let mut picked = Picked { near: Which::Station(0), alert: None };
@@ -274,9 +273,7 @@ mod device {
         if !screen.layout(b, lv, pages, at)? && at != before {
             screen.go(b, lv, at)?;
         }
-        if let Some(t) = api.time() {
-            screen.time(b, lv, ui::clock_text(t.hour, t.minute).as_str())?;
-        }
+        screen.tick(b, lv, api)?;
         let shown = screen.shown(pages, at);
         screen.keep_near(b, lv, shown.1)?;
         for (i, page) in shown.0.iter().enumerate() {
