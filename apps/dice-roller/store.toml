@@ -1,4 +1,3 @@
 name = "Dice Roller"
 summary = "Tap, crown or shake roll D4–D100; hold anywhere to open settings"
-version = "0.1.5"
-author = "MultiTool"
+version = "0.1.6"
