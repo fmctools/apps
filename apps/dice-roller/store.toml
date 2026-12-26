@@ -1,0 +1,4 @@
+name = "Dice Roller"
+summary = "Tap, crown or shake roll D4–D100; hold anywhere to open settings"
+version = "0.1.7"
+screenshots = ["shots/main.png", "shots/rolled.png", "shots/settings.png"]
