@@ -7,6 +7,8 @@
 //! Dictate: hold the round button, speak, and release. The watch streams 8 kHz ADPCM to FMC Companion's
 //! `audio.transcribe`, then saves the transcript into the package's document folder.
 
+cmf_look::glyph_slots!(0);
+
 #[cfg_attr(not(any(target_os = "none", wp2_sim)), allow(dead_code))]
 mod browser;
 #[cfg(any(target_os = "none", wp2_sim))]
@@ -522,7 +524,9 @@ mod device {
                         };
                         m.browser.start(Action::List { offset, snapshot: 0 }, api.now());
                     }
-                    screen_dirty = true;
+                    // Pending polls and chunk acknowledgements change no visible state.
+                    // The view key covers status changes. History can replace same-length rows.
+                    screen_dirty |= was_history;
                 }
             }
         }

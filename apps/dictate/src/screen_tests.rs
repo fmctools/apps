@@ -10,7 +10,7 @@ use std::boxed::Box;
 use std::vec::Vec;
 use wp2_core::lvcmd::{self, Rec, Table};
 
-const FONTS: u8 = 0b11;
+const FONTS: u8 = 0b1111;
 
 fn batch() -> Batch {
     Batch::with_buf(Box::leak(Box::new([0; BUF])))
@@ -300,7 +300,7 @@ fn fonts_and_every_screen_validate_within_budget() {
     let mut b = batch();
     loader.open_fonts(&mut b);
     assert_eq!(loader.fonts, FONTS);
-    assert_eq!(loader.sizes.len(), 3);
+    assert_eq!(loader.sizes.len(), 2);
 
     let mut ui = None;
     for_each_screen(|label, m| {
@@ -566,4 +566,19 @@ fn text_chunks_with_invalid_utf8_show_the_empty_fallback() {
     let before = loader.sizes.len();
     loader.show(&mut b, &mut ui, &m);
     assert!(loader.sizes.len() > before);
+}
+
+#[test]
+fn compact_screens_replace_in_one_submission() {
+    let mut loader = Loader::new();
+    let mut b = batch();
+    loader.open_fonts(&mut b);
+    let mut ui = None;
+    let mut m = Box::new(Model::new());
+    for screen in [Screen::Home, Screen::Recording, Screen::Processing, Screen::Home] {
+        m.screen = screen;
+        let before = loader.sizes.len();
+        loader.show(&mut b, &mut ui, &m);
+        assert_eq!(loader.sizes.len() - before, 1, "{screen:?}");
+    }
 }

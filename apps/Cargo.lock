@@ -335,6 +335,7 @@ dependencies = [
 name = "dictate"
 version = "0.1.0"
 dependencies = [
+ "cmf-look",
  "cmf-wp2-app 0.1.0",
  "companion-rpc",
  "wp2-core",
