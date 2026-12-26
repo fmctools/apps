@@ -1,0 +1,68 @@
+{
+    "bustime-response": {
+        "prd": [
+            {
+                "tmstmp": "20261222 15:54",
+                "typ": "A",
+                "stpnm": "Clark & Belmont",
+                "stpid": "1820",
+                "vid": "1874",
+                "dstp": 686,
+                "rt": "22",
+                "rtdd": "22",
+                "rtdir": "Northbound",
+                "des": "Howard",
+                "prdtm": "20261222 15:55",
+                "tablockid": "22 -803",
+                "tatripid": "1040713",
+                "origtatripno": "262522629",
+                "dly": false,
+                "dyn": 0,
+                "prdctdn": "DUE",
+                "zone": "",
+                "psgld": "",
+                "stst": 57120,
+                "stsd": "2026-12-22",
+                "flagstop": 0
+            },
+            {
+                "tmstmp": "20261222 15:54",
+                "typ": "A",
+                "stpnm": "Clark & Belmont",
+                "stpid": "1820",
+                "vid": "1893",
+                "dstp": 9100,
+                "rt": "22",
+                "rtdd": "22",
+                "rtdir": "Northbound",
+                "des": "Howard",
+                "prdtm": "20261222 16:04",
+                "dly": false,
+                "dyn": 0,
+                "prdctdn": "9",
+                "zone": "",
+                "psgld": "HALF_EMPTY",
+                "flagstop": 0
+            },
+            {
+                "tmstmp": "20261222 15:54",
+                "typ": "A",
+                "stpnm": "Belmont & Clark",
+                "stpid": "1874",
+                "vid": "8021",
+                "dstp": 3000,
+                "rt": "77",
+                "rtdd": "77",
+                "rtdir": "Westbound",
+                "des": "Cumberland Blue Line",
+                "prdtm": "20261222 15:59",
+                "dly": true,
+                "dyn": 0,
+                "prdctdn": "4",
+                "zone": "",
+                "psgld": "",
+                "flagstop": 0
+            }
+        ]
+    }
+}

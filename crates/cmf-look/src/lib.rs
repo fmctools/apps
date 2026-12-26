@@ -183,7 +183,13 @@ pub fn layer(b: &mut Batch) -> Result<Obj, LvError> {
 /// The stock list: a full-screen column of cards from [`TOP`], [`CARD_GAP`] apart, that the crown and a drag scroll,
 /// with the round scroll bar. The last card can scroll up to the top. Returns (list, bar).
 pub fn list(b: &mut Batch) -> Result<(Obj, Obj), LvError> {
-    let page = b.create(Class::Obj, ROOT)?;
+    list_in(b, ROOT)
+}
+
+/// A [`list`] inside `parent`: a page of a [`pager`] or [`hpager`], so that each page scrolls on its own. The list
+/// made last has the crown; give it to the page settled on with `b.knob(list)`.
+pub fn list_in(b: &mut Batch, parent: Obj) -> Result<(Obj, Obj), LvError> {
+    let page = b.create(Class::Obj, parent)?;
     b.size(page, SCREEN, SCREEN)?;
     clear_pads(b, page)?;
     // see-through, as the stock list, so the loader's time shows above the first card
@@ -217,6 +223,11 @@ pub fn card(b: &mut Batch, parent: Obj) -> Result<Obj, LvError> {
     b.flags(c, &[], &[Flag::Scrollable])?;
     tappable(b, c)?;
     Ok(c)
+}
+
+/// Recolors a label made by a component, such as a [`sign_row`]'s value when its news changes.
+pub fn ink(b: &mut Batch, label: Obj, color: i32) -> Result<(), LvError> {
+    b.style(label, Prop::TextColor, 0, color)
 }
 
 fn label(b: &mut Batch, parent: Obj, text: &str, color: i32) -> Result<Obj, LvError> {
@@ -643,7 +654,9 @@ impl Live {
 /// The time at the top of the screen, as the stock screens of the Watch 3 Pro show it ("04:08", white, its glyphs at
 /// y 9..29): the loader draws no status bar there. The Watch Pro 2's loader draws its own over every app, so there
 /// the clock stays empty. One label per screen that shows it, made before what scrolls over it (a list's cards cover
-/// it, as stock ones do); a confirm has none.
+/// it, as stock ones do); a confirm has none. A copy made before any `add` is a fresh clock: one per page of a pager
+/// whose pages are built and dropped as it swipes.
+#[derive(Clone, Copy, Debug)]
 pub struct Clock {
     labels: [Obj; 4],
     count: usize,
