@@ -3,3 +3,4 @@ summary = "A little pixel cat that lives on your wrist: feed it, play with it, k
 version = "0.1.0"
 author = "arunk140"
 custom_ui = "game"
+screenshots = ["shots/pet.png", "shots/egg.png", "shots/names.png", "shots/games.png", "shots/catch.png", "shots/jump.png", "shots/settings.png"]
