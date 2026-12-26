@@ -1,0 +1,5 @@
+name = "Pixel Pet"
+summary = "A little pixel cat that lives on your wrist: feed it, play with it, keep it clean and tuck it in"
+version = "0.1.0"
+author = "arunk140"
+custom_ui = "game"
