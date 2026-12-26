@@ -19,6 +19,8 @@ phone answers `UNAVAILABLE` and `caps` doesn't list it. Request and record layou
 | `reminders`, `reminders.complete` | `reminders` | iOS | open reminders; mark one done |
 | `location` | `location` | both | 0.1° and the town |
 | `weather` | `weather` | both | now, the next hours (up to 24) and up to 7 days; hours need a companion of 2026-11-20 or later |
+| `audio.transcribe` | `transcription` | both | transcribe a recording with the user's speech settings |
+| `documents.list/read/create/write/append/delete` | `documents` | both | manage text files in a folder the user chooses for this app |
 | `http.get`, `http.request` | `http:<host>` | both | an HTTPS request to that host, body ≤ 2048 B |
 | `notifications` | `notifications` | Android | the notifications shown now |
 | `notify` | `notify` | both | a notification on the phone, or "find my phone" |
@@ -40,6 +42,39 @@ placeholder ("busy", "Reminder") instead.
 (published 2026-11-19 as `1.0.0.73-wp2.11`); the same update brings 16 app slots instead of 8. On an older stub the
 phone runs the job and throws the result away. The order of the Apps menu is set by the user in FMC Companion; an app
 can't change it.
+
+## Speech and documents
+
+Add `companion-rpc.workspace = true` under `[dependencies]` in the app's `Cargo.toml`.
+Use `caps` to check each method separately. Speech works without folder access, and a notes app
+can use documents without recording audio. Both use the existing app message channel.
+
+### Transcribe a recording
+
+1. Send `audio_start(id)`. Check the reply status, then call `SpeechSession::from_start(id, reply)`.
+   Keep the session for this recording. A new start replaces the previous recording and result.
+2. Send `session.chunk(seq, block)` in order from sequence zero. Use 8 kHz mono IMA ADPCM
+   and keep the recording between one and sixty seconds. Send `session.cancel(id)` if interrupted.
+3. Send `session.finish(id)`. Decode record zero with `speech_state`. For `SPEECH_PENDING`,
+   back off and call `session.result(id)` with a fresh request ID. Do not resend the audio.
+4. For `SPEECH_FINAL`, pass each remaining record to
+   `transcript.put(reply.index - 1, reply.total - 1, reply.record)`. Record zero is the state.
+   Treat `SPEECH_EMPTY` as no speech detected. Keep permission and transport failures distinct.
+
+The [compiled example](../crates/companion-rpc/src/audio.rs) shows how to build messages.
+Companion controls offline recognition, optional uploads and provider credentials per app.
+Never put a provider token in a watch package or print recordings or transcripts to logs.
+
+### Read or save a document
+
+Ask the user to choose a folder in Companion. Start `documents_list` with offset and snapshot zero.
+Use the returned snapshot for subsequent pages and the opaque document ID for `documents_read`.
+Only direct children ending in `.md`, `.markdown` or `.txt` with valid UTF-8 up to 64 KiB are visible.
+
+Use [the document helpers](../crates/companion-rpc/src/documents.rs) for mutations.
+Use a new operation ID per change and reuse it only when retrying the same change.
+Pass the expected revision for writes, appends and deletes. On a conflict, refresh the document
+before asking the user whether to retry. Keep the transcript available if saving fails.
 
 ## The Apps tab
 
