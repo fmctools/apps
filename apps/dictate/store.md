@@ -7,7 +7,7 @@ Hold the recording button on the watch, speak, and let go. Dictate sends the rec
 3. **Enable on-device / system speech recognition (default, no API key needed):**
    - **Android (13+):** Open **FMC Companion → Apps → Dictate**, turn on **Speech transcription**, and grant **Microphone** permission when prompted. Download your language pack in Android **Settings → Languages & input → On-device speech recognition** (or **Google → Settings → Voice → Offline speech recognition**).
    - **iOS:** Open **FMC Companion → Apps → Dictate**, enable **Speech transcription**, and allow **Speech Recognition** when prompted.
-4. **Optional hosted speech.** To use a Whisper-compatible service, open **Speech settings** on Android or **Speech provider** on iOS. Allow uploads, enter the HTTPS transcription endpoint, model and API key, then choose the order and save. Leave uploads off for offline use.
+4. **Optional hosted speech.** To use a Whisper-compatible service, open **Speech settings**. Enable **Allow cloud transcription** to reveal the provider settings. Enter the HTTPS transcription endpoint, model and API key, then choose the order and save. Leave uploads off for offline use.
 5. **Choose a Documents folder:** Open **FMC Companion → Apps → Dictate**, allow **Documents folder**, and tap **Choose folder** to select where `.md` notes are saved. Existing supported text files (`.md`, `.markdown`, `.txt`) in that folder will be accessible to Dictate.
 
 ## Features

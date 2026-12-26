@@ -701,7 +701,7 @@ enum Pending {
     Chunk { seq: u16, block: [u8; BLOCK_BYTES] },
     Finish,
     Result,
-    Cancel,
+    Cancel(rpc::SpeechSession),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -763,8 +763,7 @@ pub struct Model {
     pub samples: u32,
     pub text: [u8; rpc::TRANSCRIPT_MAX],
     pub text_len: usize,
-    operation: rpc::OperationId,
-    op_ready: bool,
+    speech: Option<rpc::SpeechSession>,
     transcript: rpc::Transcript,
     queue: BlockQueue,
     pending: Option<Pending>,
@@ -837,8 +836,7 @@ impl Model {
             samples: 0,
             text: [0; rpc::TRANSCRIPT_MAX],
             text_len: 0,
-            operation: [0; 16],
-            op_ready: false,
+            speech: None,
             transcript: rpc::Transcript::EMPTY,
             queue: BlockQueue::new(),
             pending: None,
@@ -949,8 +947,7 @@ impl Model {
         self.speech_final = false;
         self.speech_total = 0;
         self.result_at = u32::MAX;
-        self.operation = [0; 16];
-        self.op_ready = false;
+        self.speech = None;
         self.error = ErrorKind::None;
         self.retry = Retry::None;
         self.save = Save::None;
@@ -1085,7 +1082,7 @@ impl Model {
         let p = self.pending?;
         match p {
             Pending::Start => Some(rpc::audio_start(self.stream_id)),
-            Pending::Chunk { seq, block } => match rpc::audio_chunk(self.stream_id, seq, &block) {
+            Pending::Chunk { seq, block } => match self.speech.and_then(|s| s.chunk(seq, &block)) {
                 Some(msg) => Some(msg),
                 None => {
                     self.pending = None;
@@ -1093,9 +1090,9 @@ impl Model {
                     None
                 }
             },
-            Pending::Finish => Some(rpc::audio_finish(self.finish_id, self.operation)),
-            Pending::Result => Some(rpc::audio_result(self.finish_id, self.operation)),
-            Pending::Cancel => Some(rpc::audio_cancel(self.stream_id, self.operation)),
+            Pending::Finish => self.speech.map(|s| s.finish(self.finish_id)),
+            Pending::Result => self.speech.map(|s| s.result(self.finish_id)),
+            Pending::Cancel(s) => Some(s.cancel(self.stream_id)),
         }
     }
 
@@ -1108,7 +1105,7 @@ impl Model {
             if rc != 0 {
                 self.pending = None;
                 match p {
-                    Pending::Cancel => {}
+                    Pending::Cancel(_) => {}
                     Pending::Finish | Pending::Result => {
                         self.finish_retry_error(ErrorKind::NoPhone);
                     }
@@ -1116,7 +1113,7 @@ impl Model {
                         self.phase = Phase::Idle;
                         self.awaiting_finish = false;
                         self.result_at = u32::MAX;
-                        self.op_ready = false;
+                        self.speech = None;
                         self.queue.clear();
                         self.transcript.clear();
                         self.error = ErrorKind::NoPhone;
@@ -1134,7 +1131,7 @@ impl Model {
             match p {
                 Pending::Start => {}
                 Pending::Chunk { .. } => self.next_seq = self.next_seq.wrapping_add(1),
-                Pending::Finish | Pending::Result | Pending::Cancel => {}
+                Pending::Finish | Pending::Result | Pending::Cancel(_) => {}
             }
             return;
         }
@@ -1158,12 +1155,11 @@ impl Model {
         }
         if self.phase == Phase::Starting {
             if r.status == rpc::OK {
-                if r.total != 1 || r.index != 0 || r.record.len() != 16 {
+                let Some(session) = rpc::SpeechSession::from_start(self.stream_id, r) else {
                     self.start_error(ErrorKind::UpdateCompanion, false);
                     return true;
-                }
-                self.operation.copy_from_slice(r.record);
-                self.op_ready = true;
+                };
+                self.speech = Some(session);
                 if !self.released {
                     self.phase = Phase::Streaming;
                 } else if self.samples < rpc::AUDIO_SAMPLES_MIN {
@@ -1223,7 +1219,7 @@ impl Model {
                         self.protocol_error();
                         return true;
                     }
-                    self.op_ready = false;
+                    self.speech = None;
                     self.finish_hard_error(ErrorKind::NoSpeech);
                     return true;
                 }
@@ -1273,7 +1269,7 @@ impl Model {
                 }
             };
             if n == 0 {
-                self.op_ready = false;
+                self.speech = None;
                 self.finish_hard_error(ErrorKind::NoSpeech);
                 return true;
             }
@@ -1286,7 +1282,7 @@ impl Model {
         self.text_len = n;
         self.phase = Phase::Idle;
         self.awaiting_finish = false;
-        self.op_ready = false;
+        self.speech = None;
         self.result_at = u32::MAX;
         self.queue.clear();
         self.transcript.clear();
@@ -1312,7 +1308,7 @@ impl Model {
             return self.retry_delete(now);
         }
         match self.retry {
-            Retry::Finish if self.op_ready => {
+            Retry::Finish if self.speech.is_some() => {
                 self.transcript.clear();
                 self.speech_final = false;
                 self.speech_total = 0;
@@ -1343,7 +1339,7 @@ impl Model {
                 self.released = true;
                 self.input_done = true;
                 self.awaiting_finish = false;
-                self.op_ready = false;
+                self.speech = None;
                 self.result_at = u32::MAX;
                 true
             }
@@ -1464,11 +1460,11 @@ impl Model {
     pub fn abandon(&mut self) -> Option<rpc::Msg> {
         self.reading = false;
         self.browser.busy = false;
-        let cancel = self.op_ready.then(|| rpc::audio_cancel(self.stream_id, self.operation));
+        let cancel = self.speech.map(|s| s.cancel(self.stream_id));
         self.phase = Phase::Idle;
         self.screen = Screen::Home;
         self.pending = None;
-        self.op_ready = false;
+        self.speech = None;
         self.awaiting_finish = false;
         self.speech_final = false;
         self.speech_total = 0;
@@ -1527,7 +1523,7 @@ impl Model {
     fn start_error(&mut self, kind: ErrorKind, retry: bool) {
         self.phase = Phase::Idle;
         self.pending = None;
-        self.op_ready = false;
+        self.speech = None;
         self.awaiting_finish = false;
         self.result_at = u32::MAX;
         self.released = true;
@@ -1556,17 +1552,17 @@ impl Model {
         self.speech_final = false;
         self.speech_total = 0;
         self.error = kind;
-        self.retry = if self.op_ready { Retry::Finish } else { Retry::None };
+        self.retry = if self.speech.is_some() { Retry::Finish } else { Retry::None };
         self.error_back = Screen::Home;
         self.screen = Screen::Error;
         self.save = Save::None;
     }
 
     fn finish_hard_error(&mut self, kind: ErrorKind) {
-        let cancel = self.op_ready && kind == ErrorKind::Protocol;
+        let cancel = self.speech.filter(|_| kind == ErrorKind::Protocol);
         self.phase = Phase::Idle;
-        self.pending = cancel.then_some(Pending::Cancel);
-        self.op_ready = false;
+        self.pending = cancel.map(Pending::Cancel);
+        self.speech = None;
         self.awaiting_finish = false;
         self.result_at = u32::MAX;
         self.released = true;
@@ -1587,10 +1583,10 @@ impl Model {
     }
 
     fn abort_cancel(&mut self, kind: ErrorKind, clear_queue: bool) {
-        let cancel = self.op_ready;
+        let cancel = self.speech;
         self.phase = Phase::Idle;
-        self.pending = cancel.then_some(Pending::Cancel);
-        self.op_ready = false;
+        self.pending = cancel.map(Pending::Cancel);
+        self.speech = None;
         self.awaiting_finish = false;
         self.result_at = u32::MAX;
         self.released = true;
