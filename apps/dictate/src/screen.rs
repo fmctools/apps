@@ -958,14 +958,14 @@ fn history_row(b: &mut Batch, parent: Obj, name: &str, line: &str) -> Result<Obj
     b.style(row, Prop::BgColor, stock::PRESSED, stock::ROW_PRESSED)?;
     b.events(row, &[Ev::Clicked])?;
     let n = b.create(Class::Label, row)?;
-    b.size(n, 380, 46)?;
-    b.align(n, Align::LeftMid, 24, if line.is_empty() { 0 } else { -23 })?;
+    b.size(n, 342, 46)?;
+    b.align(n, Align::LeftMid, 46, if line.is_empty() { 0 } else { -23 })?;
     b.long_mode(n, LongMode::Dot)?;
     b.text(n, clip(name, 128))?;
     if !line.is_empty() {
         let s = b.create(Class::Label, row)?;
-        b.size(s, 380, 42)?;
-        b.align(s, Align::LeftMid, 24, 23)?;
+        b.size(s, 342, 42)?;
+        b.align(s, Align::LeftMid, 46, 23)?;
         b.style(s, Prop::TextColor, 0, stock::GREY)?;
         b.long_mode(s, LongMode::Dot)?;
         b.text(s, clip(line, 128))?;

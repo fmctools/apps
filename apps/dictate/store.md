@@ -1,13 +1,14 @@
-Hold the round button on the watch, speak, and let go. Dictate sends the recording to FMC Companion, transcribes it using your phone's speech recognizer by default (with optional Groq fallback), and saves the complete note as a Markdown file in your chosen folder while showing the latest transcript on your watch.
+Hold the round button on the watch, speak, and let go. Dictate sends the recording to FMC Companion, transcribes it on your phone by default (with optional Groq fallback), and saves the complete note as a Markdown file in your chosen folder while showing the latest transcript on your watch.
 
 ## Setup
 
 1. **Install firmware & app:** Install the [patched firmware](/firmware) and [App Loader](/firmware), then install **Dictate** onto your watch.
 2. **Connect FMC Companion:** Install [FMC Companion](https://github.com/fmctools/companion) and pair it with your watch.
 3. **Enable on-device / system speech recognition (default, no API key needed):**
-   - **Android (13+):** Open **FMC Companion → Apps → Dictate**, turn on speech transcription, and grant **Microphone** permission when prompted. For offline on-device transcription, download your language pack in Android **Settings → Languages & input → On-device speech recognition** (or **Google → Settings → Voice → Offline speech recognition**). If using online Google speech recognition, ensure **Speech Services by Google** has network access.
-   - **iOS:** Open **FMC Companion → Apps → Dictate**, enable speech transcription, and allow **Speech Recognition** when prompted.
+   - **Android (13+):** Open **FMC Companion → Apps → Dictate**, turn on **Speech transcription**, and grant **Microphone** permission when prompted. Download your language pack in Android **Settings → Languages & input → On-device speech recognition** (or **Google → Settings → Voice → Offline speech recognition**).
+   - **iOS:** Open **FMC Companion → Apps → Dictate**, enable **Speech transcription**, and allow **Speech Recognition** when prompted.
 4. **(Optional) Configure Groq fallback or primary provider:**
+   - Enable **Allow audio uploads to Groq** in Dictate’s permissions only if you want recordings sent to Groq.
    - Create an API key in the [Groq Console](https://console.groq.com) (`whisper-large-v3-turbo`).
    - In **FMC Companion → Apps → Dictate → Groq API key**, paste your key and choose your **Transcription order** (**System first** by default, or **Groq first**). Your key stays encrypted on your phone and is sent only to `api.groq.com`; it is never sent to the watch.
 5. **Choose a Documents folder:** Open **FMC Companion → Apps → Dictate**, allow **Documents folder**, and tap **Choose folder** to select where `.md` notes are saved. Existing supported text files (`.md`, `.markdown`, `.txt`) in that folder will be accessible to Dictate.

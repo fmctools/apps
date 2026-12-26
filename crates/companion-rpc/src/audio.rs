@@ -1,5 +1,8 @@
 //! `audio.transcribe` (0x42): IMA ADPCM speech blocks streamed from the watch, and an asynchronous transcript result.
 //!
+//! Grant `transcription` on the phone. Cloud access is a separate user choice.
+//! Keep the start request ID for chunks and the returned operation ID for finish, cancel and result.
+//!
 //! `start` opens one stream per package for a request id and returns a 16-byte operation id. Chunks use the start
 //! request id. `finish` starts finalization and returns pending or final; `result` polls the operation id; `cancel`
 //! drops the stream and its cached result.
