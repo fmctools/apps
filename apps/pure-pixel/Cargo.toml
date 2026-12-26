@@ -1,0 +1,15 @@
+[package]
+name = "pure-pixel"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+cmf-wp2-ui.workspace = true
+companion-rpc.workspace = true
+face-kit.workspace = true
+
+[[bin]]
+name = "pure-pixel"
+bench = false
