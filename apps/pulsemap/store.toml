@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "PulseMap"
+summary = "Galaxy Watch-style live street map over Vela n1 BLE with heading-up rotation and crown zoom"
+version = "0.1.0"
+author = "MOHD SAHIL"
+custom_ui = "drawing"
