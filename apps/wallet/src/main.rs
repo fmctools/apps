@@ -58,8 +58,10 @@ mod device {
     use crate::scroll::Scroll;
     use crate::symbol::Symbol;
     use crate::view::{self, Page};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP};
-    use cmf_wp2_ui::SIZE;
+    use cmf_wp2_app::{
+        Api, BUTTON, CROWN, Display, DisplayError, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_MOVE, TOUCH_UP,
+    };
+    use cmf_wp2_ui::{Fb, SIZE, Surface};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -70,11 +72,14 @@ mod device {
     const DOTS_MS: u32 = 1_500;
     /// Without cards the phone is asked again this often: the first card shows up by itself.
     const AGAIN_MS: u32 = 10_000;
+    /// Between the frames of a scroll without the direct display, which paces them itself.
     const FRAME_MS: u32 = 16;
+    /// After a frame the screen didn't take, and before a code is made ahead.
+    const SOON_MS: u32 = 50;
     /// The phone's word that the user saved something on the settings page (the companion's docs/miniapp-rpc.md).
     const CHANGED: &[u8] = b"R1C";
 
-    /// A card's code, kept while it is on the screen: encoding takes longer than a frame of the scroll.
+    /// A card's code, made before it is on the screen: encoding takes longer than a frame of the scroll.
     struct Code {
         card: Option<usize>,
         sym: Symbol,
@@ -85,19 +90,45 @@ mod device {
         const EMPTY: Code = Code { card: None, sym: Symbol::new(), place: None };
     }
 
-    static mut CODES: [Code; 2] = [Code::EMPTY; 2];
+    static mut CODES: [Code; 3] = [Code::EMPTY; 3];
     static mut SCRATCH: Symbol = Symbol::new();
     static mut BUF: [u8; BLOB] = [0; BLOB];
     static mut SYNC: Sync = Sync::new();
     static mut WALLET: Wallet = Wallet::new();
+
+    /// Where the frames go. The direct display shows whole frames; the plain screen (an older loader, the Watch 3 Pro,
+    /// the simulator) is read while it is drawn, so a scroll tears there.
+    enum Screen {
+        Unopened,
+        Direct(Display<'static>),
+        Plain,
+    }
+
+    // one type for both, or the app would hold its drawing twice
+    enum Ground<'a> {
+        Frame(Fb<'a>),
+        Screen(&'static Api),
+    }
+
+    impl Surface for Ground<'_> {
+        fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, c: u16) {
+            match self {
+                Ground::Frame(s) => s.rect(x, y, w, h, c),
+                Ground::Screen(s) => s.rect(x, y, w, h, c),
+            }
+        }
+
+        // the kit draws its own letters
+        fn text(&mut self, _: i32, _: i32, _: &str, _: u16) {}
+    }
 
     // Big things live in statics: the app's stack is 8 KiB, without a guard.
     struct App {
         api: &'static Api,
         wallet: &'static mut Wallet,
         scroll: Scroll,
-        /// The two pages a scroll shows at once: page `i` in `codes[i % 2]`.
-        codes: &'static mut [Code; 2],
+        /// The page shown and the ones next to it: page `i` in `codes[i % 3]`.
+        codes: &'static mut [Code; 3],
         scratch: &'static mut Symbol,
         sync: &'static mut Sync,
         /// What the last finished sync couldn't read: the first place, why, how many more.
@@ -108,6 +139,10 @@ mod device {
         used: u32,
         dots: bool,
         awake: bool,
+        /// The time and the GPS bars stand over the page.
+        bar: bool,
+        /// The last frame was one on the move: the page at rest is still to be drawn.
+        moved: bool,
     }
 
     impl App {
@@ -119,36 +154,66 @@ mod device {
             page < self.wallet.len()
         }
 
-        fn draw(&mut self, now: u32) {
+        /// `false`: the screen takes no frame now.
+        fn draw(&mut self, screen: &mut Screen) -> bool {
+            if let Screen::Unopened = screen {
+                *screen = match self.api.display() {
+                    Ok(d) => Screen::Direct(d),
+                    Err(DisplayError::Paused) => return false,
+                    Err(_) => Screen::Plain,
+                };
+            }
+            if let Screen::Direct(display) = screen {
+                let Ok(mut frame) = display.acquire() else { return false };
+                self.paint(&mut Ground::Frame(Fb::new(frame.pixels())));
+                frame.present().is_ok()
+            } else {
+                self.paint(&mut Ground::Screen(self.api));
+                self.api.show();
+                true
+            }
+        }
+
+        fn paint(&mut self, s: &mut Ground) {
+            let now = self.api.now();
+            self.moved = self.scroll.moving(now);
             let pos = self.scroll.at(now);
             let (top, off) = ((pos / SIZE) as usize, pos % SIZE);
-            self.page(top, -off);
+            self.page(s, top, -off);
             if off > 0 {
-                self.page(top + 1, SIZE - off);
+                self.page(s, top + 1, SIZE - off);
             }
             if self.dots {
                 let near = ((pos + SIZE / 2) / SIZE) as usize;
-                let mut s = self.api;
-                view::dots(&mut s, near, self.pages(), self.is_card(near));
+                view::dots(s, near, self.pages(), self.is_card(near));
             }
-            self.api.show();
         }
 
-        fn page(&mut self, i: usize, dy: i32) {
+        fn page(&mut self, s: &mut Ground, i: usize, dy: i32) {
+            self.encode(i);
             let page = if let Some(card) = self.wallet.get(i) {
-                let code = &mut self.codes[i % 2];
-                if code.card != Some(i) {
-                    code.place = crate::encode(card, &mut code.sym, self.scratch);
-                    code.card = Some(i);
-                }
+                let code = &self.codes[i % 3];
                 Page::Card(card.title(), code.place.map(|p| (&code.sym, p)))
             } else if let Some((place, why, more)) = self.problem {
                 Page::Problem(place, why, more)
             } else {
                 Page::Empty(self.ended.0)
             };
-            let mut s = self.api;
-            view::page(&mut s, &page, dy);
+            view::page(s, &page, dy);
+        }
+
+        fn encode(&mut self, i: usize) {
+            let code = &mut self.codes[i % 3];
+            if let Some(card) = self.wallet.get(i).filter(|_| code.card != Some(i)) {
+                code.place = crate::encode(card, &mut code.sym, self.scratch);
+                code.card = Some(i);
+            }
+        }
+
+        /// A page next to the one shown whose code isn't made yet.
+        fn missing(&self) -> Option<usize> {
+            let at = self.scroll.page;
+            [at + 1, at.wrapping_sub(1)].into_iter().find(|&i| self.is_card(i) && self.codes[i % 3].card != Some(i))
         }
 
         /// The user did something, or the pages are new: the dots show, and a card keeps the screen on again. The time
@@ -156,9 +221,15 @@ mod device {
         fn wake(&mut self, now: u32) {
             self.used = now;
             self.dots = true;
-            self.awake = self.is_card(self.scroll.page);
-            self.api.keep_screen_on(self.awake);
-            self.api.status_bar(!self.awake);
+            let card = self.is_card(self.scroll.page);
+            if self.awake != card {
+                self.awake = card;
+                self.api.keep_screen_on(card);
+            }
+            if self.bar == card {
+                self.bar = !card;
+                self.api.status_bar(!card);
+            }
         }
 
         fn rest(&mut self) {
@@ -166,8 +237,15 @@ mod device {
             self.api.keep_screen_on(false);
         }
 
-        /// The new cards. The page stays where it was: a value that couldn't be read adds a page after the cards.
-        fn synced(&mut self) {
+        /// Takes the new cards; `false` if nothing changed. The page stays where it was: a value that couldn't be read
+        /// adds a page after the cards.
+        fn synced(&mut self) -> bool {
+            // the usual sync brings what is here already: checking every card again would hold up a scroll
+            let good = self.sync.problems().iter().all(|p| p.is_none());
+            if good && self.problem.is_none() && *self.wallet == *self.sync.wallet() {
+                self.api.send(&self.sync.report());
+                return false;
+            }
             // the check encodes into the first code's place
             crate::check(self.sync, &mut self.codes[0].sym, self.scratch);
             for c in self.codes.iter_mut() {
@@ -184,6 +262,7 @@ mod device {
             if self.scroll.page >= self.pages() {
                 self.scroll.jump(self.pages() - 1);
             }
+            true
         }
     }
 
@@ -204,14 +283,18 @@ mod device {
             used: 0,
             dots: true,
             awake: false,
+            bar: true,
+            moved: false,
         };
+        let mut screen = Screen::Unopened;
         // an older loader without moves turns the page at the lift
         api.touch_moves(true);
         app.sync.start(api.now());
         app.wake(api.now());
-        app.draw(api.now());
         let mut message = [0u8; MSG_MAX];
         let mut paused = false;
+        // a frame the screen didn't take, to draw again
+        let mut held = !app.draw(&mut screen);
         loop {
             let now = api.now();
             let mut redraw = false;
@@ -226,8 +309,19 @@ mod device {
             if let Some(q) = app.sync.due(now) {
                 api.send(&q);
             }
-            let moving = app.scroll.moving(now);
-            let mut wait = if moving { FRAME_MS } else { app.sync.wait(now) };
+            let moving = !paused && (app.scroll.moving(now) || app.moved);
+            let mut wait = match screen {
+                Screen::Direct(_) if moving => 0,
+                _ if moving => FRAME_MS,
+                _ => app.sync.wait(now),
+            };
+            let ahead = if moving || paused { None } else { app.missing() };
+            if ahead.is_some() {
+                wait = wait.min(SOON_MS);
+            }
+            if held {
+                wait = SOON_MS;
+            }
             if app.wallet.len() == 0 && !paused && app.sync.state != State::Busy {
                 wait = wait.min(AGAIN_MS);
             }
@@ -248,24 +342,29 @@ mod device {
                 }
             }
             // a sync that has just given up, or dots that are due to go, don't wait for the next event
-            let event = api.event(if redraw || app.sync.state != was { 0 } else { wait });
+            let mut event = api.event(if redraw || app.sync.state != was { 0 } else { wait });
+            if let (Some(i), None, false) = (ahead, event, redraw) {
+                app.encode(i);
+            }
             let now = api.now();
             while let Some(m) = api.recv(&mut message) {
                 if m == CHANGED {
                     app.sync.start(now);
                 } else if app.sync.take(m, now) == Step::Done {
-                    app.synced();
-                    if !paused {
-                        app.wake(now);
+                    if app.synced() {
+                        if !paused {
+                            app.wake(now);
+                        }
+                        redraw = true;
                     }
-                    redraw = true;
                 }
             }
             if was == State::Busy && app.sync.state != State::Busy {
                 app.ended = (app.sync.state, now);
                 redraw = true;
             }
-            if let Some(e) = event {
+            // all that waits before the next frame, so that the frames don't lag behind the crown
+            while let Some(e) = event {
                 let pages = app.pages();
                 match e.kind {
                     BUTTON => {
@@ -304,11 +403,10 @@ mod device {
                     }
                     _ => {}
                 }
+                event = api.event(0);
             }
             // `moving` from before the event too: the frame at rest is drawn after the last one on the move
-            if !paused && (redraw || moving || app.scroll.moving(now)) {
-                app.draw(api.now());
-            }
+            held = !paused && (held || redraw || moving || app.scroll.moving(now)) && !app.draw(&mut screen);
         }
     }
 }
