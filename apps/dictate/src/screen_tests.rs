@@ -332,6 +332,10 @@ fn history_and_reader_replace_their_screen_cleanly() {
         m.reading = true;
         m.screen = Screen::Result;
         loader.show(&mut b, &mut ui, &m);
+        let reader = ui.as_ref().unwrap();
+        assert_ne!(reader.footer.0, 0);
+        assert_ne!(reader.footer.0, reader.root.0);
+        assert_eq!(click_input(reader, Input::Done), Some(Input::Done));
         m.reading = false;
         m.screen = Screen::History;
         m.browser.offset = 0;
@@ -547,7 +551,7 @@ fn home_to_recording_preserves_talk_handle_and_accepts_release() {
         m.samples = samples;
         loader.show(&mut b, &mut ui, &m);
         let frame = ui.as_ref().unwrap();
-        assert_eq!(frame.rounded, samples >= 4800);
+        assert_ne!(frame.arc.0, 0);
         assert_eq!(frame.talk.0, talk);
     }
     let rec = ui.as_ref().unwrap();

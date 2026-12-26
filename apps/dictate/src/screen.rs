@@ -47,7 +47,7 @@ pub struct Ui {
     pub talk_label: Obj,
     pub elapsed: Obj,
     pub arc: Obj,
-    rounded: bool,
+    footer: Obj,
     bindings: [Binding; MAX_BINDINGS],
     count: u8,
 }
@@ -61,7 +61,7 @@ impl Ui {
             talk_label: Obj(0),
             elapsed: Obj(0),
             arc: Obj(0),
-            rounded: false,
+            footer: Obj(0),
             bindings: [Binding {
                 handle: 0,
                 input: Input::Nothing,
@@ -111,6 +111,9 @@ fn show_with(
     }
     if let Some(ui) = old.take() {
         // Delete and paint in the same LVGL submission to avoid a blank frame.
+        if ui.footer.0 != 0 {
+            b.del(ui.footer)?;
+        }
         b.del(ui.root)?;
     }
     let ui = match m.screen {
@@ -266,38 +269,57 @@ fn home(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError> 
         b,
         root,
         if m.selected.is_some() {
-            "Hold to append"
+            "Append"
         } else {
-            "Hold to record"
+            "Hold"
         },
         look::ACCENT,
     )?;
-    b.size(talk, 318, 106)?;
-    b.style(talk, Prop::Radius, 0, 53)?;
+    b.size(talk, 164, 164)?;
+    b.style(talk, Prop::Radius, 0, 82)?;
     b.align(talk, Align::Center, 0, -9)?;
     b.events(talk, &[Ev::Pressed, Ev::Released])?;
     ui.talk = talk;
     ui.talk_label = label;
     if m.selected.is_some() {
         let (new, _) = look::button_row(b, chrome, "New note")?;
-        b.size(new, 288, 66)?;
-        b.align(new, Align::TopMid, 0, 291)?;
+        b.size(new, 268, 58)?;
+        b.align(new, Align::TopMid, 0, 316)?;
         ui.bind(new, Input::NewNote);
     }
     let (history, _) = look::button_row(b, chrome, history_label(m.history.len).as_str())?;
     b.size(
         history,
-        if m.selected.is_some() { 228 } else { 290 },
-        if m.selected.is_some() { 58 } else { 82 },
+        if m.selected.is_some() { 210 } else { 218 },
+        if m.selected.is_some() { 56 } else { 68 },
     )?;
     b.align(
         history,
         Align::TopMid,
         0,
-        if m.selected.is_some() { 367 } else { 294 },
+        if m.selected.is_some() { 382 } else { 354 },
     )?;
     ui.bind(history, Input::History);
     Ok(ui)
+}
+
+// Match the app icon without a bitmap. Keep all hit testing on the held button.
+fn microphone(b: &mut Batch, parent: Obj) -> Result<(), LvError> {
+    let color = look::on_accent(look::ACCENT);
+    for (w, h, y) in [(32, 54, -14), (8, 18, 29), (38, 7, 38)] {
+        let part = b.create(Class::Obj, parent)?;
+        b.size(part, w, h)?;
+        b.align(part, Align::Center, 0, y)?;
+        b.style(part, Prop::Radius, 0, w.min(h) / 2)?;
+        b.style(part, Prop::BgColor, 0, color)?;
+        b.style(part, Prop::BgOpa, 0, 255)?;
+        b.style(part, Prop::BorderWidth, 0, 0)?;
+        b.flags(part, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    }
+    let cradle = look::ring(b, parent, 60, 7, 100, color)?;
+    b.angles(cradle, 0, 180, 0)?;
+    b.style(cradle, Prop::ArcColor, 0, color)?;
+    b.align(cradle, Align::Center, 0, -5)
 }
 
 fn recording_in_place(
@@ -308,7 +330,7 @@ fn recording_in_place(
 ) -> Result<Ui, LvError> {
     // Keep the pressed object alive until release.
     if ui.chrome.0 == 0 {
-        update_meter(b, &mut ui, m)?;
+        update_meter(b, &ui, m)?;
         return Ok(ui);
     }
     b.del(ui.chrome)?;
@@ -318,17 +340,24 @@ fn recording_in_place(
     }
     ui.chrome = Obj(0);
     ui.count = 0;
-    b.text(ui.talk_label, "Release")?;
+    b.del(ui.talk_label)?;
+    ui.talk_label = Obj(0);
+    b.size(ui.talk, 200, 200)?;
+    b.style(ui.talk, Prop::Radius, 0, 100)?;
+    b.align(ui.talk, Align::Center, 0, -9)?;
+    microphone(b, ui.talk)?;
     let title = look::caption(b, ui.root, "Recording")?;
     look::ink(b, title, look::WHITE)?;
     room(b, flush, 500)?;
     let value = (m.samples.min(crate::model::MAX_SAMPLES) * 100 / crate::model::MAX_SAMPLES) as i32;
     ui.arc = look::ring(b, ui.root, 238, 8, value, look::ACCENT)?;
     b.align(ui.arc, Align::Center, 0, -9)?;
-    b.flags(ui.arc, &[Flag::Hidden], &[])?;
-    round_button(b, &mut ui, m.samples)?;
+
     ui.elapsed = look::big_text(b, ui.root, elapsed(m.samples).as_str(), 240)?;
-    b.align(ui.elapsed, Align::TopMid, 0, 350)?;
+    b.align(ui.elapsed, Align::TopMid, 0, 347)?;
+    let hint = look::caption(b, ui.root, "Release to save")?;
+    b.style(hint, Prop::TextFont, 0, look::NOTE_FONT as i32)?;
+    b.align(hint, Align::TopMid, 0, 404)?;
     Ok(ui)
 }
 
@@ -454,11 +483,41 @@ fn action(
     input: Input,
 ) -> Result<(), LvError> {
     room(b, flush, 400)?;
-    let (row, label) = look::button_row(b, ui.root, text)?;
-    if matches!(input, Input::Delete) {
-        look::ink(b, label, DANGER)?;
-    }
+    let (row, _) = look::button_row(b, ui.root, text)?;
     ui.bind(row, input);
+    Ok(())
+}
+
+// Keep final actions outside the scrolling content so long notes stay readable.
+fn footer(
+    b: &mut Batch,
+    flush: &mut Flush<'_>,
+    ui: &mut Ui,
+    buttons: &[(&str, Input)],
+) -> Result<(), LvError> {
+    room(b, flush, 1000)?;
+    b.size(ui.root, look::SCREEN, 336)?;
+    ui.footer = look::layer(b)?;
+    b.size(ui.footer, look::SCREEN, 130)?;
+    b.align(ui.footer, Align::BottomMid, 0, 0)?;
+    for (i, &(text, input)) in buttons.iter().enumerate() {
+        let (btn, label) = look::button_row(b, ui.footer, text)?;
+        let (width, x, y) = if buttons.len() == 1 {
+            (200, 0, 22)
+        } else {
+            (146, if i == 0 { -77 } else { 77 }, 6)
+        };
+        b.size(btn, width, 66)?;
+        b.style(btn, Prop::Radius, 0, 33)?;
+        b.align(btn, Align::TopMid, x, y)?;
+        if buttons.len() > 1 {
+            b.style(label, Prop::TextFont, 0, look::SMALL_FONT as i32)?;
+        }
+        if matches!(input, Input::Delete | Input::ConfirmDelete) || (buttons.len() == 2 && input == Input::Done && i == 1) {
+            look::ink(b, label, DANGER)?;
+        }
+        ui.bind(btn, input);
+    }
     Ok(())
 }
 
@@ -481,8 +540,8 @@ fn error(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError>
         ("Done", Input::Done)
     };
     let (btn, _) = look::button_row(b, ui.root, label)?;
-    b.size(btn, 262, 80)?;
-    b.align(btn, Align::TopMid, 0, 330)?;
+    b.size(btn, 200, 66)?;
+    b.align(btn, Align::TopMid, 0, 358)?;
     ui.bind(btn, input);
     Ok(ui)
 }
@@ -560,7 +619,7 @@ fn result(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError
         return Ok(ui);
     }
     if m.reading && m.browser.failed {
-        action(b, flush, &mut ui, "Retry", Input::ReaderRetry)?;
+        footer(b, flush, &mut ui, &[("Retry", Input::ReaderRetry)])?;
         return Ok(ui);
     }
     if text_chunks(b, flush, page, &m.text[..m.text_len])? == 0 {
@@ -573,27 +632,15 @@ fn result(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError
         if m.browser.more {
             action(b, flush, &mut ui, "Next part", Input::LoadMore)?;
         }
-        action(b, flush, &mut ui, "Continue", Input::Done)?;
         if m.can_delete() {
-            action(b, flush, &mut ui, "Delete", Input::Delete)?;
+            footer(b, flush, &mut ui, &[("Continue", Input::Done), ("Delete", Input::Delete)])?;
+        } else {
+            footer(b, flush, &mut ui, &[("Continue", Input::Done)])?;
         }
-    } else {
-        if m.save == Save::Failed {
-            action(b, flush, &mut ui, "Retry", Input::Retry)?;
-        }
-        if !m.save_busy() && m.save != Save::Pending {
-            action(
-                b,
-                flush,
-                &mut ui,
-                if m.save == Save::Failed {
-                    "Discard"
-                } else {
-                    "Done"
-                },
-                Input::Done,
-            )?;
-        }
+    } else if m.save == Save::Failed {
+        footer(b, flush, &mut ui, &[("Retry", Input::Retry), ("Discard", Input::Done)])?;
+    } else if !m.save_busy() && m.save != Save::Pending {
+        footer(b, flush, &mut ui, &[("Done", Input::Done)])?;
     }
     Ok(ui)
 }
@@ -626,7 +673,7 @@ fn history(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
             },
         )?;
         if m.browser.failed {
-            action(b, flush, &mut ui, "Retry", Input::Retry)?;
+            footer(b, flush, &mut ui, &[("Retry", Input::Retry)])?;
         }
         return Ok(ui);
     }
@@ -674,7 +721,7 @@ fn history(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
             action(b, flush, &mut ui, "Next page", Input::Next)?;
         }
         if m.browser.failed {
-            action(b, flush, &mut ui, "Retry", Input::Retry)?;
+            footer(b, flush, &mut ui, &[("Retry", Input::Retry)])?;
         }
     }
     Ok(ui)
@@ -694,17 +741,11 @@ fn confirm(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
             "This deletes the file on your phone."
         },
     )?;
-    action(b, flush, &mut ui, "Cancel", Input::Cancel)?;
-    action(
-        b,
-        flush,
-        &mut ui,
-        if m.delete_failed() { "Retry" } else { "Delete" },
-        Input::ConfirmDelete,
-    )?;
+    let label = if m.delete_failed() { "Retry" } else { "Delete" };
+    footer(b, flush, &mut ui, &[("Cancel", Input::Cancel), (label, Input::ConfirmDelete)])?;
     Ok(ui)
 }
-pub fn update_recording(b: &mut Batch, lv: &Lv, ui: &mut Ui, m: &Model) -> Result<(), LvError> {
+pub fn update_recording(b: &mut Batch, lv: &Lv, ui: &Ui, m: &Model) -> Result<(), LvError> {
     if ui.elapsed.0 == 0 {
         return Ok(());
     }
@@ -712,28 +753,7 @@ pub fn update_recording(b: &mut Batch, lv: &Lv, ui: &mut Ui, m: &Model) -> Resul
     b.submit(lv)
 }
 
-// Reuse the meter tick and the original press target. Reveal the ring only
-// when the pill fits inside it, then stop changing geometry.
-fn round_button(b: &mut Batch, ui: &mut Ui, samples: u32) -> Result<(), LvError> {
-    if ui.rounded {
-        return Ok(());
-    }
-    let t = (samples.min(4_800) / 48) as i32;
-    let remaining = (100 - t) * (100 - t);
-    let width = 200 + 118 * remaining / 10_000;
-    let height = 200 - 94 * remaining / 10_000;
-    b.size(ui.talk, width, height)?;
-    b.style(ui.talk, Prop::Radius, 0, height / 2)?;
-    b.align(ui.talk, Align::Center, 0, -9)?;
-    if t == 100 {
-        b.flags(ui.arc, &[], &[Flag::Hidden])?;
-        ui.rounded = true;
-    }
-    Ok(())
-}
-
-fn update_meter(b: &mut Batch, ui: &mut Ui, m: &Model) -> Result<(), LvError> {
-    round_button(b, ui, m.samples)?;
+fn update_meter(b: &mut Batch, ui: &Ui, m: &Model) -> Result<(), LvError> {
     let t = elapsed(m.samples);
     b.text(ui.elapsed, t.as_str())?;
     let value = (m.samples.min(crate::model::MAX_SAMPLES) * 100 / crate::model::MAX_SAMPLES) as i32;
