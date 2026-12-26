@@ -1,5 +1,8 @@
 //! `audio.transcribe` (0x42): IMA ADPCM speech blocks streamed from the watch, and an asynchronous transcript result.
 //!
+//! Grant `transcription` on the phone. Cloud access is a separate user choice.
+//! Keep the start request ID for chunks and the returned operation ID for finish, cancel and result.
+//!
 //! `start` opens one stream per package for a request id and returns a 16-byte operation id. Chunks use the start
 //! request id. `finish` starts finalization and returns pending or final; `result` polls the operation id; `cancel`
 //! drops the stream and its cached result.
@@ -137,4 +140,76 @@ impl Default for Transcript {
     fn default() -> Transcript {
         Transcript::EMPTY
     }
+}
+
+/// A recording accepted by Companion. Keep this handle until the final result or cancellation.
+/// Provider selection and credentials stay on the phone.
+///
+/// ```
+/// use companion_rpc::{Reply, SpeechSession, OK, audio_start};
+/// let start = audio_start(7);
+/// // Send start over the app channel, then parse the response with reply().
+/// let response = Reply { id: 7, status: OK, index: 0, total: 1, record: &[1; 16] };
+/// let session = SpeechSession::from_start(7, response).unwrap();
+/// let first = session.chunk(0, &[0, 0, 0, 0, 0x12]).unwrap();
+/// let finish = session.finish(8);
+/// // If speech_state reports SPEECH_PENDING, poll without uploading the audio again.
+/// let poll = session.result(9);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeechSession {
+    stream_id: u8,
+    operation: OperationId,
+}
+
+impl SpeechSession {
+    /// Accept only a complete, successful reply to the expected start request.
+    /// Inspect the reply status separately to handle permission or provider errors.
+    pub fn from_start(stream_id: u8, reply: crate::Reply<'_>) -> Option<Self> {
+        if reply.id != stream_id || reply.status != crate::OK || reply.index != 0 || reply.total != 1 {
+            return None;
+        }
+        Some(Self { stream_id, operation: reply.record.try_into().ok()? })
+    }
+
+    /// Encode one IMA ADPCM block, starting at sequence zero.
+    pub fn chunk(&self, seq: u16, block: &[u8]) -> Option<Msg> {
+        audio_chunk(self.stream_id, seq, block)
+    }
+
+    /// Submit the recording for transcription.
+    pub fn finish(&self, id: u8) -> Msg {
+        audio_finish(id, self.operation)
+    }
+
+    /// Request the result of this operation using a fresh request ID.
+    pub fn result(&self, id: u8) -> Msg {
+        audio_result(id, self.operation)
+    }
+
+    /// Abandon this recording.
+    pub fn cancel(&self, id: u8) -> Msg {
+        audio_cancel(id, self.operation)
+    }
+}
+
+#[test]
+fn speech_session_validates_start_and_preserves_wire_format() {
+    use crate::{OK, Reply};
+    let r = Reply { id: 7, status: OK, index: 0, total: 1, record: &[3; 16] };
+    for invalid in [
+        Reply { id: 8, ..r },
+        Reply { status: 1, ..r },
+        Reply { index: 1, ..r },
+        Reply { total: 2, ..r },
+        Reply { record: &[0; 15], ..r },
+        Reply { record: &[0; 17], ..r },
+    ] {
+        assert!(SpeechSession::from_start(7, invalid).is_none());
+    }
+    let session = SpeechSession::from_start(7, r).unwrap();
+    assert_eq!(&*session.chunk(1, &[0; 8]).unwrap(), &*audio_chunk(7, 1, &[0; 8]).unwrap());
+    assert_eq!(&*session.finish(8), &*audio_finish(8, [3; 16]));
+    assert_eq!(&*session.result(9), &*audio_result(9, [3; 16]));
+    assert_eq!(&*session.cancel(10), &*audio_cancel(10, [3; 16]));
 }

@@ -1,6 +1,9 @@
 //! The watch side of FMC Companion's miniapp RPC: what a watch app sends to ask the phone for its calendar,
 //! reminders, weather, a web request and the rest, and how it reads the answers.
 //!
+//! For speech recognition, start with [`audio_start`] and [`SpeechSession`]. The phone owns
+//! provider selection. The watch can use [`Transcript`] without requesting document access.
+//!
 //! The contract is `docs/miniapp-rpc.md` in the companion repo (github.com/fmctools/companion); its byte layouts are
 //! pinned by `rpc-vectors.json` there, a copy of which `tests/vectors.rs` checks this crate against. `no_std`, no
 //! allocation: requests are built into a [`Msg`] (128 bytes on the stack), records decode into owned structs whose

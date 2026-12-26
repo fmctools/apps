@@ -10,7 +10,7 @@ use std::boxed::Box;
 use std::vec::Vec;
 use wp2_core::lvcmd::{self, Rec, Table};
 
-const FONTS: u8 = 0b11;
+const FONTS: u8 = 0b1111;
 
 fn batch() -> Batch {
     Batch::with_buf(Box::leak(Box::new([0; BUF])))
@@ -300,7 +300,7 @@ fn fonts_and_every_screen_validate_within_budget() {
     let mut b = batch();
     loader.open_fonts(&mut b);
     assert_eq!(loader.fonts, FONTS);
-    assert_eq!(loader.sizes.len(), 3);
+    assert_eq!(loader.sizes.len(), 2);
 
     let mut ui = None;
     for_each_screen(|label, m| {
@@ -332,6 +332,10 @@ fn history_and_reader_replace_their_screen_cleanly() {
         m.reading = true;
         m.screen = Screen::Result;
         loader.show(&mut b, &mut ui, &m);
+        let reader = ui.as_ref().unwrap();
+        assert_ne!(reader.footer.0, 0);
+        assert_ne!(reader.footer.0, reader.root.0);
+        assert_eq!(click_input(reader, Input::Done), Some(Input::Done));
         m.reading = false;
         m.screen = Screen::History;
         m.browser.offset = 0;
@@ -543,6 +547,13 @@ fn home_to_recording_preserves_talk_handle_and_accepts_release() {
 
     m.screen = Screen::Recording;
     loader.show(&mut b, &mut ui, &m);
+    for samples in [0, 800, 2400, 4000, 4800, 8000] {
+        m.samples = samples;
+        loader.show(&mut b, &mut ui, &m);
+        let frame = ui.as_ref().unwrap();
+        assert_ne!(frame.arc.0, 0);
+        assert_eq!(frame.talk.0, talk);
+    }
     let rec = ui.as_ref().unwrap();
     assert_eq!(rec.root.0, root);
     assert_eq!(rec.talk.0, talk);
@@ -566,4 +577,19 @@ fn text_chunks_with_invalid_utf8_show_the_empty_fallback() {
     let before = loader.sizes.len();
     loader.show(&mut b, &mut ui, &m);
     assert!(loader.sizes.len() > before);
+}
+
+#[test]
+fn compact_screens_replace_in_one_submission() {
+    let mut loader = Loader::new();
+    let mut b = batch();
+    loader.open_fonts(&mut b);
+    let mut ui = None;
+    let mut m = Box::new(Model::new());
+    for screen in [Screen::Home, Screen::Recording, Screen::Processing, Screen::Home] {
+        m.screen = screen;
+        let before = loader.sizes.len();
+        loader.show(&mut b, &mut ui, &m);
+        assert_eq!(loader.sizes.len() - before, 1, "{screen:?}");
+    }
 }

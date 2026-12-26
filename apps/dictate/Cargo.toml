@@ -5,6 +5,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+cmf-look.workspace = true
 cmf-wp2-app.workspace = true
 companion-rpc.workspace = true
 
