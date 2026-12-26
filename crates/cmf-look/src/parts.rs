@@ -16,13 +16,20 @@ pub const SLIDER_H: i32 = 192;
 /// A [`list`] with a title above its cards: pass the accent on the app's first screen, [`WHITE`] on a sub-page.
 /// Returns (list, bar), as `list`.
 pub fn titled_list(b: &mut Batch, text: &str, color: i32) -> Result<(Obj, Obj), LvError> {
+    let (page, bar, _) = titled_list_and_title(b, text, color)?;
+    Ok((page, bar))
+}
+
+/// A [`titled_list`] that also returns its title, for a screen whose accent changes while it shows (the Accent app):
+/// recolor it with [`ink`]. Returns (list, bar, title).
+pub fn titled_list_and_title(b: &mut Batch, text: &str, color: i32) -> Result<(Obj, Obj, Obj), LvError> {
     let (page, bar) = list(b)?;
     b.style(page, Prop::PadTop, 0, stock::TITLE_Y)?;
     let t = label(b, page, text, color)?;
     b.size(t, CARD_W, LINE_H)?;
     b.long_mode(t, LongMode::Dot)?;
     b.style(t, Prop::TextAlign, 0, 2)?;
-    Ok((page, bar))
+    Ok((page, bar, t))
 }
 
 /// Hides a screen's `root` with its scroll `bar`, or shows it again and gives it the crown: the way to a sub-page
@@ -212,6 +219,10 @@ mod tests {
         };
         let page = titled_list(&mut b, "Title", ACCENT).unwrap();
         submit(&mut b, "titled_list");
+        let (other, _, title) = titled_list_and_title(&mut b, "Title", ACCENT).unwrap();
+        ink(&mut b, title, WHITE).unwrap();
+        b.del(other).unwrap();
+        submit(&mut b, "titled_list_and_title, ink");
         let l = page.0;
         icon_row(&mut b, l, &ICON, "Apps", "239 KiB").unwrap();
         submit(&mut b, "icon_row");

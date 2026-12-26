@@ -50,6 +50,7 @@ A batch holds 2048 bytes. A row takes 200 to 500, so submit after every four or 
 | Component | What it is | Use it for |
 |---|---|---|
 | `titled_list(b, text, color)` | a list the crown scrolls, with the round scroll bar and a title | almost every screen. The title is `accent` on the first screen, `WHITE` on a sub-page |
+| `titled_list_and_title(b, text, color)`, `ink(b, title, color)` | a `titled_list` that also returns its title, and the call that recolors it | a screen whose accent changes while it shows (Accent) |
 | `list(b)` | the same without a title | a screen whose first card says what it is |
 | `layer(b)` | an empty black screen; place its children with `b.align` | a picker, a countdown, a ring |
 | `Live` | a caption over a big number the crown changes | a score, a counter |

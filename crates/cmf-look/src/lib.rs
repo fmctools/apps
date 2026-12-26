@@ -219,6 +219,11 @@ pub fn card(b: &mut Batch, parent: Obj) -> Result<Obj, LvError> {
     Ok(c)
 }
 
+/// Recolors a label made by a component, such as a [`titled_list_and_title`]'s title when the accent changes.
+pub fn ink(b: &mut Batch, label: Obj, color: i32) -> Result<(), LvError> {
+    b.style(label, Prop::TextColor, 0, color)
+}
+
 fn label(b: &mut Batch, parent: Obj, text: &str, color: i32) -> Result<Obj, LvError> {
     let l = b.create(Class::Label, parent)?;
     b.text(l, text)?;
