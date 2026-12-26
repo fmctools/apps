@@ -55,7 +55,7 @@ pub(crate) fn rect(api: &Api, x: i32, y: i32, w: i32, h: i32, color: u16) {
     }
 }
 
-#[cfg(any(target_os = "none", wp2_sim))]
+#[cfg(any(target_os = "none", wp2_sim, test))]
 mod device;
 
 #[cfg(test)]

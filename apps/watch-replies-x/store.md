@@ -5,6 +5,12 @@ It is a companion to the Android app of the same name, which listens to your not
 and any other app you allow), sends each new message to the watch, installs or updates this app on it, and sets the
 language of both the phone app and the watch.
 
+## Privacy
+
+Watch Replies X sends sender names, message text and your replies over the watch's Bluetooth app channel without
+encryption. Another Bluetooth device in range may be able to read them or send data to the app. Do not use it for
+sensitive or confidential conversations.
+
 **What the watch does**
 
 - A new message opens the **alert screen**: the sender, the app, the message and three quick replies. Tap a quick

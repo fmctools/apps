@@ -5,7 +5,9 @@
     use crate::{EMOJI_TEXT, FA_KEYS, LATIN_ROWS, QUICK_EN, QUICK_FA, rect};
     use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
 
+    #[cfg(not(test))]
     cmf_wp2_app::entry!(main);
+    #[cfg(not(test))]
     cmf_wp2_app::app_icon!();
 
     const W: i32 = 466;
@@ -253,7 +255,7 @@
     const CHIP_BMP_W: i32 = 104;
     const CHIP_BMP_H: i32 = 28;
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Screen {
         Main,
         Composer,
@@ -263,7 +265,7 @@
         Settings,
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     enum Tab {
         Fa,
         Latin,
@@ -340,6 +342,11 @@
         // draft reply
         draft: [u8; DRAFT_MAX],
         draft_len: usize,
+        // the message the open composer answers: id and sender saved when the composer opens, so a message
+        // that arrives while the user types cannot take over the send target or the header
+        reply_id: u8,
+        reply_sender: [u8; SENDER_MAX],
+        reply_sender_len: usize,
         // options
         /// Chosen language id: 0 Persian, 1 English, 2..=15 a phone-rendered language.
         lang: u8,
@@ -485,6 +492,9 @@
                 toast_until: None,
                 draft: [0; DRAFT_MAX],
                 draft_len: 0,
+                reply_id: 0,
+                reply_sender: [0; SENDER_MAX],
+                reply_sender_len: 0,
                 rx_seen: false,
                 last_rx: 0,
                 ping_at: None,
@@ -1056,8 +1066,14 @@
         st.dirty = true;
     }
 
+    /// Sends `text` as a reply to the message on screen (main, alert, history and the crown quick reply).
     fn send_text_reply(api: &Api, st: &mut State, now: u32, text: &str) -> bool {
-        if !st.has_msg || st.msg_id == 0 {
+        send_reply_to(api, st, now, text, st.msg_id)
+    }
+
+    /// Sends `text` as a reply to message `id`: the open composer passes the id it saved when it opened.
+    fn send_reply_to(api: &Api, st: &mut State, now: u32, text: &str, id: u8) -> bool {
+        if !st.has_msg || id == 0 {
             show_toast(st, now, proto::LB_NO_MSG_REPLY, pal_of(st).accent);
             return false;
         }
@@ -1065,7 +1081,7 @@
             show_toast(st, now, proto::LB_NOTHING_SEND, pal_of(st).accent);
             return false;
         }
-        let ok = proto::for_each_reply_frame(text, st.msg_id, |frame| api.send(frame) >= 0);
+        let ok = proto::for_each_reply_frame(text, id, |frame| api.send(frame) >= 0);
         if ok {
             show_toast(st, now, proto::LB_SENT, GREEN);
             buzz(api, st, now, 420, 30);
@@ -1479,6 +1495,10 @@
     fn open_composer(st: &mut State) {
         st.crown_at = None;
         st.screen = Screen::Composer;
+        // Save the message this reply answers; a newer message may arrive while the user types.
+        st.reply_id = st.msg_id;
+        st.reply_sender_len = st.sender_len.min(SENDER_MAX);
+        st.reply_sender[..st.reply_sender_len].copy_from_slice(&st.sender[..st.reply_sender_len]);
         st.tab = if is_fa(st.lang) { Tab::Fa } else { Tab::Latin };
         st.shift = false;
         st.pressed_key = -1;
@@ -1695,7 +1715,7 @@
                                 st.pressed_until = Some(now.wrapping_add(KEY_FLASH_MS));
                                 st.dirty = true;
                                 tick(api, st, now);
-                                let _ = send_text_reply(api, st, now, EMOJI_TEXT[i]);
+                                let _ = send_reply_to(api, st, now, EMOJI_TEXT[i], st.reply_id);
                                 return;
                             }
                         }
@@ -1784,7 +1804,7 @@
                                 let n = st.draft_len;
                                 tmp[..n].copy_from_slice(&st.draft[..n]);
                                 let txt = core::str::from_utf8(&tmp[..n]).unwrap_or("");
-                                if send_text_reply(api, st, now, txt) {
+                                if send_reply_to(api, st, now, txt, st.reply_id) {
                                     st.draft_len = 0;
                                     st.screen = Screen::Main;
                                     st.pressed_key = -1;
@@ -2195,9 +2215,10 @@
         let p = pal_of(st);
 
         // header: "reply to <sender>" (kept narrow enough for the round top edge)
+        // The sender of the message this composer was opened for (not of a newer message that arrived since).
         let mut snb = [0u8; SENDER_MAX];
-        let sn = st.sender_len.min(SENDER_MAX);
-        snb[..sn].copy_from_slice(&st.sender[..sn]);
+        let sn = st.reply_sender_len.min(SENDER_MAX);
+        snb[..sn].copy_from_slice(&st.reply_sender[..sn]);
         let s = core::str::from_utf8(&snb[..sn]).unwrap_or("");
         let s = if s.is_empty() { unknown_label(st.lang) } else { s };
         if builtin_lang(st.lang) {
@@ -2723,5 +2744,154 @@
                 let t = api.now();
                 on_frame(api, st, m, t);
             }
+        }
+    }
+
+    /// Host tests of the screen logic: a stand-in API records the frames the app sends.
+    #[cfg(test)]
+    mod host_tests {
+        use super::*;
+        use std::sync::Mutex;
+        use std::vec::Vec;
+
+        static SENT: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+
+        extern "C" fn t_fill(_x: i16, _y: i16, _w: u16, _h: u16, _c: u16) {}
+        extern "C" fn t_text(_x: i16, _y: i16, _t: *const u8, _l: usize, _c: u16) {}
+        extern "C" fn t_present() {}
+        extern "C" fn t_event(_e: *mut cmf_wp2_app::Event, _ms: u32) -> bool {
+            false
+        }
+        extern "C" fn t_motor(_d: u16, _f: u16) -> i32 {
+            0
+        }
+        extern "C" fn t_millis() -> u32 {
+            0
+        }
+        extern "C" fn t_exit(_c: i32) -> ! {
+            loop {}
+        }
+        extern "C" fn t_send(data: *const u8, len: usize) -> i32 {
+            let s = unsafe { core::slice::from_raw_parts(data, len) };
+            SENT.lock().unwrap().push(s.to_vec());
+            len as i32
+        }
+        extern "C" fn t_recv(_b: *mut u8, _c: usize) -> i32 {
+            -1
+        }
+        extern "C" fn t_load(_b: *mut u8, _c: usize) -> i32 {
+            -1
+        }
+        extern "C" fn t_save(_d: *const u8, _l: usize) -> i32 {
+            0
+        }
+        extern "C" fn t_time(_o: *mut cmf_wp2_app::Time) -> i32 {
+            -1
+        }
+        extern "C" fn t_battery() -> i32 {
+            50
+        }
+        extern "C" fn t_screen(_on: bool) -> i32 {
+            0
+        }
+        extern "C" fn t_lv(_b: *const u8, _l: usize) -> i32 {
+            -1
+        }
+        extern "C" fn t_own_back(_on: bool) {}
+
+        fn api() -> Api {
+            Api {
+                abi: cmf_wp2_app::ABI,
+                abi_minor: cmf_wp2_app::ABI_MINOR,
+                width: 466,
+                height: 466,
+                fill_rect: t_fill,
+                draw_text: t_text,
+                present: t_present,
+                next_event: t_event,
+                motor: t_motor,
+                millis: t_millis,
+                exit: t_exit,
+                send_msg: t_send,
+                recv_msg: t_recv,
+                load_data: t_load,
+                save_data: t_save,
+                get_time: t_time,
+                get_battery: t_battery,
+                screen_on: t_screen,
+                lv_submit: t_lv,
+                own_back: t_own_back,
+            }
+        }
+
+        /// Delivers one complete `M|...` message through the same path the phone link uses.
+        fn send_message(st: &mut State, id: u8, sender: &str, text: &str) {
+            let mut f = Vec::new();
+            f.extend_from_slice(format!("M|{id}|0|1|telegram|{sender}|").as_bytes());
+            f.extend_from_slice(text.as_bytes());
+            on_frame(&api(), st, &f, 100 + u32::from(id));
+        }
+
+        /// The message id of a `CMD:REPLY:<id>:<chunk>:<total>:<text>` frame.
+        fn reply_target(frame: &[u8]) -> Option<u8> {
+            let s = core::str::from_utf8(frame).ok()?;
+            let mut parts = s.splitn(4, ':');
+            if parts.next()? != "CMD" || parts.next()? != "REPLY" {
+                return None;
+            }
+            parts.next()?.parse().ok()
+        }
+
+        fn sent_reply_ids() -> Vec<u8> {
+            let sent = SENT.lock().unwrap();
+            sent.iter().filter_map(|f| reply_target(f)).collect()
+        }
+
+        #[test]
+        fn composer_reply_keeps_its_target_when_a_newer_message_arrives() {
+            SENT.lock().unwrap().clear();
+            let api = api();
+            let mut st = State::new();
+            send_message(&mut st, 7, "Ali", "first message");
+            assert_eq!(st.msg_id, 7);
+            assert_eq!(st.screen, Screen::Main);
+
+            // Open the keyboard for message 7, as the "Type reply" button does.
+            open_composer(&mut st);
+            assert_eq!(st.screen, Screen::Composer);
+            assert_eq!(st.reply_id, 7);
+            assert_eq!(&st.reply_sender[..st.reply_sender_len], b"Ali");
+
+            // Message 8 arrives while the user is typing on the keyboard.
+            send_message(&mut st, 8, "Reza", "second message");
+            assert_eq!(st.msg_id, 8, "the screen now holds the new message");
+            assert_eq!(st.screen, Screen::Composer, "the keyboard stays open");
+            assert_eq!(st.reply_id, 7, "the composer still answers message 7");
+            assert_eq!(&st.reply_sender[..st.reply_sender_len], b"Ali", "the header keeps showing Ali");
+
+            // Draw the composer with the new message in `st`; it must use the saved sender.
+            draw(&api, &mut st, 400);
+
+            // Type and press Send: every reply frame must carry message id 7, not 8.
+            assert!(append_bytes(&mut st, b"on my way"));
+            handle_touch(&api, &mut st, SEND_X + 4, BOT_Y + 4, 500);
+            assert_eq!(sent_reply_ids(), std::vec![7], "the reply goes to message 7");
+            assert_eq!(st.screen, Screen::Main, "Send returns to the main screen");
+            assert_eq!(st.draft_len, 0);
+        }
+
+        #[test]
+        fn composer_emoji_reply_also_uses_the_saved_target() {
+            SENT.lock().unwrap().clear();
+            let api = api();
+            let mut st = State::new();
+            send_message(&mut st, 3, "Sara", "hi");
+            open_composer(&mut st);
+            send_message(&mut st, 4, "Omid", "later");
+            st.tab = Tab::Emoji;
+            handle_touch(&api, &mut st, EMO_X0 + 4, EMO_Y0 + 4, 600);
+            assert_eq!(st.reply_id, 3);
+            assert_eq!(sent_reply_ids(), std::vec![3], "the emoji reply goes to message 3");
+            assert_eq!(st.screen, Screen::Composer);
         }
     }
