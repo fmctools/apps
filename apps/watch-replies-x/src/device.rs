@@ -2751,10 +2751,12 @@
     #[cfg(test)]
     mod host_tests {
         use super::*;
-        use std::sync::Mutex;
         use std::vec::Vec;
 
-        static SENT: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
+        // Frames sent by this test thread: host tests run in parallel, each on its own thread.
+        std::thread_local! {
+            static SENT: std::cell::RefCell<Vec<Vec<u8>>> = std::cell::RefCell::new(Vec::new());
+        }
 
         extern "C" fn t_fill(_x: i16, _y: i16, _w: u16, _h: u16, _c: u16) {}
         extern "C" fn t_text(_x: i16, _y: i16, _t: *const u8, _l: usize, _c: u16) {}
@@ -2773,7 +2775,7 @@
         }
         extern "C" fn t_send(data: *const u8, len: usize) -> i32 {
             let s = unsafe { core::slice::from_raw_parts(data, len) };
-            SENT.lock().unwrap().push(s.to_vec());
+            SENT.with(|sent| sent.borrow_mut().push(s.to_vec()));
             len as i32
         }
         extern "C" fn t_recv(_b: *mut u8, _c: usize) -> i32 {
@@ -2843,13 +2845,12 @@
         }
 
         fn sent_reply_ids() -> Vec<u8> {
-            let sent = SENT.lock().unwrap();
-            sent.iter().filter_map(|f| reply_target(f)).collect()
+            SENT.with(|sent| sent.borrow().iter().filter_map(|f| reply_target(f)).collect())
         }
 
         #[test]
         fn composer_reply_keeps_its_target_when_a_newer_message_arrives() {
-            SENT.lock().unwrap().clear();
+            SENT.with(|sent| sent.borrow_mut().clear());
             let api = api();
             let mut st = State::new();
             send_message(&mut st, 7, "Ali", "first message");
@@ -2882,7 +2883,7 @@
 
         #[test]
         fn composer_emoji_reply_also_uses_the_saved_target() {
-            SENT.lock().unwrap().clear();
+            SENT.with(|sent| sent.borrow_mut().clear());
             let api = api();
             let mut st = State::new();
             send_message(&mut st, 3, "Sara", "hi");
