@@ -1,0 +1,80 @@
+<title>Home Assistant</title>
+<style>
+  body { margin: 16px }
+  form, label { display: grid; gap: 16px }
+  label { gap: 6px; font-size: 15px }
+  input, button { font: inherit; box-sizing: border-box; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid #8888 }
+  button { border: 0; background: #0068d6; color: #fff }
+  button:disabled { opacity: .5 }
+  p { margin: 0; font-size: 15px; opacity: .75 }
+</style>
+<form id="form" novalidate>
+  <label>Home Assistant address
+    <input id="url" type="url" placeholder="https://home.example.net" autocapitalize="off" autocorrect="off" spellcheck="false">
+  </label>
+  <label>Long-lived access token
+    <input id="token" type="password" autocomplete="off">
+  </label>
+  <button id="save" disabled>Save</button>
+  <output id="note"></output>
+  <p>Use the address you open Home Assistant at. It must start with https://.</p>
+  <p>Make the token in Home Assistant: open your profile, then Security, then Long-lived access tokens. It must belong
+    to an administrator, because the watch reads its entities through a template.</p>
+  <p>The watch shows the entities with the label watch, up to ten. Give up to five of them the label watch_fav too, for
+    the page next to the watch face and the widget card.</p>
+  <p>The token is sent as Authorization: Bearer and stays on your phone. The address goes to the watch over Bluetooth,
+    where someone nearby could read it. To remove the token, open Headers on the app's page.</p>
+</form>
+<script>
+  // The watch's rules are in src/bridge.rs: key URL_KEY "ha.url", starts with https://, at most URL_MAX bytes. It
+  // drops a trailing "/" and adds the API path, so no query or fragment.
+  const URL_MAX = 200
+  const WHY = {
+    invalid: "Your phone can't store this. Check the address and the token.",
+    token: "That looks like a token. Put it in the field for the token.",
+    full: "This app's storage on the phone is full.",
+  }
+  const parse = text => { try { return new URL(text) } catch { return null } }
+  const hasToken = async host => (await fmc.headers(host)).some(n => n.toLowerCase() == "authorization")
+
+  const address = text => {
+    const u = parse(text)
+    if (u?.protocol != "https:") throw new Error("The address must start with https://")
+    if (!/^[a-z0-9.-]+$/.test(u.hostname)) throw new Error("The address needs a host name, such as home.example.net.")
+    if (u.username || u.password) throw new Error("Take the user name and password out of the address: it goes over Bluetooth.")
+    if (u.search || u.hash) throw new Error("Take the part after ? or # out of the address.")
+    const href = u.href.replace(/\/+$/, "")
+    if (new TextEncoder().encode(href).length > URL_MAX) throw new Error(`The address is too long: at most ${URL_MAX} characters.`)
+    return { href, host: u.hostname }
+  }
+
+  const load = async () => {
+    url.value = await fmc.get("ha.url") ?? ""
+    save.disabled = false
+    const host = parse(url.value)?.hostname
+    const saved = host && await hasToken(host).catch(() => false)
+    token.placeholder = saved ? "Saved" : ""
+  }
+
+  form.onsubmit = async e => {
+    e.preventDefault()
+    try {
+      const secret = token.value.trim().replace(/^bearer\s+/i, "")
+      if (!url.value.trim()) {
+        if (secret) throw new Error("Enter the address the token is for.")
+        await fmc.set("ha.url", "")
+        await load()
+        note.textContent = "Address removed. The watch says Set up in FMC Companion until you add one."
+        return
+      }
+      const u = address(url.value.trim())
+      if (!/^[!-~]*$/.test(secret) || secret.length > 4000) throw new Error("This isn't a token. Copy it again.")
+      await fmc.set("ha.url", u.href)
+      if (secret) await fmc.setHeader(u.host, "Authorization", "Bearer " + secret)
+      token.value = ""
+      await load()
+      note.textContent = `Saved. Go back to the app's page and turn on requests to ${u.host}, then open Home Assistant on the watch.`
+    } catch (e) { note.textContent = WHY[e.message] ?? e.message }
+  }
+  load().catch(e => note.textContent = WHY[e.message] ?? e.message)
+</script>
