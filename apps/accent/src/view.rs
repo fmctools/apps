@@ -1,130 +1,141 @@
-//! One screen: the title in the color under the crown, a big swatch of it, its name, and a dot per choice.
+//! The screens, from cmf-look's components: a list titled in the watch's accent, a row per choice with its color, a
+//! note on the phone's own color; and the empty state for a loader without the setting.
 
-use crate::model::{Model, name, note};
-use cmf_wp2_app::accent::{COLORS, CUSTOM, STOCK};
-use cmf_wp2_ui::color::{BLACK, Rgb, WHITE};
-use cmf_wp2_ui::{C, SIZE, Surface, draw, font};
+use crate::model::{Model, name, value};
+use cmf_look::{self as look, Batch, Glyph, LvError, Obj};
+use cmf_wp2_app::accent::{COLORS, CUSTOM, FOLLOW_FACE};
 
-const DIM: Rgb = Rgb(142, 145, 150);
-
-const TITLE_Y: i32 = 52;
-const SWATCH_Y: i32 = 200;
-const SWATCH_R: i32 = 92;
-const NAME_Y: i32 = 312;
-const NOTE_Y: i32 = 346;
-const DOTS_Y: i32 = 400;
-const DOT_R: i32 = 9;
-const PITCH: i32 = 30;
-
-fn dot_color(m: &Model, i: u8) -> Rgb {
-    match i {
-        0 if m.now.face_rgb != 0 => Rgb::from565(m.now.face_rgb),
-        0 => Rgb::from565(STOCK),
-        CUSTOM => Rgb::from565(m.now.custom.unwrap_or(STOCK)),
-        c => Rgb::from565(COLORS[usize::from(c) - 1].1),
-    }
+/// A disc of each palette color on the card's grey (`bitmaps/*.png`), in the order of `COLORS`.
+#[cfg(target_os = "none")]
+fn swatch(i: usize) -> &'static [u16] {
+    use crate::bitmaps::*;
+    [ORANGE, RED, AMBER, GREEN, TEAL, BLUE, VIOLET, PINK][i].px
+}
+#[cfg(not(target_os = "none"))]
+fn swatch(_: usize) -> &'static [u16] {
+    static PX: [u16; (look::ROW_ICON * look::ROW_ICON) as usize] = [0; (look::ROW_ICON * look::ROW_ICON) as usize];
+    &PX
 }
 
-pub fn frame(s: &mut impl Surface, m: &Model) {
-    s.rect(0, 0, SIZE, SIZE, BLACK.rgb565());
-    let c = m.preview();
-    font::centre(s, C, TITLE_Y, "Accent", c);
-    let rgb = Rgb::from565(c);
-    // the saved choice wears a white ring
-    if m.current() {
-        draw::disc(s, C, SWATCH_Y, SWATCH_R + 10, WHITE, BLACK);
-        draw::disc(s, C, SWATCH_Y, SWATCH_R + 5, BLACK, WHITE);
-    }
-    draw::disc(s, C, SWATCH_Y, SWATCH_R, rgb, BLACK);
-    if m.at == 0 {
-        // Follow face: a ring inside the swatch, the face's own color around a black middle
-        draw::disc(s, C, SWATCH_Y, SWATCH_R - 22, BLACK, rgb);
-    }
-    match m.hex() {
-        // "Custom #RRGGBB"
-        Some(h) => {
-            let mut line = [0u8; 14];
-            line[..7].copy_from_slice(b"Custom ");
-            line[7..].copy_from_slice(&h);
-            font::centre(s, C, NAME_Y, core::str::from_utf8(&line).unwrap_or("Custom"), WHITE.rgb565());
+const NOTE: &str = "A color of your own: pick it on your phone, on Accent's page in FMC Companion.";
+
+pub struct View {
+    pub list: Obj,
+    /// The title, in the accent the watch has.
+    title: Obj,
+    /// Each row's card, its value's label, and the choice it sets.
+    cards: [(Obj, Obj, u8); crate::model::MOST],
+    pub rows: usize,
+}
+
+impl View {
+    /// Builds the list, `submit`ting as it goes (a batch holds about four rows). `accent` is `look::accent(api)`.
+    pub fn new(
+        b: &mut Batch,
+        m: &Model,
+        accent: i32,
+        submit: &mut impl FnMut(&mut Batch) -> Result<(), LvError>,
+    ) -> Result<View, LvError> {
+        look::theme(b)?;
+        let (list, _bar, title) = look::titled_list_and_title(b, "Accent", look::accent_text(accent))?;
+        let mut cards = [(list, list, 0); crate::model::MOST];
+        let mut text = [0u8; 32];
+        for (i, card) in cards.iter_mut().enumerate().take(m.rows()) {
+            let choice = Model::choice(i);
+            let n = value(&m.now, choice, &mut text);
+            let shown = core::str::from_utf8(&text[..n]).unwrap_or("");
+            let (o, _, v) = match choice {
+                FOLLOW_FACE | CUSTOM => look::value_row(b, list, name(choice), shown)?,
+                c => look::icon_row(b, list, swatch(usize::from(c) - 1), name(c), shown)?,
+            };
+            *card = (o, v, choice);
+            if i % 4 == 3 {
+                submit(b)?;
+            }
         }
-        None => font::centre(s, C, NAME_Y, name(m.at), WHITE.rgb565()),
+        look::note(b, list, NOTE)?;
+        submit(b)?;
+        Ok(View { list, title, cards, rows: m.rows() })
     }
-    font::centre(s, C, NOTE_Y, note(m), DIM.rgb565());
-    let stops = m.stops();
-    let left = C - PITCH * (stops as i32 - 1) / 2;
-    for stop in 0..stops {
-        let i = Model::choice(stop);
-        let x = left + PITCH * stop as i32;
-        if i == m.at {
-            draw::disc(s, x, DOTS_Y, DOT_R + 4, WHITE, BLACK);
-            draw::disc(s, x, DOTS_Y, DOT_R + 1, BLACK, WHITE);
+
+    /// The choice whose row is `card`.
+    pub fn choice(&self, card: Obj) -> Option<u8> {
+        self.cards[..self.rows].iter().find(|(o, ..)| *o == card).map(|&(.., c)| c)
+    }
+
+    /// Moves "On the watch" to the row the watch has now and colors the title in its `accent`, in place, so the list
+    /// keeps where it was scrolled. A list with other rows (Custom came or went) is built again instead.
+    pub fn update(&self, b: &mut Batch, m: &Model, accent: i32) -> Result<(), LvError> {
+        look::ink(b, self.title, look::accent_text(accent))?;
+        let mut text = [0u8; 32];
+        for &(_, v, choice) in &self.cards[..self.rows] {
+            let n = value(&m.now, choice, &mut text);
+            b.text(v, core::str::from_utf8(&text[..n]).unwrap_or(""))?;
         }
-        if i == 0 {
-            draw::ring(s, x, DOTS_Y, DOT_R - 4, DOT_R, dot_color(m, 0), BLACK);
-        } else {
-            draw::disc(s, x, DOTS_Y, DOT_R, dot_color(m, i), BLACK);
-        }
+        Ok(())
+    }
+
+    /// Takes the list away (with its scroll bar and images), before `new` builds it again.
+    pub fn close(self, b: &mut Batch) -> Result<(), LvError> {
+        b.del(self.list)
     }
 }
 
 /// An older loader: no setting to show.
-pub fn older(s: &mut impl Surface) {
-    s.rect(0, 0, SIZE, SIZE, BLACK.rgb565());
-    font::centre(s, C, TITLE_Y, "Accent", STOCK);
-    font::centre(s, C, 200, "This App Loader has", WHITE.rgb565());
-    font::centre(s, C, 232, "no accent setting.", WHITE.rgb565());
-    font::centre(s, C, 290, "Update it in FMC Companion", DIM.rgb565());
+pub fn older(b: &mut Batch) -> Result<(), LvError> {
+    look::theme(b)?;
+    let layer = look::layer(b)?;
+    look::empty(b, layer, Glyph::Alert, "Update the App Loader in FMC Companion")?;
+    Ok(())
 }
+
+const _: () = assert!(COLORS.len() == 8);
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use cmf_wp2_app::accent::{Setting, Source};
-    use cmf_wp2_ui::{Fb, geom};
+    use wp2_core::lvcmd::{self, Table};
 
-    fn stays_on_screen(draw: impl Fn(&mut Fb)) {
-        let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        let mut fb = Fb::new(&mut px);
-        draw(&mut fb);
-        for y in 0..SIZE {
-            for x in 0..SIZE {
-                assert!(fb.at(x, y) == 0 || geom::inside(x, y), "outside at {x},{y}");
-                assert!(fb.at(x, y) == 0 || y > 30, "under the status bar at {x},{y}");
+    fn setting(choice: u8, custom: Option<u16>) -> Setting {
+        Setting { choice, source: Source::User, rgb: 0, count: 8, model: 0, face_color: 0, face_rgb: 0, custom }
+    }
+
+    /// Every batch the app sends, in order, against the loader's own checker (all four of the kit's fonts open):
+    /// the list, a tap's rebuild with Custom, and the older loader's screen.
+    #[test]
+    fn every_batch_passes_the_loaders_checker() {
+        let mut b = Batch::with_buf(Box::leak(Box::new([0; 2048])));
+        let mut t = Table::new();
+        let mut submit = |b: &mut Batch| -> Result<(), LvError> {
+            assert_eq!(lvcmd::validate(b.bytes(), &t, 0b1111), Ok(()));
+            for r in lvcmd::records(b.bytes()) {
+                lvcmd::apply(&mut t, &r.unwrap());
             }
-        }
-    }
-
-    #[test]
-    fn every_choice_fits() {
-        let now = Setting {
-            choice: 3,
-            source: Source::User,
-            rgb: 0,
-            count: 8,
-            model: 0,
-            face_color: 0,
-            face_rgb: 0,
-            custom: Some(0xFFFF),
+            b.clear();
+            Ok(())
         };
-        let mut m = Model::new(now);
-        for _ in 0..m.stops() {
-            m.turn(1);
-            stays_on_screen(|fb| frame(fb, &m));
-        }
-        stays_on_screen(|fb| older(fb));
-    }
-
-    #[test]
-    fn the_title_takes_the_color() {
-        let now = Setting::default();
-        let mut m = Model::new(now);
-        m.at = 5;
-        let mut px = vec![0u16; (SIZE * SIZE) as usize];
-        let mut fb = Fb::new(&mut px);
-        frame(&mut fb, &m);
-        let teal = COLORS[4].1;
-        assert!((TITLE_Y..TITLE_Y + font::HEIGHT).any(|y| (C - 50..C + 50).any(|x| fb.at(x, y) == teal)));
-        assert_eq!(fb.at(C, SWATCH_Y), teal);
+        let m = Model::new(setting(5, None));
+        let v = View::new(&mut b, &m, look::ACCENT, &mut submit).unwrap();
+        assert_eq!(v.rows, 9);
+        assert_eq!(v.choice(v.cards[0].0), Some(0));
+        assert_eq!(v.choice(v.cards[5].0), Some(5));
+        assert_eq!(v.choice(v.list), None);
+        // a tap on Pink: the values move in place
+        let m = Model::new(setting(8, None));
+        v.update(&mut b, &m, 0xFBFA).unwrap();
+        submit(&mut b).unwrap();
+        v.close(&mut b).unwrap();
+        submit(&mut b).unwrap();
+        // a dark custom color: the title turns white
+        let m = Model::new(setting(CUSTOM, Some(0x2004)));
+        let v = View::new(&mut b, &m, 0x2004, &mut submit).unwrap();
+        assert_eq!((v.rows, v.choice(v.cards[9].0)), (10, Some(CUSTOM)));
+        v.update(&mut b, &m, 0x2004).unwrap();
+        submit(&mut b).unwrap();
+        v.close(&mut b).unwrap();
+        submit(&mut b).unwrap();
+        older(&mut b).unwrap();
+        submit(&mut b).unwrap();
     }
 }

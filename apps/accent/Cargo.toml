@@ -5,9 +5,16 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+cmf-look.workspace = true
 cmf-wp2-app.workspace = true
-cmf-wp2-ui.workspace = true
 companion-rpc.workspace = true
+
+# its haptics, on the watch only
+[target.'cfg(target_os = "none")'.dependencies]
+cmf-wp2-ui.workspace = true
+
+[dev-dependencies]
+wp2-core.workspace = true
 
 [[bin]]
 name = "accent"

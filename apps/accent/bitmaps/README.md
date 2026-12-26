@@ -1,0 +1,1 @@
+The eight swatches are original discs, one per palette color of the accent setting, drawn for Accent's rows. Each PNG is 44 x 44 pixels: a 36 pixel antialiased disc on the card surface, its color picked so the dither lands on the palette's exact RGB565 value. The standard SDK bitmap generator produces the RGB565 pixels; no firmware artwork is included.
