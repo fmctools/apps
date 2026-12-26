@@ -1,0 +1,13 @@
+name = "Pure Pixel"
+summary = "Pixel-style 2x2 overlapping digital clock with crisp outlined AOD, 6 palettes, and live animated Google Weather icons"
+version = "0.1.0"
+author = "Saptak"
+screenshots = [
+  "shots/main.png",
+  "shots/aod.png",
+  "shots/color_picker.png",
+  "shots/sage_rain.png",
+  "shots/lavender_night.png",
+  "shots/coral_storm.png",
+]
+custom_ui = "face"
