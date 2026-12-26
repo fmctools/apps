@@ -680,8 +680,8 @@ fn error_text(e: ErrorKind) -> (&'static str, &'static [&'static str]) {
             &["Install the latest version", "on your phone."],
         ),
         ErrorKind::Unavailable => (
-            "Phone unavailable",
-            &["Check that your phone", "is nearby and", "FMC Companion is open,", "then tap Retry."],
+            "Speech unavailable",
+            &["Check offline languages", "or speech settings", "on your phone,", "then tap Retry."],
         ),
         ErrorKind::TooLarge => (
             "Too long",
