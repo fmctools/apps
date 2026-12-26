@@ -3,12 +3,12 @@ summary = "Read WhatsApp, Telegram and SMS on the watch and answer with quick or
 version = "5.0.0"
 author = "b69819537-cyber"
 screenshots = [
-  "shots/01-chinese.png",
-  "shots/02-russian.png",
-  "shots/03-alert.png",
-  "shots/04-main.png",
-  "shots/05-history.png",
-  "shots/06-composer.png",
+  "shots/01-alert.png",
+  "shots/02-main.png",
+  "shots/03-history.png",
+  "shots/04-composer.png",
+  "shots/05-qwerty.png",
+  "shots/06-emoji.png",
   "shots/07-settings.png",
-  "shots/08-qwerty.png",
+  "shots/08-english.png",
 ]
