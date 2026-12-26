@@ -75,8 +75,9 @@ fn named_history(start: u8, count: u8) -> History {
     for i in 0..count as usize {
         let mut e = Entry::EMPTY;
         e.slot = (start + i as u8) % 16;
-        e.note = [start.wrapping_add(i as u8); 16];
-        let name = std::format!("Dicate #{}", start as usize + i + 1);
+        e.doc = [start.wrapping_add(i as u8) + 1; 16];
+        e.revision = start.wrapping_add(i as u8) as u32;
+        let name = std::format!("Dictate #{}", start as usize + i + 1);
         let preview = std::format!("Transcript number {} with a long preview", start as usize + i);
         e.name_len = name.len() as u8;
         e.name[..name.len()].copy_from_slice(name.as_bytes());
@@ -109,7 +110,7 @@ fn for_each_screen(mut visit: impl FnMut(&'static str, &Model)) {
     visit("home empty", &Model::new());
     let mut m = Model::new();
     m.history = named_history(0, 12);
-    m.selected = Some(m.history.entries[0].note);
+    m.selected = Some(m.history.entries[0].doc);
     load_text(&mut m, b"Existing transcript");
     visit("home append", &m);
 
@@ -143,8 +144,10 @@ fn for_each_screen(mut visit: impl FnMut(&'static str, &Model)) {
 
     let mut m = Model::new();
     m.screen = Screen::Result;
-    m.export_pending = true;
-    visit("result export pending", &m);
+    m.save = Save::Failed;
+    m.save_error = ErrorKind::Conflict;
+    load_text(&mut m, &long_text());
+    visit("result save failed", &m);
 
     let mut m = Model::new();
     m.screen = Screen::Result;
@@ -188,6 +191,8 @@ fn for_each_screen(mut visit: impl FnMut(&'static str, &Model)) {
         ErrorKind::BadRequest,
         ErrorKind::Timeout,
         ErrorKind::Protocol,
+        ErrorKind::Conflict,
+        ErrorKind::NotFound,
         ErrorKind::None,
     ] {
         let mut m = Model::new();
@@ -259,16 +264,32 @@ fn for_each_screen(mut visit: impl FnMut(&'static str, &Model)) {
     m.browser.history = named_history(30, 1);
     visit("history last page", &m);
 
-    for busy in [false, true] {
+    {
         let mut m = Model::new();
         m.screen = Screen::ConfirmDelete;
-        m.browser.busy = busy;
         visit("confirm delete", &m);
+        let mut m = Model::new();
+        m.screen = Screen::ConfirmDelete;
+        m.history = named_history(0, 1);
+        m.select_doc(0).unwrap();
+        m.screen = Screen::ConfirmDelete;
+        m.start_delete(1);
+        visit("confirm delete busy", &m);
     }
 
     let mut m = Model::new();
     m.screen = Screen::ConfirmDelete;
-    m.browser.failed = true;
+    m.history = named_history(0, 1);
+    m.select_doc(0).unwrap();
+    m.screen = Screen::ConfirmDelete;
+    m.start_delete(1);
+    let msg = m.poll(1).unwrap();
+    let id = msg.as_bytes()[3];
+    m.sent(0);
+    let mut fail = std::vec![b'R', b'1', b'A', id, rpc::UNAVAILABLE, 0, 0];
+    fail.clear();
+    fail.extend_from_slice(&[b'R', b'1', b'A', id, rpc::UNAVAILABLE, 0, 0]);
+    m.reply(&fail, 2);
     visit("confirm delete failed", &m);
 
 }
@@ -372,7 +393,7 @@ fn inputs_bind_to_widget_handles_not_coordinates() {
 
     let mut m = Model::new();
     m.history = named_history(0, 12);
-    m.selected = Some(m.history.entries[0].note);
+    m.selected = Some(m.history.entries[0].doc);
     load_text(&mut m, b"Existing");
     loader.show(&mut b, &mut ui, &m);
     let home_append = ui.as_ref().unwrap();
@@ -401,6 +422,7 @@ fn inputs_bind_to_widget_handles_not_coordinates() {
     m.browser.online = true;
     m.browser.more = true;
     m.browser.text_offset = 2400;
+    m.selected = Some([3; 16]);
     load_text(&mut m, &long_text());
     loader.show(&mut b, &mut ui, &m);
     let reader = ui.as_ref().unwrap();
@@ -417,6 +439,26 @@ fn inputs_bind_to_widget_handles_not_coordinates() {
     let reader_failed = ui.as_ref().unwrap();
     assert_eq!(click_input(reader_failed, Input::ReaderRetry), Some(Input::ReaderRetry));
     assert!(!has(reader_failed, Input::Done));
+
+    let mut m = Model::new();
+    m.screen = Screen::Result;
+    m.reading = true;
+    m.browser.online = true;
+    m.selected = None;
+    load_text(&mut m, b"Local cache note");
+    loader.show(&mut b, &mut ui, &m);
+    let reader_local = ui.as_ref().unwrap();
+    assert_eq!(click_input(reader_local, Input::Done), Some(Input::Done));
+    assert!(!has(reader_local, Input::Delete));
+
+    let mut m = Model::new();
+    m.screen = Screen::Result;
+    m.save = Save::Pending;
+    load_text(&mut m, b"Saving");
+    loader.show(&mut b, &mut ui, &m);
+    let pending_result = ui.as_ref().unwrap();
+    assert!(!has(pending_result, Input::Done));
+    assert!(!has(pending_result, Input::Delete));
 
     let mut m = Model::new();
     m.screen = Screen::Result;
@@ -451,6 +493,14 @@ fn inputs_bind_to_widget_handles_not_coordinates() {
     assert_eq!(click_input(first, Input::Next), Some(Input::Next));
 
     let mut m = Model::new();
+    m.screen = Screen::History;
+    m.browser.online = true;
+    m.browser.failed = true;
+    loader.show(&mut b, &mut ui, &m);
+    let empty_failed = ui.as_ref().unwrap();
+    assert_eq!(click_input(empty_failed, Input::Retry), Some(Input::Retry));
+
+    let mut m = Model::new();
     m.screen = Screen::ConfirmDelete;
     loader.show(&mut b, &mut ui, &m);
     let confirm = ui.as_ref().unwrap();
@@ -459,7 +509,10 @@ fn inputs_bind_to_widget_handles_not_coordinates() {
 
     let mut m = Model::new();
     m.screen = Screen::ConfirmDelete;
-    m.browser.busy = true;
+    m.history = named_history(0, 1);
+    m.select_doc(0).unwrap();
+    m.screen = Screen::ConfirmDelete;
+    m.start_delete(1);
     loader.show(&mut b, &mut ui, &m);
     let busy_confirm = ui.as_ref().unwrap();
     assert_eq!(busy_confirm.count, 0);

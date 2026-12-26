@@ -1,4 +1,4 @@
-//! Dicate's LVGL screens: stock widgets, the system font and native scrolling for history and notes.
+//! Dictate's LVGL screens: stock widgets, the system font and native scrolling for history and notes.
 
 use crate::model::{ErrorKind, Model, Phase, Save, Screen};
 use cmf_wp2_app::lv::*;
@@ -367,7 +367,7 @@ fn home(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError> 
     let title = centered(
         b,
         chrome,
-        "Dicate",
+        "Dictate",
         320,
         40,
         FONT_UI,
@@ -601,7 +601,7 @@ fn processing(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvE
     centered(
         b,
         page,
-        "Dicate",
+        "Dictate",
         320,
         40,
         FONT_UI,
@@ -699,6 +699,14 @@ fn error_text(e: ErrorKind) -> (&'static str, &'static [&'static str]) {
             "Phone error",
             &["FMC Companion sent an", "unexpected reply. Update", "it and try again."],
         ),
+        ErrorKind::Conflict => (
+            "Note changed",
+            &["The note changed on your", "phone. Try saving again."],
+        ),
+        ErrorKind::NotFound => (
+            "Note not found",
+            &["It may have been deleted", "on your phone."],
+        ),
         ErrorKind::None => ("Something went wrong", &["Try again."]),
     }
 }
@@ -784,11 +792,19 @@ fn text_chunks(b: &mut Batch, flush: &mut Flush<'_>, parent: Obj, text: &[u8]) -
     Ok(count)
 }
 
-fn save_text(save: Save) -> (&'static str, i32) {
+fn save_text(save: Save, error: ErrorKind) -> (&'static str, i32) {
     match save {
         Save::Pending => ("Saving to history...", stock::GREY),
         Save::Saved => ("Saved to Markdown", GOOD),
-        Save::Failed => ("Not saved on watch", DANGER),
+        Save::Failed => match error {
+            ErrorKind::Conflict => ("Note changed - tap Retry", DANGER),
+            ErrorKind::NotFound => ("Note not found on phone", DANGER),
+            ErrorKind::NoPhone | ErrorKind::Unavailable => ("Offline - tap Retry", DANGER),
+            ErrorKind::Denied => ("Not allowed - tap Retry", DANGER),
+            ErrorKind::Timeout => ("Save timed out - tap Retry", DANGER),
+            ErrorKind::TooLarge => ("Note too long to save", DANGER),
+            _ => ("Couldn't save - tap Retry", DANGER),
+        },
         Save::None => ("", stock::GREY),
     }
 }
@@ -879,27 +895,25 @@ fn result(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError
                     FONT_UI,
                 )?;
                 ui.bind(cont, Input::Done);
-                room(b, flush, BUTTON_BUDGET)?;
-                let del = button(
-                    b,
-                    page,
-                    "Delete",
-                    300,
-                    64,
-                    DANGER,
-                    stock::WHITE,
-                    FONT_UI,
-                )?;
-                ui.bind(del, Input::Delete);
+                if m.can_delete() {
+                    room(b, flush, BUTTON_BUDGET)?;
+                    let del = button(
+                        b,
+                        page,
+                        "Delete",
+                        300,
+                        64,
+                        DANGER,
+                        stock::WHITE,
+                        FONT_UI,
+                    )?;
+                    ui.bind(del, Input::Delete);
+                }
             }
         }
     } else {
         stock::title(b, page, "Transcript")?;
-        let (status, color) = if m.export_pending {
-            ("Kept on phone. Export pending", stock::GREY)
-        } else {
-            save_text(m.save)
-        };
+        let (status, color) = save_text(m.save, m.save_error);
         let _st = column_label(b, page, status, 434, 28, FONT_SMALL, color)?;
         let n = text_chunks(b, flush, page, &m.text[..m.text_len])?;
         if n == 0 {
@@ -907,18 +921,34 @@ fn result(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError
             let l = label(b, page, "No text", 340, 32, FONT_UI, stock::GREY)?;
             b.style(l, Prop::TextAlign, 0, 2)?;
         }
-        room(b, flush, BUTTON_BUDGET)?;
-        let done = button(
-            b,
-            page,
-            "Done",
-            260,
-            64,
-            stock::ROW_BG,
-            stock::WHITE,
-            FONT_UI,
-        )?;
-        ui.bind(done, Input::Done);
+        if m.save == Save::Failed {
+            room(b, flush, BUTTON_BUDGET)?;
+            let retry = button(
+                b,
+                page,
+                "Retry save",
+                260,
+                58,
+                stock::ACCENT,
+                stock::BLACK,
+                FONT_UI,
+            )?;
+            ui.bind(retry, Input::Retry);
+        }
+        if !m.save_busy() && m.save != Save::Pending {
+            room(b, flush, BUTTON_BUDGET)?;
+            let done = button(
+                b,
+                page,
+                if m.save == Save::Failed { "Discard" } else { "Done" },
+                260,
+                64,
+                stock::ROW_BG,
+                stock::WHITE,
+                FONT_UI,
+            )?;
+            ui.bind(done, Input::Done);
+        }
     }
     Ok(ui)
 }
@@ -954,6 +984,65 @@ fn history_footer(m: &Model) -> (bool, bool) {
 }
 
 fn history(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError> {
+    let entries = m.visible_history();
+    let count = entries.len as usize;
+    if count == 0 {
+        let page = plain_page(b)?;
+        let mut ui = Ui::new(page);
+        centered(
+            b,
+            page,
+            "History",
+            320,
+            40,
+            FONT_UI,
+            stock::ACCENT,
+            Align::TopMid,
+            38,
+        )?;
+        if m.browser.busy {
+            centered(
+                b,
+                page,
+                "Loading notes...",
+                340,
+                32,
+                FONT_SMALL,
+                stock::GREY,
+                Align::Center,
+                0,
+            )?;
+        } else {
+            centered(
+                b,
+                page,
+                "No notes",
+                340,
+                40,
+                FONT_UI,
+                stock::WHITE,
+                Align::Center,
+                0,
+            )?;
+        }
+        if m.browser.failed {
+            room(b, flush, BUTTON_BUDGET)?;
+            let retry = button(
+                b,
+                page,
+                "Retry",
+                200,
+                52,
+                stock::ROW_BG,
+                stock::WHITE,
+                FONT_UI,
+            )?;
+            b.align(retry, Align::TopMid, 0, 372)?;
+            ui.bind(retry, Input::Retry);
+        }
+        return Ok(ui);
+    }
+
     let (page, _bar) = stock::page(b)?;
     let mut ui = Ui::new(page);
     stock::title(b, page, "History")?;
@@ -963,8 +1052,6 @@ fn history(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
             sub.push("Loading notes...");
         } else if m.browser.failed {
             sub.push("Offline - tap Retry");
-        } else if m.browser.history.len == 0 {
-            sub.push("0 notes");
         } else {
             sub.push("Notes ");
             sub.u32(m.browser.offset + 1);
@@ -974,15 +1061,54 @@ fn history(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
             sub.u32(m.browser.total);
         }
     } else {
-        let n = m.visible_history().len;
-        if n == 0 {
-            sub.push("No notes yet");
-        } else {
-            sub.u32(n as u32);
-            sub.push(" saved");
+        sub.u32(count as u32);
+        sub.push(" saved");
+    }
+    if !sub.as_str().is_empty() {
+        let _st = column_label(b, page, sub.as_str(), 434, 28, FONT_SMALL, stock::GREY)?;
+    }
+    for i in 0..count {
+        let Some(entry) = entries.get(i) else { break };
+        room(b, flush, ROW_BUDGET)?;
+        let named = !entry.name().is_empty();
+        let name = if named { entry.name() } else { entry.preview() };
+        let line = if named { entry.preview() } else { "" };
+        let row = history_row(b, page, name, line)?;
+        ui.bind(row, Input::Row(i));
+    }
+    let (previous, next) = history_footer(m);
+    if previous {
+        room(b, flush, BUTTON_BUDGET)?;
+        let btn = button(
+            b,
+            page,
+            "Previous page",
+            340,
+            64,
+            stock::ROW_BG,
+            stock::WHITE,
+            FONT_UI,
+        )?;
+        if !m.browser.busy {
+            ui.bind(btn, Input::Previous);
         }
     }
-    let _st = column_label(b, page, sub.as_str(), 434, 28, FONT_SMALL, stock::GREY)?;
+    if next {
+        room(b, flush, BUTTON_BUDGET)?;
+        let btn = button(
+            b,
+            page,
+            "Next page",
+            340,
+            64,
+            stock::ROW_BG,
+            stock::WHITE,
+            FONT_UI,
+        )?;
+        if !m.browser.busy {
+            ui.bind(btn, Input::Next);
+        }
+    }
     if m.browser.failed {
         room(b, flush, BUTTON_BUDGET)?;
         let retry = button(
@@ -996,55 +1122,6 @@ fn history(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
             FONT_UI,
         )?;
         ui.bind(retry, Input::Retry);
-    }
-    let entries = m.visible_history();
-    let count = entries.len as usize;
-    for i in 0..count {
-        let Some(entry) = entries.get(i) else { break };
-        room(b, flush, ROW_BUDGET)?;
-        let named = !entry.name().is_empty();
-        let name = if named { entry.name() } else { entry.preview() };
-        let line = if named { entry.preview() } else { "" };
-        let row = history_row(b, page, name, line)?;
-        ui.bind(row, Input::Row(i));
-    }
-    if count == 0 && !m.browser.online {
-        column_label(b, page, "No notes yet", 340, 40, FONT_UI, stock::WHITE)?;
-        column_label(b, page, "Hold on Home", 340, 28, FONT_SMALL, stock::GREY)?;
-    } else {
-        let (previous, next) = history_footer(m);
-        if previous {
-            room(b, flush, BUTTON_BUDGET)?;
-            let btn = button(
-                b,
-                page,
-                "Previous page",
-                340,
-                64,
-                stock::ROW_BG,
-                stock::WHITE,
-                FONT_UI,
-            )?;
-            if !m.browser.busy {
-                ui.bind(btn, Input::Previous);
-            }
-        }
-        if next {
-            room(b, flush, BUTTON_BUDGET)?;
-            let btn = button(
-                b,
-                page,
-                "Next page",
-                340,
-                64,
-                stock::ROW_BG,
-                stock::WHITE,
-                FONT_UI,
-            )?;
-            if !m.browser.busy {
-                ui.bind(btn, Input::Next);
-            }
-        }
     }
     Ok(ui)
 }
@@ -1063,10 +1140,10 @@ fn confirm(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
         Align::TopMid,
         70,
     )?;
-    let status = if m.browser.busy {
+    let status = if m.delete_busy() {
         "Deleting..."
-    } else if m.browser.failed {
-        "Delete failed. Try again."
+    } else if m.delete_failed() {
+        "Delete failed. Tap Retry."
     } else {
         "Delete the file on your phone?"
     };
@@ -1092,7 +1169,7 @@ fn confirm(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
         Align::TopMid,
         224,
     )?;
-    if !m.browser.busy {
+    if !m.delete_busy() {
         room(b, flush, BUTTON_BUDGET * 2)?;
         let cancel = button(
             b,
@@ -1109,7 +1186,7 @@ fn confirm(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
         let del = button(
             b,
             page,
-            "Delete",
+            if m.delete_failed() { "Retry" } else { "Delete" },
             240,
             60,
             DANGER,
