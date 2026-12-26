@@ -251,3 +251,52 @@ mod tests {
         assert_eq!(changed(&e, l), None);
     }
 }
+
+/// Circular text action. Subscribe to press and release on the returned button for a hold gesture.
+pub fn round_action(b: &mut Batch, parent: Obj, name: &str, accent: i32) -> Result<(Obj, Obj), LvError> {
+    let (button, label) = action_row(b, parent, name, accent)?;
+    b.size(button, 164, 164)?;
+    b.style(button, Prop::Radius, 0, 82)?;
+    Ok((button, label))
+}
+
+/// Replace a round action's label with a microphone without replacing the pressed object.
+/// Consumes the label. Call once on entry to recording and realign the enlarged 200 px button.
+pub fn recording_face(b: &mut Batch, parent: Obj, label: Obj, accent: i32) -> Result<(), LvError> {
+    b.del(label)?;
+    b.size(parent, 200, 200)?;
+    b.style(parent, Prop::Radius, 0, 100)?;
+    let color = on_accent(accent);
+    for (w, h, y) in [(32, 54, -14), (8, 18, 29), (38, 7, 38)] {
+        let part = b.create(Class::Obj, parent)?;
+        b.size(part, w, h)?;
+        b.align(part, Align::Center, 0, y)?;
+        b.style(part, Prop::Radius, 0, w.min(h) / 2)?;
+        b.style(part, Prop::BgColor, 0, color)?;
+        b.style(part, Prop::BgOpa, 0, 255)?;
+        b.style(part, Prop::BorderWidth, 0, 0)?;
+        b.flags(part, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    }
+    let cradle = ring(b, parent, 60, 7, 100, color)?;
+    b.angles(cradle, 0, 180, 0)?;
+    b.style(cradle, Prop::ArcColor, 0, color)?;
+    b.align(cradle, Align::Center, 0, -5)
+}
+
+/// A compact button for a fixed bottom action, or one of a pair. Position it with `align`.
+pub fn footer_button(b: &mut Batch, parent: Obj, name: &str, paired: bool) -> Result<(Obj, Obj), LvError> {
+    let (button, label) = button_row(b, parent, name)?;
+    b.size(button, if paired { 146 } else { 200 }, 66)?;
+    b.style(button, Prop::Radius, 0, 33)?;
+    if paired {
+        b.style(label, Prop::TextFont, 0, SMALL_FONT as i32)?;
+    }
+    Ok((button, label))
+}
+
+/// Short secondary instruction in the note font. Position it with `align`.
+pub fn hint(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
+    let l = caption(b, parent, text)?;
+    b.style(l, Prop::TextFont, 0, NOTE_FONT as i32)?;
+    Ok(l)
+}

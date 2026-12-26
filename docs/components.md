@@ -73,6 +73,10 @@ A batch holds 2048 bytes. A row takes 200 to 500, so submit after every four or 
 | `slider_row(b, list, name, text, (min, max, value), accent)` | a name, a value and a slider | a value set by feel: volume, brightness |
 | `action_row(b, list, name, accent)`, `set_action` | a card filled with the accent | the screen's main action. One per screen |
 | `delete_row(b, list, name, value, accent)` | a name in the accent | delete, reset. Its tap opens `confirm` |
+| `round_action(b, parent, name, accent)` | circular text action | subscribe to press and release on the same button |
+| `recording_face(b, button, label, accent)` | microphone on the enlarged button | replaces the label once without losing the hold gesture |
+| `footer_button(b, parent, name, paired)` | compact single or paired pill | anchor final actions below scrolling content |
+| `hint(b, parent, text)` | short caption in the note font | secondary instructions |
 | `button_row(b, list, name)` | a lower card, its name centred | Back, Cancel or More, as the last row |
 | `fact(b, list, name, value)` | two lines, no card | something to read |
 | `note(b, list, text)` | grey text over several lines | an explanation, up to 128 bytes |
