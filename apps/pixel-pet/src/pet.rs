@@ -17,6 +17,8 @@ const CLEAN: i32 = FULL / (24 * 3600);
 const ENERGY: i32 = FULL / (16 * 3600);
 /// Gained per second asleep: a full night is 8 h.
 const SLEEP: i32 = FULL / (8 * 3600);
+/// A worn out cat (below `LOW`) picks up faster: that quarter in half an hour, so a short nap is worth some rounds.
+const NAP: i32 = LOW / 1800;
 
 /// Pets within `PET_WINDOW` seconds before it has had enough.
 const PETS: u8 = 5;
@@ -141,7 +143,11 @@ impl Pet {
                 continue;
             }
             // up to the next time it grows, wakes or drops off
-            let (to, rate, slower) = if self.asleep { (FULL - self.energy, SLEEP, 2) } else { (self.energy, ENERGY, 1) };
+            let (to, rate, slower) = match self.asleep {
+                true if self.energy < LOW => (LOW - self.energy, NAP, 2),
+                true => (FULL - self.energy, SLEEP, 2),
+                false => (self.energy, ENERGY, 1),
+            };
             let secs = left.min(next).min((to + rate - 1) / rate);
             if self.age < GROWN {
                 self.good += self.content(slower).min(secs) as u32;
@@ -203,7 +209,7 @@ impl Pet {
         const LITTLE: i32 = FULL / 10;
         match a {
             Action::Play if self.hunger < LITTLE => Some(Reply::Hungry),
-            Action::Play if self.energy < LITTLE => Some(Reply::Tired),
+            Action::Play if self.energy < FULL / 20 => Some(Reply::Tired),
             Action::Feed if self.hunger > PLENTY => Some(Reply::Full),
             Action::Care if self.clean > PLENTY => Some(Reply::AlreadyClean),
             // it would wake up at once
@@ -246,9 +252,7 @@ impl Pet {
         }
         match a {
             Action::Play => {
-                self.joy = add(self.joy, FULL / 5);
-                self.energy = add(self.energy, -FULL / 12);
-                self.hunger = add(self.hunger, -FULL / 25);
+                self.played(4);
                 Reply::Playing
             }
             Action::Feed => {
@@ -268,6 +272,18 @@ impl Pet {
     }
 
     /// Cross about it.
+    /// Whether it is up to a game: `act` answers for it if not.
+    pub fn plays(&self) -> bool {
+        !self.is_egg() && !self.asleep && !self.skinny() && self.refuse(Action::Play).is_none()
+    }
+
+    /// A round of a game, graded 0..=10. A wide awake cat has dozens in it.
+    pub fn played(&mut self, grade: i32) {
+        self.joy = add(self.joy, FULL / 10 + FULL / 40 * grade);
+        self.energy = add(self.energy, -FULL / 40);
+        self.hunger = add(self.hunger, -FULL / 60);
+    }
+
     /// The watch was shaken: it does no harm, but nobody sleeps through it.
     pub fn shake(&mut self) -> Reply {
         if self.is_egg() {
@@ -352,6 +368,22 @@ mod tests {
     /// A grown one.
     fn cat(now: u32) -> Pet {
         Pet { age: GROWN, ..Pet::new(now) }
+    }
+
+    #[test]
+    fn rested_for_games() {
+        let mut p = cat(0);
+        p.energy = FULL;
+        let n = (0..200).take_while(|_| p.plays().then(|| p.played(5)).is_some()).count();
+        assert!((30..60).contains(&n), "{n} rounds in a row");
+        // worn out, but fed: a nap of a quarter of an hour
+        (p.energy, p.hunger) = (0, FULL);
+        assert_eq!(p.act(Action::Play), Reply::Tired);
+        assert_eq!(p.act(Action::Rest), Reply::Asleep);
+        p.live(p.at + 900);
+        p.asleep = false;
+        let n = (0..200).take_while(|_| p.plays().then(|| p.played(5)).is_some()).count();
+        assert!(n >= 3, "{n} rounds after a nap");
     }
 
     #[test]
@@ -478,7 +510,7 @@ mod tests {
         let mut p = Pet { energy: ENERGY * 60, ..cat(0) };
         p.live(61);
         assert!(p.asleep);
-        p.live(9 * 3600);
+        p.live(7 * 3600); // 6.5 h of sleep
         assert!(!p.asleep && p.energy > FULL / 10 * 9);
     }
 
