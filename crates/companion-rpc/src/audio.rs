@@ -1,10 +1,10 @@
-//! `audio.transcribe` (0x42): IMA ADPCM blocks streamed from the watch, and the transcript answer.
+//! `audio.transcribe` (0x42): IMA ADPCM speech blocks streamed from the watch, and an asynchronous transcript result.
 //!
-//! A stream is `start`, chunks, then `finish` or `cancel`, all with the same request id. The phone answers
-//! `finish` with up to 24 records of at most 121 bytes each; [`Transcript`] collects them in order and joins
-//! them only when every one has arrived.
+//! `start` opens one stream per package for a request id and returns a 16-byte operation id. Chunks use the start
+//! request id. `finish` starts finalization and returns pending or final; `result` polls the operation id; `cancel`
+//! drops the stream and its cached result.
 
-use crate::{ARGS_MAX, Msg, RECORD_MAX, method, request};
+use crate::{ARGS_MAX, Msg, OperationId, RECORD_MAX, method, request};
 
 /// Smallest and largest ADPCM block a chunk carries: header 3 bytes plus at least one code byte, at most 120.
 pub const AUDIO_BLOCK_MIN: usize = 4;
@@ -12,35 +12,17 @@ pub const AUDIO_BLOCK_MAX: usize = 120;
 /// Shortest and longest stream `finish` takes, at 8 kHz.
 pub const AUDIO_SAMPLES_MIN: u32 = 8_000;
 pub const AUDIO_SAMPLES_MAX: u32 = 480_000;
-/// Transcript records per answer: 24 × 121 bytes = 2904 bytes of UTF-8.
+/// Transcript records per result: 24 × 121 bytes = 2904 bytes of UTF-8.
 pub const TRANSCRIPT_RECORDS: usize = 24;
 pub const TRANSCRIPT_MAX: usize = TRANSCRIPT_RECORDS * RECORD_MAX;
+/// Result record 0 state byte.
+pub const SPEECH_PENDING: u8 = 0;
+pub const SPEECH_FINAL: u8 = 1;
+pub const SPEECH_EMPTY: u8 = 2;
 
-/// `start`: opens a stream; a new start drops the previous open stream and the phone's cached transcript.
+/// `start`: opens a stream; returns the operation id. A new start drops the package's open stream and old result.
 pub fn audio_start(id: u8) -> Msg {
     request(id, method::AUDIO_TRANSCRIBE, &[0, 1]).unwrap()
-}
-
-pub type NoteId = [u8; 16];
-
-/// Note mode v1 uses the same ADPCM chunks as the legacy stream.
-pub fn audio_note_start(id: u8, note: Option<NoteId>) -> Msg {
-    let mut args = [4; 18];
-    args[1] = 1;
-    let len = if let Some(note) = note {
-        args[2..].copy_from_slice(&note);
-        18
-    } else {
-        2
-    };
-    request(id, method::AUDIO_TRANSCRIBE, &args[..len]).unwrap()
-}
-
-/// The operation returned at start identifies a finish independently of the request id.
-pub fn audio_note_finish(id: u8, operation: NoteId) -> Msg {
-    let mut args = [5; 17];
-    args[1..].copy_from_slice(&operation);
-    request(id, method::AUDIO_TRANSCRIBE, &args).unwrap()
 }
 
 /// One ADPCM block; `seq` counts the blocks sent (gaps are allowed). `None` for a block outside 4..=120 bytes
@@ -56,17 +38,37 @@ pub fn audio_chunk(id: u8, seq: u16, block: &[u8]) -> Option<Msg> {
     request(id, method::AUDIO_TRANSCRIBE, &args[..3 + block.len()])
 }
 
-/// `finish`: transcribes the stream; retrying it with the same id returns the cached transcript after success.
-pub fn audio_finish(id: u8) -> Msg {
-    request(id, method::AUDIO_TRANSCRIBE, &[2]).unwrap()
+/// Record 0 of `finish`/`result`: [`SPEECH_PENDING`], [`SPEECH_FINAL`] (transcript records follow), or
+/// [`SPEECH_EMPTY`].
+pub fn speech_state(record: &[u8]) -> Option<u8> {
+    match record {
+        [state @ (SPEECH_PENDING | SPEECH_FINAL | SPEECH_EMPTY)] => Some(*state),
+        _ => None,
+    }
 }
 
-/// `cancel`: drops the open stream and the cached transcript.
-pub fn audio_cancel(id: u8) -> Msg {
-    request(id, method::AUDIO_TRANSCRIBE, &[3]).unwrap()
+/// `finish`: ends input on `operation` and starts finalization; result is pending or final.
+pub fn audio_finish(id: u8, operation: OperationId) -> Msg {
+    let mut args = [2u8; 17];
+    args[1..].copy_from_slice(&operation);
+    request(id, method::AUDIO_TRANSCRIBE, &args).unwrap()
 }
 
-/// A `finish` answer's records (at most 24, each at most 121 bytes), kept in index order.
+/// `result`: polls the operation; idempotent until replaced, cancelled or expired.
+pub fn audio_result(id: u8, operation: OperationId) -> Msg {
+    let mut args = [4u8; 17];
+    args[1..].copy_from_slice(&operation);
+    request(id, method::AUDIO_TRANSCRIBE, &args).unwrap()
+}
+
+/// `cancel`: drops the stream and any cached result for `operation`.
+pub fn audio_cancel(id: u8, operation: OperationId) -> Msg {
+    let mut args = [3u8; 17];
+    args[1..].copy_from_slice(&operation);
+    request(id, method::AUDIO_TRANSCRIBE, &args).unwrap()
+}
+
+/// A result answer's records: record 0 is a [`SPEECH_*`] state; final results follow with transcript records.
 #[derive(Clone)]
 pub struct Transcript {
     records: [[u8; RECORD_MAX]; TRANSCRIPT_RECORDS],

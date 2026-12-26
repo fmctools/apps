@@ -20,7 +20,9 @@
 #![no_std]
 
 mod audio;
+mod documents;
 pub use audio::*;
+pub use documents::*;
 
 /// A channel message, either way.
 pub const MSG_MAX: usize = 128;
@@ -31,6 +33,11 @@ pub const ARGS_MAX: usize = MSG_MAX - 5;
 /// One part of a multi-part request.
 pub const CHUNK_MAX: usize = 121;
 pub const PARTS_MAX: usize = 9;
+/// An idempotent write or stream operation: 16 opaque bytes chosen by the watch, stable across retries.
+pub type OperationId = [u8; 16];
+/// A document's stable id: 16 opaque bytes chosen by the phone.
+pub type DocumentId = [u8; 16];
+
 /// The joined payload of a multi-part request.
 pub const JOINED_MAX: usize = PARTS_MAX * CHUNK_MAX;
 /// Text fields: the phone cuts them to this at a char boundary; also what one `api.text` call draws.
@@ -47,8 +54,12 @@ pub const DENIED: u8 = 2;
 pub const UNAVAILABLE: u8 = 3;
 /// The phone asked the user: show "Allow on your phone" and ask again soon.
 pub const ASK: u8 = 4;
-/// An `http.*` body over 2048 bytes, a `storage.put` over the quota.
+/// An `http.*` body over 2048 bytes, a `storage.put` over the quota, a document operation over its limit.
 pub const TOO_LARGE: u8 = 5;
+/// A document changed or was deleted since its revision was read, or a list snapshot expired.
+pub const CONFLICT: u8 = 6;
+/// An unknown document, speech result operation, or cancelled result.
+pub const NOT_FOUND: u8 = 7;
 
 /// Method ids, the byte after the request id.
 pub mod method {
@@ -72,6 +83,12 @@ pub mod method {
     pub const MEDIA_CONTROL: u8 = 0x81;
     pub const JOB_SET: u8 = 0x90;
     pub const JOB_DELETE: u8 = 0x91;
+    pub const DOC_LIST: u8 = 0xA0;
+    pub const DOC_READ: u8 = 0xA1;
+    pub const DOC_CREATE: u8 = 0xA2;
+    pub const DOC_WRITE: u8 = 0xA3;
+    pub const DOC_APPEND: u8 = 0xA4;
+    pub const DOC_DELETE: u8 = 0xA5;
 }
 
 /// `http.request` methods.
@@ -346,16 +363,23 @@ impl Iterator for Parts<'_> {
 
 /// Any multi-part request over a joined `payload` of at most [`JOINED_MAX`] bytes.
 pub fn parts(id: u8, method: u8, payload: &[u8]) -> Option<Parts<'_>> {
-    if payload.len() > JOINED_MAX {
+    parts_limit(id, method, payload, PARTS_MAX)
+}
+
+fn parts_limit(id: u8, method: u8, payload: &[u8], max: usize) -> Option<Parts<'_>> {
+    if payload.len() > max * CHUNK_MAX {
         return None;
     }
-    let total = payload.len().div_ceil(CHUNK_MAX).max(1) as u8;
+    let total = payload.len().div_ceil(CHUNK_MAX).max(1);
+    if total > max || total > u8::MAX as usize {
+        return None;
+    }
     Some(Parts {
         id,
         method,
         payload,
         index: 0,
-        total,
+        total: total as u8,
     })
 }
 

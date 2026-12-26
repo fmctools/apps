@@ -188,24 +188,25 @@ fn requests() {
 
 #[test]
 fn audio_requests_and_transcript() {
+    let operation: OperationId = [4; 16];
     assert_eq!(audio_start(7).to_vec(), hex("52315107420001"));
-    assert_eq!(audio_finish(7).to_vec(), hex("523151074202"));
-    assert_eq!(audio_cancel(7).to_vec(), hex("523151074203"));
-    let v = vectors();
-    let note_mode = v.get("audio").get("noteMode");
-    let operation: NoteId = hex(note_mode.get("operation").str()).try_into().unwrap();
     assert_eq!(
-        audio_note_start(1, None).to_vec(),
-        hex(note_mode.get("start").str())
+        audio_finish(7, operation).to_vec(),
+        hex("52315107420204040404040404040404040404040404")
     );
     assert_eq!(
-        audio_note_start(1, Some(operation)).to_vec(),
-        hex(note_mode.get("append").str())
+        audio_cancel(7, operation).to_vec(),
+        hex("52315107420304040404040404040404040404040404")
     );
     assert_eq!(
-        audio_note_finish(2, operation).to_vec(),
-        hex(note_mode.get("finish").str())
+        audio_result(7, operation).to_vec(),
+        hex("52315107420404040404040404040404040404040404")
     );
+    assert_eq!(speech_state(&[SPEECH_PENDING]), Some(0));
+    assert_eq!(speech_state(&[SPEECH_FINAL]), Some(1));
+    assert_eq!(speech_state(&[SPEECH_EMPTY]), Some(2));
+    assert_eq!(speech_state(&[3]), None);
+    assert_eq!(speech_state(&[0, 0]), None);
     let mut block = [0u8; AUDIO_BLOCK_MAX];
     block[2] = 88;
     assert_eq!(audio_chunk(7, 0x1234, &block).unwrap().to_vec(), {
