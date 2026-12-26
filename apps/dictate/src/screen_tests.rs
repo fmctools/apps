@@ -543,6 +543,13 @@ fn home_to_recording_preserves_talk_handle_and_accepts_release() {
 
     m.screen = Screen::Recording;
     loader.show(&mut b, &mut ui, &m);
+    for samples in [0, 800, 2400, 4000, 4800, 8000] {
+        m.samples = samples;
+        loader.show(&mut b, &mut ui, &m);
+        let frame = ui.as_ref().unwrap();
+        assert_eq!(frame.rounded, samples >= 4800);
+        assert_eq!(frame.talk.0, talk);
+    }
     let rec = ui.as_ref().unwrap();
     assert_eq!(rec.root.0, root);
     assert_eq!(rec.talk.0, talk);

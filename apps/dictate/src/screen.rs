@@ -47,6 +47,7 @@ pub struct Ui {
     pub talk_label: Obj,
     pub elapsed: Obj,
     pub arc: Obj,
+    rounded: bool,
     bindings: [Binding; MAX_BINDINGS],
     count: u8,
 }
@@ -60,6 +61,7 @@ impl Ui {
             talk_label: Obj(0),
             elapsed: Obj(0),
             arc: Obj(0),
+            rounded: false,
             bindings: [Binding {
                 handle: 0,
                 input: Input::Nothing,
@@ -264,21 +266,22 @@ fn home(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError> 
         b,
         root,
         if m.selected.is_some() {
-            "Append"
+            "Hold to append"
         } else {
-            "Hold"
+            "Hold to record"
         },
         look::ACCENT,
     )?;
-    b.size(talk, 176, 150)?;
+    b.size(talk, 318, 106)?;
+    b.style(talk, Prop::Radius, 0, 53)?;
     b.align(talk, Align::Center, 0, -9)?;
     b.events(talk, &[Ev::Pressed, Ev::Released])?;
     ui.talk = talk;
     ui.talk_label = label;
     if m.selected.is_some() {
         let (new, _) = look::button_row(b, chrome, "New note")?;
-        b.size(new, 272, 60)?;
-        b.align(new, Align::TopMid, 0, 309)?;
+        b.size(new, 288, 66)?;
+        b.align(new, Align::TopMid, 0, 291)?;
         ui.bind(new, Input::NewNote);
     }
     let (history, _) = look::button_row(b, chrome, history_label(m.history.len).as_str())?;
@@ -291,7 +294,7 @@ fn home(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError> 
         history,
         Align::TopMid,
         0,
-        if m.selected.is_some() { 377 } else { 326 },
+        if m.selected.is_some() { 367 } else { 294 },
     )?;
     ui.bind(history, Input::History);
     Ok(ui)
@@ -305,7 +308,7 @@ fn recording_in_place(
 ) -> Result<Ui, LvError> {
     // Keep the pressed object alive until release.
     if ui.chrome.0 == 0 {
-        update_meter(b, &ui, m)?;
+        update_meter(b, &mut ui, m)?;
         return Ok(ui);
     }
     b.del(ui.chrome)?;
@@ -320,10 +323,12 @@ fn recording_in_place(
     look::ink(b, title, look::WHITE)?;
     room(b, flush, 500)?;
     let value = (m.samples.min(crate::model::MAX_SAMPLES) * 100 / crate::model::MAX_SAMPLES) as i32;
-    ui.arc = look::ring(b, ui.root, 244, 9, value, look::ACCENT)?;
+    ui.arc = look::ring(b, ui.root, 238, 8, value, look::ACCENT)?;
     b.align(ui.arc, Align::Center, 0, -9)?;
-    ui.elapsed = look::caption(b, ui.root, elapsed(m.samples).as_str())?;
-    b.align(ui.elapsed, Align::TopMid, 0, 362)?;
+    b.flags(ui.arc, &[Flag::Hidden], &[])?;
+    round_button(b, &mut ui, m.samples)?;
+    ui.elapsed = look::big_text(b, ui.root, elapsed(m.samples).as_str(), 240)?;
+    b.align(ui.elapsed, Align::TopMid, 0, 350)?;
     Ok(ui)
 }
 
@@ -699,7 +704,7 @@ fn confirm(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvErro
     )?;
     Ok(ui)
 }
-pub fn update_recording(b: &mut Batch, lv: &Lv, ui: &Ui, m: &Model) -> Result<(), LvError> {
+pub fn update_recording(b: &mut Batch, lv: &Lv, ui: &mut Ui, m: &Model) -> Result<(), LvError> {
     if ui.elapsed.0 == 0 {
         return Ok(());
     }
@@ -707,7 +712,28 @@ pub fn update_recording(b: &mut Batch, lv: &Lv, ui: &Ui, m: &Model) -> Result<()
     b.submit(lv)
 }
 
-fn update_meter(b: &mut Batch, ui: &Ui, m: &Model) -> Result<(), LvError> {
+// Reuse the meter tick and the original press target. Reveal the ring only
+// when the pill fits inside it, then stop changing geometry.
+fn round_button(b: &mut Batch, ui: &mut Ui, samples: u32) -> Result<(), LvError> {
+    if ui.rounded {
+        return Ok(());
+    }
+    let t = (samples.min(4_800) / 48) as i32;
+    let remaining = (100 - t) * (100 - t);
+    let width = 200 + 118 * remaining / 10_000;
+    let height = 200 - 94 * remaining / 10_000;
+    b.size(ui.talk, width, height)?;
+    b.style(ui.talk, Prop::Radius, 0, height / 2)?;
+    b.align(ui.talk, Align::Center, 0, -9)?;
+    if t == 100 {
+        b.flags(ui.arc, &[], &[Flag::Hidden])?;
+        ui.rounded = true;
+    }
+    Ok(())
+}
+
+fn update_meter(b: &mut Batch, ui: &mut Ui, m: &Model) -> Result<(), LvError> {
+    round_button(b, ui, m.samples)?;
     let t = elapsed(m.samples);
     b.text(ui.elapsed, t.as_str())?;
     let value = (m.samples.min(crate::model::MAX_SAMPLES) * 100 / crate::model::MAX_SAMPLES) as i32;

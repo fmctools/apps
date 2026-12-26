@@ -290,7 +290,7 @@ mod device {
                 screen_dirty = false;
                 drawn_at = now;
             } else if m.screen == Screen::Recording && now.wrapping_sub(drawn_at) >= 100 {
-                if let Some(s) = ui.as_ref() {
+                if let Some(s) = ui.as_mut() {
                     let _ = screen::update_recording(&mut b, &lv, s, m);
                 }
                 drawn_at = now;
