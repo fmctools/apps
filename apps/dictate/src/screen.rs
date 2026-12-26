@@ -265,7 +265,7 @@ fn home(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError> 
         b.align(l, Align::TopMid, 0, 102)?;
     }
     room(b, flush, 1050)?;
-    let (talk, label) = look::action_row(
+    let (talk, label) = look::round_action(
         b,
         root,
         if m.selected.is_some() {
@@ -275,8 +275,6 @@ fn home(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError> 
         },
         look::ACCENT,
     )?;
-    b.size(talk, 164, 164)?;
-    b.style(talk, Prop::Radius, 0, 82)?;
     b.align(talk, Align::Center, 0, -9)?;
     b.events(talk, &[Ev::Pressed, Ev::Released])?;
     ui.talk = talk;
@@ -303,25 +301,6 @@ fn home(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError> 
     Ok(ui)
 }
 
-// Match the app icon without a bitmap. Keep all hit testing on the held button.
-fn microphone(b: &mut Batch, parent: Obj) -> Result<(), LvError> {
-    let color = look::on_accent(look::ACCENT);
-    for (w, h, y) in [(32, 54, -14), (8, 18, 29), (38, 7, 38)] {
-        let part = b.create(Class::Obj, parent)?;
-        b.size(part, w, h)?;
-        b.align(part, Align::Center, 0, y)?;
-        b.style(part, Prop::Radius, 0, w.min(h) / 2)?;
-        b.style(part, Prop::BgColor, 0, color)?;
-        b.style(part, Prop::BgOpa, 0, 255)?;
-        b.style(part, Prop::BorderWidth, 0, 0)?;
-        b.flags(part, &[], &[Flag::Clickable, Flag::Scrollable])?;
-    }
-    let cradle = look::ring(b, parent, 60, 7, 100, color)?;
-    b.angles(cradle, 0, 180, 0)?;
-    b.style(cradle, Prop::ArcColor, 0, color)?;
-    b.align(cradle, Align::Center, 0, -5)
-}
-
 fn recording_in_place(
     b: &mut Batch,
     flush: &mut Flush<'_>,
@@ -340,12 +319,9 @@ fn recording_in_place(
     }
     ui.chrome = Obj(0);
     ui.count = 0;
-    b.del(ui.talk_label)?;
+    look::recording_face(b, ui.talk, ui.talk_label, look::ACCENT)?;
     ui.talk_label = Obj(0);
-    b.size(ui.talk, 200, 200)?;
-    b.style(ui.talk, Prop::Radius, 0, 100)?;
     b.align(ui.talk, Align::Center, 0, -9)?;
-    microphone(b, ui.talk)?;
     let title = look::caption(b, ui.root, "Recording")?;
     look::ink(b, title, look::WHITE)?;
     room(b, flush, 500)?;
@@ -355,8 +331,7 @@ fn recording_in_place(
 
     ui.elapsed = look::big_text(b, ui.root, elapsed(m.samples).as_str(), 240)?;
     b.align(ui.elapsed, Align::TopMid, 0, 347)?;
-    let hint = look::caption(b, ui.root, "Release to save")?;
-    b.style(hint, Prop::TextFont, 0, look::NOTE_FONT as i32)?;
+    let hint = look::hint(b, ui.root, "Release to save")?;
     b.align(hint, Align::TopMid, 0, 404)?;
     Ok(ui)
 }
@@ -501,18 +476,10 @@ fn footer(
     b.size(ui.footer, look::SCREEN, 130)?;
     b.align(ui.footer, Align::BottomMid, 0, 0)?;
     for (i, &(text, input)) in buttons.iter().enumerate() {
-        let (btn, label) = look::button_row(b, ui.footer, text)?;
-        let (width, x, y) = if buttons.len() == 1 {
-            (200, 0, 22)
-        } else {
-            (146, if i == 0 { -77 } else { 77 }, 6)
-        };
-        b.size(btn, width, 66)?;
-        b.style(btn, Prop::Radius, 0, 33)?;
+        let paired = buttons.len() == 2;
+        let (btn, label) = look::footer_button(b, ui.footer, text, paired)?;
+        let (x, y) = if paired { (if i == 0 { -77 } else { 77 }, 6) } else { (0, 22) };
         b.align(btn, Align::TopMid, x, y)?;
-        if buttons.len() > 1 {
-            b.style(label, Prop::TextFont, 0, look::SMALL_FONT as i32)?;
-        }
         if matches!(input, Input::Delete | Input::ConfirmDelete) || (buttons.len() == 2 && input == Input::Done && i == 1) {
             look::ink(b, label, DANGER)?;
         }
@@ -539,8 +506,7 @@ fn error(b: &mut Batch, flush: &mut Flush<'_>, m: &Model) -> Result<Ui, LvError>
     } else {
         ("Done", Input::Done)
     };
-    let (btn, _) = look::button_row(b, ui.root, label)?;
-    b.size(btn, 200, 66)?;
+    let (btn, _) = look::footer_button(b, ui.root, label, false)?;
     b.align(btn, Align::TopMid, 0, 358)?;
     ui.bind(btn, input);
     Ok(ui)
