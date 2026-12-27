@@ -16,6 +16,10 @@ mod device {
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
 
+    // Model is ~8.5 KiB (512-pt route + 480-pt roads + build buffers): MUST stay off the 8 KiB watch stack!
+    static mut MODEL: Model = Model::new();
+    static mut BUF: [u8; MSG_MAX] = [0u8; MSG_MAX];
+
     const ASK_MS: u32 = 3000;
     const STALE_MS: u32 = 6000;
 
@@ -69,21 +73,25 @@ mod device {
         } else {
             (dx_m, dy_m)
         };
-        let sx = cx as i32 + rx / m_per_px;
-        let sy = cy as i32 - ry / m_per_px;
+        let mpp = m_per_px.max(1);
+        let sx = cx as i32 + rx / mpp;
+        let sy = cy as i32 - ry / mpp;
         (sx.clamp(-1200, 1600) as i16, sy.clamp(-1200, 1600) as i16)
     }
 
     fn draw_seg(api: &Api, x0: i16, y0: i16, x1: i16, y1: i16, thick: u16, color: u16) {
         let w = api.width as i16;
         let h = api.height as i16;
+        if w <= 0 || h <= 0 {
+            return;
+        }
         if (x0 < 0 && x1 < 0) || (x0 >= w && x1 >= w) || (y0 < 0 && y1 < 0) || (y0 >= h && y1 >= h) {
             return;
         }
         let step_px = (thick.max(2) / 2).max(1) as i16;
-        let dx = (x1 - x0).abs();
-        let dy = (y1 - y0).abs();
-        let steps = (dx.max(dy) / step_px).max(1) as i32;
+        let dx = (x1 - x0).saturating_abs();
+        let dy = (y1 - y0).saturating_abs();
+        let steps = (dx.max(dy) / step_px).clamp(1, 320) as i32;
         let half = (thick / 2) as i16;
         for i in 0..=steps {
             let x = x0 + ((x1 - x0) as i32 * i / steps) as i16;
@@ -97,6 +105,9 @@ mod device {
     fn draw_idle(api: &Api, live: bool) {
         let w = api.width;
         let h = api.height;
+        if w < 160 || h < 160 {
+            return;
+        }
         let cx = (w / 2) as i16;
         let cy = (h / 2) as i16;
 
@@ -119,6 +130,9 @@ mod device {
     fn draw_nav(api: &Api, m: &Model) {
         let w = api.width;
         let h = api.height;
+        if w < 160 || h < 160 {
+            return;
+        }
         let cx = (w / 2) as i16;
         let cy = (h / 2) as i16;
         let s = &m.state;
@@ -127,7 +141,6 @@ mod device {
 
         api.rect(0, 0, w, h, BG_DARK);
 
-        // Nearby streets from N/G/O (matches Vela Android / v-maps)
         let rscale = m.roads_scale.max(1) as i32;
         for li in 0..m.road_line_count {
             let line = m.road_lines[li];
@@ -137,8 +150,8 @@ mod device {
                 let p0 = m.road_pts[pi];
                 let p1 = m.road_pts[pi + 1];
                 let (x0, y0) = project(
-                    m.roads_ox + p0.x as i32 * rscale - s.x,
-                    m.roads_oy + p0.y as i32 * rscale - s.y,
+                    m.roads_ox.wrapping_add(p0.x as i32 * rscale).wrapping_sub(s.x),
+                    m.roads_oy.wrapping_add(p0.y as i32 * rscale).wrapping_sub(s.y),
                     mpp,
                     sin_c,
                     cos_c,
@@ -147,8 +160,8 @@ mod device {
                     cy,
                 );
                 let (x1, y1) = project(
-                    m.roads_ox + p1.x as i32 * rscale - s.x,
-                    m.roads_oy + p1.y as i32 * rscale - s.y,
+                    m.roads_ox.wrapping_add(p1.x as i32 * rscale).wrapping_sub(s.x),
+                    m.roads_oy.wrapping_add(p1.y as i32 * rscale).wrapping_sub(s.y),
                     mpp,
                     sin_c,
                     cos_c,
@@ -160,15 +173,14 @@ mod device {
             }
         }
 
-        // Active route polyline (up to 512 pts from B/R/E)
         let scale = m.route_scale.max(1) as i32;
         let prog = (s.progress as usize).min(m.route_len);
         for i in 0..m.route_len.saturating_sub(1) {
             let a = m.route[i];
             let b = m.route[i + 1];
             let (x0, y0) = project(
-                a.x as i32 * scale - s.x,
-                a.y as i32 * scale - s.y,
+                (a.x as i32 * scale).wrapping_sub(s.x),
+                (a.y as i32 * scale).wrapping_sub(s.y),
                 mpp,
                 sin_c,
                 cos_c,
@@ -177,8 +189,8 @@ mod device {
                 cy,
             );
             let (x1, y1) = project(
-                b.x as i32 * scale - s.x,
-                b.y as i32 * scale - s.y,
+                (b.x as i32 * scale).wrapping_sub(s.x),
+                (b.y as i32 * scale).wrapping_sub(s.y),
                 mpp,
                 sin_c,
                 cos_c,
@@ -226,20 +238,24 @@ mod device {
         api.text(cx - 52, 46, dline.as_str(), WHITE);
         let road = m.road_str();
         let sub = if !road.is_empty() {
-            if road.len() > 22 { &road[..22] } else { road }
+            let mut end = road.len().min(22);
+            while end > 0 && !road.is_char_boundary(end) {
+                end -= 1;
+            }
+            &road[..end]
         } else {
             maneuver_label(s.maneuver)
         };
         api.text(cx - 96, 72, sub, WHITE);
 
         // Right orientation toggle pill (H = Heading-Up, N = North-Up)
-        api.rect((w - 64) as i16, cy - 22, 42, 44, PILL_DARK);
-        api.text((w - 49) as i16, cy - 10, if m.heading_up { "H" } else { "N" }, ROUTE_BLUE);
+        api.rect(w.saturating_sub(64) as i16, cy - 22, 42, 44, PILL_DARK);
+        api.text(w.saturating_sub(49) as i16, cy - 10, if m.heading_up { "H" } else { "N" }, ROUTE_BLUE);
 
         // Bottom ETA pill
-        api.rect(cx - 114, (h - 94) as i16, 228, 46, PILL_DARK);
+        api.rect(cx - 114, h.saturating_sub(94) as i16, 228, 46, PILL_DARK);
         let mut eta = Line::new();
-        let min = (s.remaining_s + 59) / 60;
+        let min = (s.remaining_s as u32 + 59) / 60;
         let rem_m = s.remaining_10m as u32 * 10;
         if s.imperial() {
             let tenths_mi = (rem_m * 62) / 10000;
@@ -247,7 +263,7 @@ mod device {
         } else {
             let _ = write!(eta, "{}m  {}.{}km", min, rem_m / 1000, (rem_m % 1000) / 100);
         }
-        api.text(cx - 82, (h - 80) as i16, eta.as_str(), WHITE);
+        api.text(cx - 82, h.saturating_sub(80) as i16, eta.as_str(), WHITE);
 
         api.show();
     }
@@ -261,12 +277,16 @@ mod device {
     }
 
     fn main(api: &'static Api) -> i32 {
-        let mut m = Model::new();
+        // SAFETY: the watch app is single-threaded and these are the only mutable references.
+        let m = unsafe { &mut *core::ptr::addr_of_mut!(MODEL) };
+        let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+
         let mut heard: Option<u32> = None;
         let mut asked: Option<u32> = None;
+        let mut tries = 0u32;
         let mut live = false;
         let mut want = true;
-        let mut buf = [0u8; MSG_MAX];
+        let mut screen_on = false;
 
         draw_idle(api, false);
 
@@ -278,71 +298,66 @@ mod device {
                         live = false;
                         m.on_disconnect();
                         asked = None;
+                        tries = 0;
                         want = true;
                         draw_idle(api, false);
                     }
                 }
             }
-            if want && asked.map_or(true, |a| now.wrapping_sub(a) >= ASK_MS) {
+            let on = live && m.has_state && m.state.active();
+            if on != screen_on {
+                screen_on = on;
+                api.keep_screen_on(on);
+            }
+            if want && asked.map_or(true, |a| now.wrapping_sub(a) >= (ASK_MS << tries.min(4)).min(60_000)) {
                 let _ = api.send(&ASK);
                 asked = Some(now);
+                tries = tries.saturating_add(1);
             }
-
-            let Some(ev) = api.event(400) else {
-                let mut dirty = false;
-                while let Some(msg) = api.recv(&mut buf) {
-                    match m.apply(msg) {
-                        Effect::Ignored => continue,
-                        Effect::Changed => dirty = true,
-                        Effect::Resync => {
-                            dirty = true;
-                            asked = None;
-                        }
-                    }
-                    heard = Some(api.now());
-                    live = true;
-                    want = !m.synced;
-                }
-                if dirty {
-                    redraw(api, &m, live);
-                }
-                continue;
-            };
 
             let mut dirty = false;
-            match ev.kind {
-                BUTTON => return 0,
-                CROWN if ev.delta != 0 => {
-                    m.adjust_zoom(-ev.delta.signum() as i32);
-                    if live && m.has_state && m.state.active() {
-                        dirty = true;
+            if let Some(ev) = api.event(400) {
+                match ev.kind {
+                    BUTTON => {
+                        api.keep_screen_on(false);
+                        return 0;
                     }
-                }
-                TOUCH_DOWN => {
-                    if live && m.has_state && m.state.active() {
-                        m.heading_up = !m.heading_up;
-                        dirty = true;
-                    } else if live {
-                        let cx = (api.width / 2) as i16;
-                        if ev.x < cx {
-                            let _ = api.send(&HOME_CMD);
-                        } else {
-                            let _ = api.send(&WORK_CMD);
+                    CROWN if ev.delta != 0 => {
+                        m.adjust_zoom(-ev.delta.signum() as i32);
+                        if live && m.has_state && m.state.active() {
+                            dirty = true;
                         }
                     }
+                    TOUCH_DOWN => {
+                        if live && m.has_state && m.state.active() {
+                            m.heading_up = !m.heading_up;
+                            dirty = true;
+                        } else if live {
+                            let cx = (api.width / 2) as i16;
+                            if ev.x < cx {
+                                let _ = api.send(&HOME_CMD);
+                            } else {
+                                let _ = api.send(&WORK_CMD);
+                            }
+                        }
+                    }
+                    PAUSE => {
+                        screen_on = false;
+                        api.keep_screen_on(false);
+                    }
+                    RESUME => {
+                        live = false;
+                        m.on_disconnect();
+                        asked = None;
+                        tries = 0;
+                        want = true;
+                        dirty = true;
+                    }
+                    _ => {}
                 }
-                PAUSE => {}
-                RESUME => {
-                    live = false;
-                    m.on_disconnect();
-                    asked = None;
-                    want = true;
-                    dirty = true;
-                }
-                _ => {}
             }
 
-            while let Some(msg) = api.recv(&mut buf) {
+            while let Some(msg) = api.recv(buf) {
                 match m.apply(msg) {
                     Effect::Ignored => continue,
                     Effect::Changed => dirty = true,
@@ -352,12 +367,13 @@ mod device {
                     }
                 }
                 heard = Some(api.now());
+                tries = 0;
                 live = true;
                 want = !m.synced;
             }
 
             if dirty {
-                redraw(api, &m, live);
+                redraw(api, m, live);
             }
         }
     }
