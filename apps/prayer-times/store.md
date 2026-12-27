@@ -8,6 +8,7 @@ the sun's position, so the times keep working without the phone nearby.
 - **Settings**: turn the crown or tap the main screen. The calculation **method** (Egyptian by default, Muslim World
   League, Umm al-Qura, ISNA, Karachi), the **Asr** school (Shafi'i or Hanafi), the **high-latitude** rule for places
   where twilight lasts all night in summer (angle-based, a seventh of the night, or the middle of the night), the
+  **Clock** format (`24h` by default, or `12h` with AM/PM), the
   **Hijri** date moved by up to two days to match your local sighting, a ± minute adjustment for each time, the
   location, its town and when it was updated, and **Update location** to ask the phone now. Tap the title or turn
   the crown back to return.

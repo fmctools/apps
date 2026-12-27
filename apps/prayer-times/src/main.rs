@@ -2,8 +2,8 @@
 //!
 //! - Menu app: the next prayer and a dot-matrix countdown to it, the day's six times (passed ones dimmed, the next
 //!   on the stock row grey), the Hijri and the Gregorian date, where the location is from. A tap or a crown turn
-//!   opens the settings: method, Asr school, the high-latitude rule, the Hijri day, a minute adjustment per time, the
-//!   location and "Update location". BUTTON exits.
+//!   opens the settings: method, Asr school, the high-latitude rule, clock format, the Hijri day, a minute adjustment
+//!   per time, the location and "Update location". BUTTON exits.
 //! - Page next to the watch face (`app_features!(PAGE)`): the next prayer, the countdown and the day's remaining
 //!   times. No settings there. Swiped away = `PAUSE`: nothing is drawn, the card is kept current.
 //! - Widget card (`WIDGET`): the next prayer as the title, the two after it below; written at start and whenever it
@@ -251,7 +251,7 @@ mod device {
 
     fn main(api: &'static Api) -> i32 {
         let mut buf = [0u8; model::BLOB];
-        // version 3 fills the buffer, the blob of versions 1 and 2 (no town) is shorter
+        // version 4 fills the buffer, the blobs of versions 1 to 3 are shorter
         let n = api.load(&mut buf).clamp(0, model::BLOB as i32) as usize;
         let stored = Stored::decode(&buf[..n]).unwrap_or(Stored::EMPTY);
         let mut app =

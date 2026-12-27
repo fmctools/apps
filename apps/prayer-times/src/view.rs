@@ -25,7 +25,7 @@
 
 use crate::model::{self, Location, Plan, Settings, HIGH_LAT_NAMES, HIJRI_MAX, METHOD_NAMES, NAMES, TUNE_MAX};
 use crate::phone::State;
-use crate::text::{countdown, hhmm, Text};
+use crate::text::{clock_time, countdown, Text};
 use cmf_wp2_app::stock;
 use cmf_wp2_ui::color::Rgb;
 use cmf_wp2_ui::draw::{rrect, scroll_bar};
@@ -453,7 +453,7 @@ pub fn main_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
         p.add(if next { Part::Pill { x: ROW_X0 as i16, y: y as i16, w: (ROW_X1 - ROW_X0) as i16, h: (ROW_H - 2) as i16, c: ROW_BG } } else { Part::None });
         let c = if next { WHITE } else if plan.passed[i] { GREY } else { WHITE };
         p.add(Part::text(NAME_X, y + 6, Align::Left, c, NAMES[i]));
-        p.add(Part::text(TIME_R, y + 6, Align::Right, if next { ACCENT } else { c }, hhmm(plan.list[i]).as_str()));
+        p.add(Part::text(TIME_R, y + 6, Align::Right, if next { ACCENT } else { c }, clock_time(plan.list[i], s.clock_12h).as_str()));
     }
     let day = today + plan.list_day as i64;
     p.add(Part::centre(HIJRI_Y, WHITE, hijri_line(s, day).as_str()));
@@ -469,7 +469,7 @@ pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
     let cd = countdown(plan.left);
     p.add(Part::Dots { cx: C as i16, y: PAGE_DOTS_Y as i16, pitch: pitch(cd.as_str(), 9) as u8, c: WHITE, s: Text::from(cd.as_str()) });
     let mut at = Str::from("at ");
-    at.push(hhmm(plan.next.at).as_str());
+    at.push(clock_time(plan.next.at, s.clock_12h).as_str());
     p.add(Part::centre(PAGE_AT_Y, GREY, at.as_str()));
     let mut k = 0;
     for i in plan.next.idx + 1..NAMES.len() {
@@ -478,7 +478,7 @@ pub fn page_screen(p: &mut Parts, plan: &Plan, s: &Settings, today: i64, loc: &L
         }
         let y = PAGE_ROWS_Y + k as i32 * PAGE_ROW_H;
         p.add(Part::text(NAME_X, y, Align::Left, WHITE, NAMES[i]));
-        p.add(Part::text(TIME_R, y, Align::Right, WHITE, hhmm(plan.list[i]).as_str()));
+        p.add(Part::text(TIME_R, y, Align::Right, WHITE, clock_time(plan.list[i], s.clock_12h).as_str()));
         k += 1;
     }
     while k < PAGE_ROWS {
@@ -571,6 +571,7 @@ pub enum Row {
     Method,
     Asr,
     HighLat,
+    Clock,
     Hijri,
     Tune(usize),
     Location,
@@ -579,10 +580,11 @@ pub enum Row {
     Update,
 }
 
-pub const ROWS: [Row; 14] = [
+pub const ROWS: [Row; 15] = [
     Row::Method,
     Row::Asr,
     Row::HighLat,
+    Row::Clock,
     Row::Hijri,
     Row::Tune(0),
     Row::Tune(1),
@@ -618,6 +620,7 @@ fn label(r: Row) -> &'static str {
         Row::Method => "Method",
         Row::Asr => "Asr",
         Row::HighLat => "High lat.",
+        Row::Clock => "Clock",
         Row::Hijri => "Hijri",
         Row::Tune(i) => NAMES[i],
         Row::Location => "Location",
@@ -672,6 +675,7 @@ pub fn settings_screen(p: &mut Parts, s: &Settings, loc: Option<&Location>, scro
             Row::Method => value(METHOD_NAMES[s.method as usize % METHOD_NAMES.len()]),
             Row::Asr => value(if s.hanafi { "Hanafi" } else { "Shafi'i" }),
             Row::HighLat => value(HIGH_LAT_NAMES[s.high_lat as usize % HIGH_LAT_NAMES.len()]),
+            Row::Clock => value(if s.clock_12h { "12h" } else { "24h" }),
             Row::Hijri => step(step_text(s.hijri, " day", " days")),
             Row::Tune(i) => step(step_text(s.tune[i], " min", " min")),
             Row::Location => value(loc.map_or(Str::from("Not set"), |l| l.text()).as_str()),
@@ -712,7 +716,7 @@ pub fn settings_hit(scroll: usize, x: i32, y: i32) -> SetHit {
     }
     let Some(&r) = ROWS.get(scroll + k as usize) else { return SetHit::Nothing };
     match r {
-        Row::Method | Row::Asr | Row::HighLat => SetHit::Cycle(r),
+        Row::Method | Row::Asr | Row::HighLat | Row::Clock => SetHit::Cycle(r),
         Row::Hijri | Row::Tune(_) if x >= STEP_FROM => SetHit::Step(r, if x < VALUE_CX { -1 } else { 1 }),
         Row::Update => SetHit::Update,
         _ => SetHit::Nothing,
@@ -726,6 +730,7 @@ pub fn apply(s: &mut Settings, hit: SetHit) -> bool {
         SetHit::Cycle(Row::Method) => s.method = (s.method + 1) % METHOD_NAMES.len() as u8,
         SetHit::Cycle(Row::Asr) => s.hanafi = !s.hanafi,
         SetHit::Cycle(Row::HighLat) => s.high_lat = (s.high_lat + 1) % HIGH_LAT_NAMES.len() as u8,
+        SetHit::Cycle(Row::Clock) => s.clock_12h = !s.clock_12h,
         SetHit::Step(Row::Hijri, d) => s.hijri = (s.hijri + d).clamp(-HIJRI_MAX, HIJRI_MAX),
         SetHit::Step(Row::Tune(i), d) => s.tune[i] = (s.tune[i] + d).clamp(-TUNE_MAX, TUNE_MAX),
         _ => {}

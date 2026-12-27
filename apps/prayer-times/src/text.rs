@@ -192,6 +192,23 @@ pub fn hhmm(min: i32) -> Text<8> {
     t
 }
 
+/// "HH:MM" in 24-hour format, or compact "H:MMAM"/"H:MMPM" in 12-hour format (at most 7 chars so
+/// "Maghrib 12:59PM" stays within the stock widget card's 15-char line limit).
+pub fn clock_time(min: i32, h12: bool) -> Text<8> {
+    if !h12 {
+        return hhmm(min);
+    }
+    let m = min.rem_euclid(1440) as u32;
+    let h24 = m / 60;
+    let h = match h24 % 12 {
+        0 => 12,
+        h => h,
+    };
+    let mut t = Text::new();
+    t.num(h, 1).push(":").num(m % 60, 2).push(if h24 < 12 { "AM" } else { "PM" });
+    t
+}
+
 /// "H:MM" of a duration in minutes.
 pub fn countdown(min: i32) -> Text<8> {
     let m = min.max(0) as u32;
@@ -210,6 +227,17 @@ mod tests {
         assert_eq!(hhmm(15 * 60 + 26).as_str(), "15:26");
         assert_eq!(hhmm(1454).as_str(), "00:14");
         assert_eq!(hhmm(-10).as_str(), "23:50");
+        assert_eq!(clock_time(15 * 60 + 26, false).as_str(), "15:26");
+        assert_eq!(clock_time(0, true).as_str(), "12:00AM");
+        assert_eq!(clock_time(14, true).as_str(), "12:14AM");
+        assert_eq!(clock_time(1454, true).as_str(), "12:14AM");
+        assert_eq!(clock_time(4 * 60 + 50, true).as_str(), "4:50AM");
+        assert_eq!(clock_time(11 * 60 + 59, true).as_str(), "11:59AM");
+        assert_eq!(clock_time(12 * 60, true).as_str(), "12:00PM");
+        assert_eq!(clock_time(12 * 60 + 7, true).as_str(), "12:07PM");
+        assert_eq!(clock_time(15 * 60 + 26, true).as_str(), "3:26PM");
+        assert_eq!(clock_time(23 * 60 + 59, true).as_str(), "11:59PM");
+        assert_eq!(clock_time(-10, true).as_str(), "11:50PM");
         assert_eq!(countdown(72).as_str(), "1:12");
         assert_eq!(countdown(5).as_str(), "0:05");
         assert_eq!(countdown(680).as_str(), "11:20");

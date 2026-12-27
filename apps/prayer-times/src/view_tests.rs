@@ -39,7 +39,7 @@ fn screens() -> Vec<(String, Parts)> {
         f(&mut p);
         out.push((name, p));
     };
-    let wide = Settings { method: 2, hanafi: true, high_lat: 1, hijri: -2, tune: [-30, 30, -30, 30, -30, 30] };
+    let wide = Settings { method: 2, hanafi: true, high_lat: 1, hijri: -2, tune: [-30, 30, -30, 30, -30, 30], clock_12h: true };
     let far = Location { lat_d10: -899, lon_d10: -1799, set_min: SET, place: Place::from(WIDE) };
     // the widest date of the status line
     let late = Location { set_min: crate::astro::days_from_civil(2026, 9, 28) as i32 * 1440, ..CAIRO };
@@ -128,7 +128,9 @@ fn no_cell_font_text() {
 #[test]
 fn rows_leave_room() {
     let widest = font::width("Sunrise").max(font::width("Maghrib"));
-    assert!(NAME_X + widest + 20 < TIME_R - font::width("00:00"));
+    for t in ["00:00", "12:59AM", "12:59PM"] {
+        assert!(NAME_X + widest + 20 < TIME_R - font::width(t), "{t}");
+    }
     // settings: the label, then the value or "-" value "+"
     for r in ROWS {
         let end = LABEL_X + font::width(label(r));
@@ -141,7 +143,7 @@ fn rows_leave_room() {
             }
             Row::Update => assert!(font::width(label(r)) + 32 <= 220),
             _ => {
-                for v in ["Umm al-Qura", "89.9\u{b0}S 179.9\u{b0}W", "30 Dec 2026", "1/7 night", "Shafi'i"] {
+                for v in ["Umm al-Qura", "89.9\u{b0}S 179.9\u{b0}W", "30 Dec 2026", "1/7 night", "Shafi'i", "24h", "12h"] {
                     assert!(end + 12 < VALUE_R - font::width(v), "{r:?} {v}");
                 }
             }
@@ -171,7 +173,7 @@ fn partial_redraw_matches_a_full_one() {
     // settings: scrolling and stepping
     let mut set = Vec::new();
     let mut st = Settings::DEFAULT;
-    for (scroll, hit) in [(0, SetHit::Nothing), (0, SetHit::Cycle(Row::Method)), (1, SetHit::Step(Row::Hijri, 1)), (5, SetHit::Step(Row::Tune(5), -1)), (8, SetHit::Nothing), (3, SetHit::Cycle(Row::HighLat))] {
+    for (scroll, hit) in [(0, SetHit::Nothing), (0, SetHit::Cycle(Row::Method)), (0, SetHit::Cycle(Row::Clock)), (1, SetHit::Step(Row::Hijri, 1)), (5, SetHit::Step(Row::Tune(5), -1)), (9, SetHit::Nothing), (3, SetHit::Cycle(Row::HighLat))] {
         apply(&mut st, hit);
         let mut p = Parts::new();
         settings_screen(&mut p, &st, Some(&CAIRO), scroll);
@@ -235,10 +237,11 @@ fn settings_taps() {
     assert_eq!(settings_hit(0, 233, 50), SetHit::Back);
     assert_eq!(settings_hit(0, 233, row_y(0)), SetHit::Cycle(Row::Method));
     assert_eq!(settings_hit(0, 100, row_y(1)), SetHit::Cycle(Row::Asr));
-    assert_eq!(settings_hit(0, 100, row_y(3)), SetHit::Nothing);
-    assert_eq!(settings_hit(0, MINUS_CX, row_y(3)), SetHit::Step(Row::Hijri, -1));
-    assert_eq!(settings_hit(0, PLUS_CX, row_y(3)), SetHit::Step(Row::Hijri, 1));
-    assert_eq!(settings_hit(1, PLUS_CX, row_y(4)), SetHit::Step(Row::Tune(1), 1));
+    assert_eq!(settings_hit(0, 100, row_y(3)), SetHit::Cycle(Row::Clock));
+    assert_eq!(settings_hit(0, 100, row_y(4)), SetHit::Nothing);
+    assert_eq!(settings_hit(0, MINUS_CX, row_y(4)), SetHit::Step(Row::Hijri, -1));
+    assert_eq!(settings_hit(0, PLUS_CX, row_y(4)), SetHit::Step(Row::Hijri, 1));
+    assert_eq!(settings_hit(2, PLUS_CX, row_y(4)), SetHit::Step(Row::Tune(1), 1));
     assert_eq!(settings_hit(MAX_SCROLL, 233, row_y(4)), SetHit::Update);
     assert_eq!(settings_hit(MAX_SCROLL, 233, row_y(2)), SetHit::Nothing);
     assert_eq!(settings_hit(0, 233, 440), SetHit::Nothing);
@@ -259,6 +262,8 @@ fn settings_taps() {
     }
     assert_eq!(s.tune[0], -30);
     assert!(apply(&mut s, SetHit::Cycle(Row::Asr)) && s.hanafi);
+    assert!(apply(&mut s, SetHit::Cycle(Row::Clock)) && s.clock_12h);
+    assert!(apply(&mut s, SetHit::Cycle(Row::Clock)) && !s.clock_12h);
     assert!(!apply(&mut s, SetHit::Update));
 }
 
