@@ -33,7 +33,9 @@ Only your phone talks to Home Assistant. The watch asks it to, over Bluetooth, a
 
 ## Requirements
 
-- Home Assistant at an HTTPS address your phone can reach, and a long-lived access token.
+- Home Assistant at an HTTPS address your phone can reach, and a long-lived access token. A Home Assistant
+  administrator's token works with the FMC Companion versions below. Any other token needs a FMC Companion with
+  phone-only values, which isn't released yet; until then the Settings page says to update.
 - **FMC Companion**: on Android, version 0.1.39 and up; on iOS, the build of 2026-12-22 and up
   ([github.com/fmctools/companion](https://github.com/fmctools/companion)), paired with the watch.
 - The [patched firmware](/firmware) with the channel key (2026-11-13 or later) and the [App Loader](/firmware)
