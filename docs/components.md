@@ -91,6 +91,7 @@ included, exist at once.
 | Component | What it is | Use it for |
 |---|---|---|
 | `caption(b, layer, text)` | a grey line at the top | what the screen is about |
+| `small_caption(b, layer, text)` | a smaller grey centred line, placed with `align` | a status or hint under a big readout |
 | `big_text(b, layer, text, w)` | 48 px text, centred, wrapped | a message read from a distance |
 | `Readout` | a number in the stock's round dots | a countdown, the value a picker sets |
 | `Digits` | dot digits, one of them turned by the crown | an amount set digit by digit |

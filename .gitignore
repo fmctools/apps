@@ -2,4 +2,8 @@
 /.sdk/
 /runs/
 .DS_Store
+/archive/
+/big-ticker.wp2app
+/INSTALL.md
+/scripts/__pycache__/
 /settings-ui/node_modules/

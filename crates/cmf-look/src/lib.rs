@@ -419,6 +419,16 @@ pub fn caption(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
     Ok(l)
 }
 
+/// A smaller grey centred line in [`NOTE_FONT`], for a status or hint under a big readout. Returns the label;
+/// place it with `b.align(l, Align::TopMid, 0, y)`. Unlike [`note`], it has no tappable or scrollable wrapper.
+pub fn small_caption(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
+    let l = label(b, parent, text, GREY)?;
+    b.style(l, Prop::TextFont, 0, NOTE_FONT as i32)?;
+    b.size(l, CARD_W, NOTE_H)?;
+    b.style(l, Prop::TextAlign, 0, 2)?;
+    Ok(l)
+}
+
 /// The stock confirm screen: the question in white, centred, and a pair of round buttons, the grey cancel (X) on
 /// the left and the accent confirm (check) on the right. It covers what is under it until `del(root)`.
 #[derive(Clone, Copy, Debug)]

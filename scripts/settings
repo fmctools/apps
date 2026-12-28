@@ -38,7 +38,7 @@ PHONE = (UI / "phone.html").read_text()
 
 
 def kit():
-    return KIT.search(TEMPLATE.read_text()).group()
+    return KIT.search(TEMPLATE.read_text(encoding="utf-8")).group()
 
 
 def pages():
@@ -47,10 +47,10 @@ def pages():
 
 def write_kit():
     for page in [GALLERY, *pages()]:
-        text = page.read_text()
+        text = page.read_text(encoding="utf-8")
         new = KIT.sub(lambda _: kit(), text)
         if new != text:
-            page.write_text(new)
+            page.write_text(new, encoding="utf-8")
             print(f"{page.relative_to(ROOT)}: kit updated")
 
 
@@ -60,7 +60,7 @@ def check(base):
         raise SystemExit(f"error: no commit {base}")
     errors = []
     for page in [GALLERY, *pages()]:
-        name, text = page.relative_to(ROOT).as_posix(), page.read_text()
+        name, text = page.relative_to(ROOT).as_posix(), page.read_text(encoding="utf-8")
         kits = KIT.findall(text)
         if kits:
             if kits != [kit()]:
@@ -124,7 +124,7 @@ def show(name):
             raise SystemExit(f"error: no apps/{name} or figos/{name}")
         page = folder / "settings.html"
         if not page.exists():
-            page.write_text(TEMPLATE.read_text())
+            page.write_text(TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8")
             print(f"{page.relative_to(ROOT)}: made from templates/settings.html")
         first = "-".join(page.parts[-3:-1])
     write_kit()
