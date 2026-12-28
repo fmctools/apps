@@ -87,7 +87,13 @@ summary = "What it does, in one line" # at most 140
 version = "0.1.0"                     # MAJOR.MINOR.PATCH, each part at most 999
 author = "Your Name"                  # at most 60
 screenshots = ["shots/main.png"]      # optional, at most 8; png, jpeg, webp or svg, 2 MB each
+companion = "1.2.0"                   # optional: the first FMC Companion for Android release the app needs
 ```
+
+`companion` is for an app that needs something a companion release brought (a settings page, phone-only values):
+`## Requirements` in `store.md` must then name that release, as "FMC Companion 1.2.0 or later". FMC Companion for
+iOS has no release number to declare, so a settings page also checks what it needs at run time (`fmc.phoneOnly`, a
+missing `fmc` call) and says to update. Leave it out until that release exists.
 
 `store.md`, the app page: Markdown, at most 8000 characters. Say what the app does, then what it needs under
 `## Requirements` (the patched firmware, the App Loader, a companion app). Links like `/firmware` point into the store.

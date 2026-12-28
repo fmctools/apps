@@ -44,7 +44,8 @@ SHARED = ("crates/", "apps/Cargo.toml", "apps/Cargo.lock", "apps/.cargo/", "Make
 # key: (type, max length); the store's limits (fmc_pocketbase, migration 1754000000_store.js)
 KEYS = {"name": (str, 60), "summary": (str, 140), "version": (str, 24), "author": (str, 60),
         "screenshots": (list, 8),
-        "custom_ui": (str, None)}  # not sent to the store: why the app draws its own interface, one of CUSTOM_UI
+        "custom_ui": (str, None),  # not sent to the store: why the app draws its own interface, one of CUSTOM_UI
+        "companion": (str, 24)}  # not sent to the store: the first FMC Companion for Android release the app needs
 CUSTOM_UI = ("game", "face", "drawing")
 # What a native app leaves to crates/cmf-look: LVGL objects, styles and fonts, and drawn pixels.
 RAW_UI = re.compile(r"\b(?:Class|Prop|StockFont)::\w+|\.(?:create|style|font)\(|\bcmf_wp2_ui::(?!haptic\b|motion\b)"
@@ -275,6 +276,16 @@ def listing(name):
         raise ValueError(f"{name}/store.toml: custom_ui must be one of {', '.join(CUSTOM_UI)}")
     version(meta["version"])
     description = (folder / "store.md").read_text() if (folder / "store.md").exists() else ""
+    # the companion release the app needs is said to people too, where they look for what an app needs
+    if "companion" in meta:
+        try:
+            version(meta["companion"])
+        except ValueError as error:
+            raise ValueError(f"{name}/store.toml: companion: {error}") from None
+        requirements = re.search(r"^## Requirements\s*\n((?:(?!^## ).)*)", description, re.M | re.S)
+        if not requirements or not re.search(rf"FMC Companion\b[^\n]*\b{re.escape(meta['companion'])}\b", requirements[1]):
+            raise ValueError(f"{name}/store.md: ## Requirements must name FMC Companion {meta['companion']}, "
+                             f"the release store.toml's companion asks for")
     if len(description) > 8000:
         raise ValueError(f"{name}/store.md is longer than 8000 characters")
     if is_figos(name) and not re.search(r"^## Requirements\s*\n(?:(?!^## ).)*figOS firmware", description, re.M | re.S):
