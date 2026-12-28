@@ -13,21 +13,37 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::map::{Effect, Model, ASK, HOME_CMD, WORK_CMD};
-    use crate::view;
+    use crate::view::{self, Strip, STRIP_H};
     use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
+    use cmf_wp2_ui::SIZE;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
 
-    // Model is ~8.5 KiB (512-pt route + 480-pt roads + build buffers): MUST stay off the 8 KiB watch stack!
+    // Model (~8.5 KiB) and row strip (11.2 KiB): MUST stay off the 8 KiB watch stack!
+    // Compositing into STRIP in SRAM and blitting with api.pixels() prevents live-framebuffer blanking/flicker.
     static mut MODEL: Model = Model::new();
     static mut BUF: [u8; MSG_MAX] = [0u8; MSG_MAX];
+    static mut STRIP: [u16; (SIZE as usize) * STRIP_H] = [0u16; (SIZE as usize) * STRIP_H];
 
     const ASK_MS: u32 = 3000;
     const STALE_MS: u32 = 6000;
+    /// Minimum interval between full frame redraws so rapid crown spins coalesce into crisp frames.
+    const GAP_MS: u32 = 50;
 
-    fn redraw(mut api: &Api, m: &Model, live: bool) {
-        view::draw(&mut api, m, live);
+    fn redraw(api: &Api, m: &Model, live: bool, strip_px: &mut [u16]) {
+        let bg = view::bg_for(m, live);
+        let mut y0 = 0i32;
+        while y0 < SIZE {
+            let h = (SIZE - y0).min(STRIP_H as i32);
+            let len = (h * SIZE) as usize;
+            {
+                let mut strip = Strip::new(y0, h, strip_px, bg);
+                view::draw_band(&mut strip, m, live, y0, y0 + h);
+            }
+            let _ = api.pixels(&strip_px[..len], 0, y0 as i16, SIZE as u16, h as u16);
+            y0 += h;
+        }
         api.show();
     }
 
@@ -35,6 +51,7 @@ mod device {
         // SAFETY: the watch app is single-threaded and these are the only mutable references.
         let m = unsafe { &mut *core::ptr::addr_of_mut!(MODEL) };
         let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
+        let strip_px = unsafe { &mut *core::ptr::addr_of_mut!(STRIP) };
 
         let mut heard: Option<u32> = None;
         let mut asked: Option<u32> = None;
@@ -42,8 +59,10 @@ mod device {
         let mut live = false;
         let mut want = true;
         let mut screen_on = false;
+        let mut dirty = false;
 
-        redraw(api, m, false);
+        redraw(api, m, false, strip_px);
+        let mut last_draw = api.now();
 
         loop {
             let now = api.now();
@@ -55,7 +74,7 @@ mod device {
                         asked = None;
                         tries = 0;
                         want = true;
-                        redraw(api, m, false);
+                        dirty = true;
                     }
                 }
             }
@@ -70,25 +89,30 @@ mod device {
                 tries = tries.saturating_add(1);
             }
 
-            let mut dirty = false;
-            if let Some(ev) = api.event(400) {
-                match ev.kind {
+            let wait = if dirty {
+                GAP_MS.saturating_sub(now.wrapping_sub(last_draw)).max(1)
+            } else {
+                400
+            };
+
+            // Drain all queued events before drawing so rapid crown twists coalesce into one zoom frame.
+            let mut ev = api.event(wait);
+            let mut crown_delta = 0i32;
+            while let Some(e) = ev {
+                match e.kind {
                     BUTTON => {
                         api.keep_screen_on(false);
                         return 0;
                     }
-                    CROWN if ev.delta != 0 => {
-                        m.adjust_zoom(-ev.delta.signum() as i32);
-                        if live && m.has_state && m.state.active() {
-                            dirty = true;
-                        }
+                    CROWN if e.delta != 0 => {
+                        crown_delta -= e.delta.signum() as i32;
                     }
                     TOUCH_DOWN => {
                         if live && m.has_state && m.state.active() {
                             m.heading_up = !m.heading_up;
                             dirty = true;
                         } else if live {
-                            if let Some(is_home) = view::idle_button_at(ev.x as i32, ev.y as i32) {
+                            if let Some(is_home) = view::idle_button_at(e.x as i32, e.y as i32) {
                                 let _ = api.send(if is_home { &HOME_CMD } else { &WORK_CMD });
                             }
                         }
@@ -107,6 +131,14 @@ mod device {
                     }
                     _ => {}
                 }
+                ev = api.event(0);
+            }
+            if crown_delta != 0 {
+                let prev = m.zoom;
+                m.adjust_zoom(crown_delta);
+                if m.zoom != prev && live && m.has_state && m.state.active() {
+                    dirty = true;
+                }
             }
 
             while let Some(msg) = api.recv(buf) {
@@ -124,8 +156,11 @@ mod device {
                 want = !m.synced;
             }
 
-            if dirty {
-                redraw(api, m, live);
+            let now = api.now();
+            if dirty && now.wrapping_sub(last_draw) >= GAP_MS {
+                redraw(api, m, live, strip_px);
+                last_draw = api.now();
+                dirty = false;
             }
         }
     }
