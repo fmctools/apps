@@ -168,11 +168,7 @@ mod device {
         let mut rx = [0u8; MSG_MAX];
         while let Some(msg) = api.recv(&mut rx) {
             match br.reply(msg, api.now(), m) {
-                Effect::Ignored | Effect::Heartbeat | Effect::Ack(_) => {}
-                Effect::Linked => {
-                    dirty = true;
-                    link.widget_dirty = true;
-                }
+                Effect::Ignored | Effect::Ack(_) => {}
                 Effect::Configured => {
                     let n = m.save(stored);
                     if n > 0 { let _ = api.save(&stored[..n]); }

@@ -104,33 +104,13 @@ pub(crate) enum Glyph {
     Power,
 }
 
-const LIGHT_WORDS: &[&str] = &["light", "lamp", "bulb", "chandelier", "sconce", "lantern"];
-
-fn word_matches(word: &str, needles: &[&str]) -> bool {
-    let bare = word.strip_suffix('s').or_else(|| word.strip_suffix('S')).unwrap_or(word);
-    needles.iter().any(|n| word.eq_ignore_ascii_case(n) || bare.eq_ignore_ascii_case(n))
-}
-
-fn words_of(name: &str) -> impl Iterator<Item = &str> {
-    name.split(|c: char| !c.is_ascii_alphanumeric())
-}
-
-fn glyph_kind(name: &str) -> Glyph {
-    if words_of(name).any(|w| word_matches(w, LIGHT_WORDS)) {
-        Glyph::Bulb
-    } else if words_of(name).any(|w| word_matches(w, &["fan"])) {
-        Glyph::Fan
-    } else {
-        Glyph::Power
-    }
-}
-
 fn glyph_for(button: &Button) -> Glyph {
     match button.icon {
         ICON_LIGHT_BULB => Glyph::Bulb,
         ICON_CEILING_LIGHT => Glyph::CeilingLight,
         ICON_FAN => Glyph::Fan,
-        _ => glyph_kind(button.label()),
+        // the phone's Power, and a control saved before the phone picked icons
+        _ => Glyph::Power,
     }
 }
 
@@ -649,21 +629,29 @@ mod tests {
         Ok(())
     }
 
+    /// Slot `i` as the bridge sets it from a pick.
+    fn set(m: &mut Model, i: usize, name: &str, kind: u8, enabled: bool, section: &str) {
+        let b = &mut m.buttons[i];
+        b.enabled = enabled;
+        b.kind = kind;
+        b.name = [0; NAME_MAX];
+        b.name[..name.len()].copy_from_slice(name.as_bytes());
+        b.len = name.len() as u8;
+        b.section = [0; crate::proto::SECTION_MAX];
+        b.section[..section.len()].copy_from_slice(section.as_bytes());
+        b.sec_len = section.len() as u8;
+    }
+
     fn menu_model() -> Model {
         let mut m = Model::new();
-        let mut v = vec![b'H', b'1', b'V', 5];
-        for (name, kind, en) in [("Strip", KIND_DIMMER, 1u8), ("Porch", 0, 1), ("Bed", KIND_DIMMER, 1), ("TV", 0, 1), ("Heater", 0, 0)] {
-            v.extend([en, kind, name.len() as u8]);
-            v.extend_from_slice(name.as_bytes());
+        for (i, (name, kind, en)) in [("Lamp", KIND_DIMMER, true), ("Fan", 0, true), ("Desk", 0, true), ("", 0, false),
+            ("", 0, false), ("Strip", KIND_DIMMER, true), ("Porch", 0, true), ("Bed", KIND_DIMMER, true), ("TV", 0, true),
+            ("Heater", 0, false)].into_iter().enumerate()
+        {
+            set(&mut m, i, name, kind, en, "");
         }
-        assert_eq!(m.apply(&v), Effect::Linked);
-        let mut u = vec![b'H', b'1', b'U', 3];
-        for (name, kind, en) in [("Lamp", KIND_DIMMER, 1u8), ("Fan", 0, 1), ("Desk", 0, 1)] {
-            u.extend([en, kind, name.len() as u8]);
-            u.extend_from_slice(name.as_bytes());
-        }
-        u.extend([0, 5, 7, 9, 0xFF]);
-        assert_eq!(m.apply(&u), Effect::Configured);
+        m.favorites = [0, 5, 7, 9, NO_FAVORITE];
+        m.connected = true;
         m
     }
 
@@ -702,8 +690,9 @@ mod tests {
         model.apply(b"H1S\x00\x00\x00\x00\x00");
         screen.update(&mut b, &model, &mut |batch| validate_and_apply(batch, &mut table)).unwrap();
         validate_and_apply(&mut b, &mut table).unwrap();
-        // a rename swaps the glyph, and on/off recolours the icon circle
-        model.apply(b"H1C\x01\x01\x04Desk");
+        // a new pick in a slot redraws it, and on/off recolours the icon circle
+        set(&mut model, 0, "Desk", KIND_DIMMER, true, "");
+        model.buttons[0].icon = crate::proto::ICON_DEVICE;
         screen.update(&mut b, &model, &mut |batch| validate_and_apply(batch, &mut table)).unwrap();
         validate_and_apply(&mut b, &mut table).unwrap();
 
@@ -732,8 +721,10 @@ mod tests {
     #[test]
     fn page_shows_only_favorites_and_headers_follow_visible_rows() {
         let mut m = menu_model();
-        m.apply(b"H1J\x05\x04East\x04East\x04West\x00\x00");
-        m.apply(b"H1K\x05\x04East\x00\x04West\x00\x00");
+        for (i, section) in ["East", "East", "West", "", "", "East", "", "West", "", ""].into_iter().enumerate() {
+            let b = m.buttons[i];
+            set(&mut m, i, b.label(), b.kind, b.enabled, section);
+        }
         assert!(visible(&m, 0, Mode::Page));
         assert!(!visible(&m, 1, Mode::Page));
         assert!(!visible(&m, 3, Mode::Page));
@@ -771,21 +762,25 @@ mod tests {
     #[test]
     fn section_headers_show_only_at_group_starts() {
         let mut m = Model::new();
-        m.apply(b"H1C\x03\x01\x02A1\x01\x02A2\x01\x02B1");
-        m.apply(b"H1G\x05\x04East\x04East\x04West\x00\x00\xFF");
+        set(&mut m, 0, "A1", 0, true, "East");
+        set(&mut m, 1, "A2", 0, true, "East");
+        set(&mut m, 2, "B1", 0, true, "West");
         assert_eq!(header_for(&m, 0, Mode::Menu), "East");
         assert_eq!(header_for(&m, 1, Mode::Menu), "");
         assert_eq!(header_for(&m, 2, Mode::Menu), "West");
     }
 
     #[test]
-    fn control_names_pick_their_icon() {
-        assert!(word_matches("LIGHTS", LIGHT_WORDS));
-        assert!(word_matches("Lamps", LIGHT_WORDS));
-        assert_eq!(glyph_kind("Living Room Light"), Glyph::Bulb);
-        assert_eq!(glyph_kind("Fan with Light"), Glyph::Bulb);
-        assert_eq!(glyph_kind("Ceiling Fan"), Glyph::Fan);
-        assert_eq!(glyph_kind("Main Switch"), Glyph::Power);
-        assert_eq!(glyph_kind("Hallway"), Glyph::Power);
+    fn icons_are_the_phones_choice_never_the_name() {
+        let mut b = Button::EMPTY;
+        b.name[..10].copy_from_slice(b"Lamp light");
+        b.len = 10;
+        assert_eq!(glyph_for(&b), Glyph::Power);
+        b.icon = ICON_FAN;
+        assert_eq!(glyph_for(&b), Glyph::Fan);
+        b.icon = ICON_CEILING_LIGHT;
+        assert_eq!(glyph_for(&b), Glyph::CeilingLight);
+        b.icon = ICON_LIGHT_BULB;
+        assert_eq!(glyph_for(&b), Glyph::Bulb);
     }
 }

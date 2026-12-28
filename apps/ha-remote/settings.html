@@ -1,33 +1,39 @@
 <title>Home Assistant</title>
-<!-- The watch's rules are in src/bridge.rs: URL_KEY and URL_MAX for the address; PICK_KEYS, PICKS_PER_KEY, parse_pick
-     and valid_entity for the controls, one line each: entity|kind|favorite|icon|section|name. -->
+<!-- The watch's rules are in src/bridge.rs: PICK_KEYS, PICKS_PER_KEY and parse_pick for the controls, one line each:
+     kind|favorite|icon|section|name. Line k is slot k, whose entity id is the phone-only _e<k>; the address is the
+     phone-only _ha. Neither ever goes to the watch: its requests name them $_ha$ and $_e<k>$ and the phone fills them in. -->
 <form>
-  <section>
-    <h2>Home Assistant</h2>
-    <div>
-      <label>Address <input type="url" name="ha.url" placeholder="https://home.example.net"></label>
-      <label>Long-lived access token <input type="password" data-header="Authorization" data-prefix="Bearer " data-for="ha.url"></label>
-    </div>
-    <p>The address you open Home Assistant at. Make the token in Home Assistant: open your profile, then Security,
-      then Long-lived access tokens.</p>
-  </section>
-  <div id="picks"></div>
-  <section>
-    <h2>Add a control</h2>
-    <div>
-      <label>Entity <select id="entity"><option value="">Tap Load my entities first</option></select></label>
-      <label>Or type its entity id <input id="typed" placeholder="light.kitchen" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-    </div>
-    <p id="room">Up to 10 controls, in the order you give them. Up to 5 favorites go on the page next to the watch face
-      and on the widget card. With nothing picked, the watch shows the entities that have the label watch instead,
-      which works only with an administrator's token.</p>
-  </section>
+  <fmc-section heading="Home Assistant" note="Make a token in your profile, under Security.">
+    <fmc-field label="Address" type="url" name="_ha" placeholder="https://home.example.net"></fmc-field>
+    <fmc-field label="Long-lived access token" type="password" header="Authorization" prefix="Bearer " for="_ha"></fmc-field>
+  </fmc-section>
+  <fmc-section heading="On the watch" note="Up to 10, in this order. Up to 5 favorites.">
+    <fmc-rows id="picks" empty="Nothing yet."></fmc-rows>
+  </fmc-section>
+  <fmc-section heading="Add a control">
+    <fmc-menu label="Entity" id="entity"><option value="">Tap Load my entities first</option></fmc-menu>
+    <fmc-field label="Or type its entity id" id="typed" placeholder="light.kitchen" autocapitalize="off" autocorrect="off" spellcheck="false"></fmc-field>
+  </fmc-section>
   <button type="button" id="load">Load my entities</button>
   <button type="button" id="add">Add this entity</button>
   <input type="hidden" name="ha.p1">
   <input type="hidden" name="ha.p2">
+  <input type="hidden" name="_e0"><input type="hidden" name="_e1"><input type="hidden" name="_e2"><input type="hidden" name="_e3">
+  <input type="hidden" name="_e4"><input type="hidden" name="_e5"><input type="hidden" name="_e6"><input type="hidden" name="_e7">
+  <input type="hidden" name="_e8"><input type="hidden" name="_e9">
+  <input type="hidden" name="ha.url">
   <button>Save</button>
 </form>
+<fmc-sheet id="sheet" heading="Control" save="Done">
+  <fmc-section id="what">
+    <fmc-field label="Name on the watch" id="pick-name"></fmc-field>
+    <fmc-field label="Section" id="pick-section" placeholder="None"></fmc-field>
+    <fmc-menu label="Kind" id="pick-kind"><option value="t">On and off</option><option value="d">Dims, with a slider</option></fmc-menu>
+    <fmc-menu label="Icon" id="pick-icon"><option value="4">Power</option><option value="1">Bulb</option><option value="2">Ceiling light</option><option value="3">Fan</option></fmc-menu>
+    <fmc-switch label="Favorite" id="pick-fav"></fmc-switch>
+  </fmc-section>
+  <button type="button" id="remove" class="delete">Remove from the watch</button>
+</fmc-sheet>
 <!-- kit: the shared look, components and Save of every settings page, docs/settings.md. Built from settings-ui/: don't edit it here. A new page is written in its fmc-… elements -->
 <style>:root{--back:#f2f2f7;--card:#fff;--ink:#18181b;--quiet:#6b6b70;--line:#18181b24;--fill:#e5e5ea;--bad:#dc2626;--good:#15803d;--accent:#ffc700;--on-accent:#1c1c1c}@media (prefers-color-scheme:dark){:root{--back:#000;--card:#1c1c1e;--ink:#ececec;--quiet:#9a9aa0;--line:#ececec24;--fill:#2c2c2e;--bad:#f87171;--good:#34d399}}*{box-sizing:border-box}body{background:var(--back);color:var(--ink);-webkit-text-size-adjust:100%;overflow-wrap:anywhere;margin:0;padding:16px 16px 40px}form,form>div,.body>div{gap:24px;display:grid}form{max-width:560px;margin:auto}h2{color:var(--quiet);text-transform:uppercase;margin:0 16px 6px;font-size:13px;font-weight:500}p,output{color:var(--quiet);margin:6px 16px 0;font-size:13px;line-height:1.4;display:block}section>div{background:var(--card);border-radius:12px;overflow:hidden}fmc-section,fmc-field,fmc-switch,fmc-list,fmc-menu,fmc-choice,fmc-colors,fmc-rows,fmc-search,fmc-sheet{display:block}section>div>*+*,fmc-choice>*+*,fmc-rows>*+*{border-top:1px solid var(--line)}section>div>p,fmc-rows>p{color:var(--ink);margin:0;padding:13px 16px;font-size:17px;line-height:22px}label{color:var(--quiet);gap:4px;padding:11px 16px;font-size:13px;display:grid}label:first-child{border-radius:12px 12px 0 0}label:last-child{border-radius:0 0 12px 12px}label:only-child{border-radius:12px}section>div>:not(:first-child)>label:first-child{border-top-left-radius:0;border-top-right-radius:0}section>div>:not(:last-child)>label:last-child{border-bottom-right-radius:0;border-bottom-left-radius:0}label:focus-within{box-shadow:inset 0 0 0 2px var(--accent)}label:has([aria-invalid]){box-shadow:inset 0 0 0 2px var(--bad)}input,select,textarea,button{font:inherit;color:var(--ink);font-size:17px}input,select,textarea{appearance:none;text-align:start;background:0 0;border:0;border-radius:0;outline:0;width:100%;min-width:0;min-height:26px;margin:0;padding:0}::placeholder{color:var(--quiet);opacity:.7}textarea{resize:none;field-sizing:content;line-height:1.5}select{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E") 100% no-repeat;padding-right:20px}option{color:initial}label:has([type=checkbox],[type=radio],[type=color]){min-height:48px;color:var(--ink);justify-content:space-between;align-items:center;gap:12px;font-size:17px;display:flex}input[type=checkbox]{background:var(--fill);border-radius:16px;flex:none;width:51px;height:31px;transition:background .15s}input[type=checkbox]:before{content:"";background:#fff;border-radius:50%;width:27px;height:27px;margin:2px;transition:translate .15s;display:block;box-shadow:0 1px 3px #0005}input[type=checkbox]:checked{background:var(--accent)}input[type=checkbox]:checked:before{translate:20px}input[type=radio]{flex:none;order:1;width:18px;height:26px}input[type=radio]:checked:before{content:"";border:solid var(--ink);border-width:0 2.5px 2.5px 0;width:7px;height:14px;margin:3px 5px;display:block;rotate:45deg}input[type=color]{flex:none;width:44px;height:31px}input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:1px solid var(--line);border-radius:8px}input[type=range]{background:linear-gradient(90deg, var(--accent) calc(var(--at,0) * 100%), var(--fill) 0) center / 100% 4px no-repeat;height:30px}input[type=range]::-webkit-slider-thumb{appearance:none;background:#fff;border-radius:50%;width:27px;height:27px;box-shadow:0 1px 4px #0006}label:has(b){grid-template-columns:1fr auto}label b{color:var(--ink);font-weight:400}b~:is([type=range],textarea){grid-column:1/-1}button{background:var(--accent);width:100%;min-height:50px;color:var(--on-accent);border:0;border-radius:25px;padding:12px 16px;font-weight:600}button[type=button]{background:var(--card);color:var(--ink);font-weight:400}button.main{background:var(--accent);color:var(--on-accent);font-weight:600}button.delete{color:var(--bad)}button:active{opacity:.7}button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}:disabled{opacity:.5;transition:opacity .2s .3s}.colors{background:var(--card);grid-template-columns:repeat(5,1fr);justify-items:center;gap:14px 0;padding:16px 8px;display:grid}:root:root:root .colors>[type]{border:4px solid var(--card);background:var(--color);border-radius:50%;width:44px;height:44px;min-height:0;padding:0}:root:root:root .colors>[type=color]:not(.own){background:conic-gradient(#f44,#fb0,#3d8,#2ce,#66f,#f7d,#f44) padding-box padding-box}:root:root:root .colors>::-webkit-color-swatch{opacity:0}:root:root:root .colors>:is([aria-pressed=true],.own){box-shadow:0 0 0 3px var(--ink)}:root:root:root .colors>:focus-visible{outline:2px solid var(--ink);outline-offset:5px}summary{color:var(--quiet);padding:6px 16px}details>*+*{margin-top:16px}section>div button[type=button]{text-align:start;background:0 0;border-radius:0;min-height:48px}section>div button:active{opacity:1;background:var(--fill)}button:has(>small){align-items:center;gap:12px;display:flex}button:has(>small):after{content:"";border:solid var(--quiet);border-width:0 2px 2px 0;flex:none;width:8px;height:8px;margin-right:3px;rotate:-45deg}button small{font-size:inherit;color:var(--quiet);flex:none;margin-left:auto}.row{display:flex}.row>.grip[type=button]{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:grab;flex:none;width:52px;padding:0}.row>.grip:active{background:0 0}.row>.grip+button{padding-left:0}.grip:before{content:"";background:linear-gradient(var(--quiet) 0 0) 0 0 / 100% 2px no-repeat, linear-gradient(var(--quiet) 0 0) 0 50% / 100% 2px no-repeat, linear-gradient(var(--quiet) 0 0) 0 100% / 100% 2px no-repeat;width:20px;height:12px;margin:auto;display:block}.row:only-child>.grip{display:none}.row:only-child>.grip+button{padding-left:16px}label small{color:var(--quiet);grid-column:1/-1;font-size:13px;line-height:1.3;display:block}.find{grid-template-columns:minmax(0,1fr);gap:12px;display:grid}.find input[type=search]{background:var(--card) no-repeat 17px center url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18'%3E%3Cpath d='M12 12l5 5M13 7A6 6 0 1 1 1 7a6 6 0 0 1 12 0z' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");border-radius:22px;min-height:44px;padding:0 16px 0 46px}.find>div{scrollbar-width:none;gap:8px;margin:0 -16px;padding:0 16px;display:flex;overflow-x:auto}.find span{background:var(--card);border-radius:19px;flex:none;max-width:70%;position:relative}.find select{text-overflow:ellipsis;field-sizing:content;background:0 0;border-radius:19px;min-height:38px;padding:0 36px 0 16px;font-size:15px}.find span:after{content:"";border:solid var(--ink);pointer-events:none;border-width:0 2px 2px 0;width:8px;height:8px;position:absolute;top:13px;right:17px;rotate:45deg}.find :is(.on,span:has(option:checked:not([value=""]))){background:var(--accent)}.find :is(.on,span:has(option:checked:not([value=""])))>select{color:var(--on-accent)}.find :is(.on,span:has(option:checked:not([value=""]))):after{border-color:var(--on-accent)}.find :focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}.dragged{z-index:1;background:var(--card);position:relative;box-shadow:0 2px 12px #0004}body>dialog{background:var(--back);width:100%;max-width:592px;height:calc(100dvh - 12px);max-height:none;color:var(--ink);transition:translate .25s ease-out, overlay .25s allow-discrete, display .25s allow-discrete;border:0;border-radius:16px 16px 0 0;outline:0;margin:12px auto 0;padding:0 16px 40px;translate:0 100%}body>dialog[open]{translate:0}@starting-style{body>dialog[open]{translate:0 100%}}@media (prefers-color-scheme:dark){dialog{--back:#1c1c1e;--card:#2c2c2e;--fill:#3a3a3c}}body>dialog::backdrop{background:#0006}:root:has(dialog[open]){overflow:hidden}dialog header{grid-template-columns:1fr auto 1fr;align-items:center;display:grid}body>dialog header{z-index:1;background:var(--back);margin-bottom:-12px;padding:12px 0;position:sticky;top:0}dialog header h2{color:var(--ink);text-transform:none;outline:0;margin:0;font-size:17px;font-weight:600}dialog header button{justify-self:start;width:auto;min-height:44px;padding:0 18px}dialog header button:last-child{justify-self:end}form>p,form>output{margin-top:0}output{color:var(--good);font-size:15px}output.bad,small.bad,b.bad{color:var(--bad)}output>button[type=button]{width:auto;min-height:0;color:var(--ink);font-size:inherit;background:0 0;margin:-10px 0;padding:10px;font-weight:600;text-decoration:underline}output:empty,p:empty,[hidden]{display:none!important}@media (prefers-reduced-motion:reduce){*{transition:none!important}}@property --ripple{syntax:"<percentage>";inherits:false;initial-value:-1%}:root[data-os=android]{--mark:color-mix(in oklab, var(--accent), #000 40%)}@media (prefers-color-scheme:dark){:root[data-os=android]{--mark:color-mix(in oklab, var(--accent), #fff 15%)}}:root[data-os=android] body{font-family:Roboto,system-ui,sans-serif}:root[data-os=android] h2{color:var(--mark);text-transform:none;margin-bottom:8px;font-size:14px}:root[data-os=android] p{margin-top:8px;font-size:12px;line-height:16px}:root[data-os=android] output{font-size:14px}:root[data-os=android] form>p{margin-top:0}:root[data-os=android] section>div{background:0 0;border-radius:20px}:root[data-os=android] section>div,:root[data-os=android] fmc-choice,:root[data-os=android] fmc-rows{gap:2px;display:grid}:root[data-os=android] section>div>*,:root[data-os=android] fmc-choice>*,:root[data-os=android] fmc-rows>*{border-top:0}:root[data-os=android] label,:root[data-os=android] label:first-child,:root[data-os=android] label:last-child,:root[data-os=android] .row,:root[data-os=android] section>div>p,:root[data-os=android] fmc-rows>p,:root[data-os=android] section>div>button[type=button]{background-color:var(--card);border-radius:4px}:root[data-os=android] section>div>p,:root[data-os=android] fmc-rows>p{margin:0;padding:16px;font-size:16px;line-height:24px}:root[data-os=android] label{align-content:center;gap:0;min-height:56px;padding:8px 16px;font-size:12px;line-height:16px}:root[data-os=android] label:focus-within{box-shadow:inset 0 -2px var(--mark)}:root[data-os=android] label:has([aria-invalid]){box-shadow:inset 0 -2px var(--bad);color:var(--bad)}:root[data-os=android] label:has([type=checkbox],[type=radio]):focus-within{box-shadow:none}:root[data-os=android] label:has(:focus-visible):has([type=checkbox],[type=radio]){box-shadow:inset 0 0 0 2px var(--mark)}:root[data-os=android] label:has([type=checkbox],[type=radio],[type=color]){gap:16px;font-size:16px;line-height:24px}:root[data-os=android] input,:root[data-os=android] select,:root[data-os=android] textarea{min-height:24px;font-size:16px;line-height:24px}:root[data-os=android] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='5'%3E%3Cpath d='M0 0h10L5 5z' fill='%23888'/%3E%3C/svg%3E")}:root[data-os=android] input[type=checkbox]{border:2px solid var(--quiet);width:52px;height:32px}:root[data-os=android] input[type=checkbox]:before{background:var(--quiet);width:16px;height:16px;box-shadow:none;margin:6px;transition:all .15s}:root[data-os=android] input[type=checkbox]:checked{border-color:var(--accent)}:root[data-os=android] input[type=checkbox]:checked:before{background:var(--on-accent);width:24px;height:24px;margin:2px}:root[data-os=android] label:has([type=radio]){justify-content:start}:root[data-os=android] input[type=radio]{border:2px solid var(--quiet);border-radius:50%;order:-1;width:20px;height:20px;min-height:20px}:root[data-os=android] input[type=radio]:checked{border-color:var(--mark)}:root[data-os=android] input[type=radio]:checked:before{background:var(--mark);border:0;border-radius:50%;width:10px;height:10px;margin:3px;rotate:none}:root[data-os=android] input[type=color]{width:32px;height:32px}:root[data-os=android] input[type=color]::-webkit-color-swatch{border-radius:50%}:root[data-os=android] input[type=range]{--to:calc(var(--at,0) * (100% - 4px));background:0 0;height:44px}:root[data-os=android] input[type=range]::-webkit-slider-runnable-track{background:linear-gradient(90deg, var(--accent) calc(var(--to) - 6px), transparent 0 calc(var(--to) + 10px), var(--fill) 0);border-radius:8px;height:16px}:root[data-os=android] input[type=range]::-webkit-slider-thumb{background:var(--mark);width:4px;height:44px;box-shadow:none;border-radius:2px;margin-top:-14px}:root[data-os=android] button{border-radius:28px;min-height:56px;font-size:16px;font-weight:500}:root[data-os=android] button[type=button]:not(.main){background-color:var(--fill)}:root[data-os=android] button:active{opacity:1}:root[data-os=android] button,:root[data-os=android] label:has([type=checkbox],[type=radio]){background-image:radial-gradient(farthest-corner circle at var(--x,50%) var(--y,50%), color-mix(in srgb, currentColor 14%, transparent) var(--ripple), transparent calc(var(--ripple) + 1%));-webkit-tap-highlight-color:transparent}:root[data-os=android] section>div button[type=button]{background-color:var(--card);min-height:56px;padding:8px 16px;font-weight:400}:root[data-os=android] section>div .row>button[type=button]{background-color:#0000;border-radius:0}:root[data-os=android] button:has(>small){display:block}:root[data-os=android] button:has(>small):after{content:none}:root[data-os=android] button small{font-size:14px;line-height:20px;display:block}:root[data-os=android] label small{font-size:14px;line-height:20px}:root[data-os=android] small.bad{margin-top:4px;font-size:12px;line-height:16px}:root[data-os=android] output>button[type=button]:not(.main){min-height:0;color:var(--mark);background:0 0;text-decoration:none}:root[data-os=android] .colors{border-radius:4px}:root[data-os=android] .find input[type=search]{background-position:20px;border-radius:28px;min-height:56px;padding-left:56px}:root[data-os=android] .find span{box-shadow:inset 0 0 0 1px var(--quiet);background:0 0;border-radius:8px}:root[data-os=android] .find :is(.on,span:has(option:checked:not([value=""]))){background:var(--accent);box-shadow:none}:root[data-os=android] .find select{background-image:none;border-radius:8px;min-height:32px;padding:0 32px 0 16px;font-size:14px;font-weight:500}:root[data-os=android] .find span:after{border:5px solid #0000;border-top-color:currentColor;border-bottom-width:0;width:0;height:0;top:14px;right:14px;rotate:none}:root[data-os=android] .find :is(.on,span:has(option:checked:not([value=""]))):after{border-color:var(--on-accent) transparent transparent}:root[data-os=android] .row>.grip[type=button]{background-image:none;order:1;padding:0}:root[data-os=android] .row>.grip+button{padding-left:16px}:root[data-os=android] .grip:before{background-position:0 0,0 0,0 100%;background-size:100% 2px;width:16px;height:6px}:root[data-os=android] body>dialog,:root[data-os=android] .bleed{border-radius:28px 28px 0 0}:root[data-os=android] .grabber{background:var(--quiet);width:32px;margin-top:16px}:root[data-os=android] dialog header{gap:8px;display:flex}:root[data-os=android] fmc-sheet header{padding:8px 8px 12px 4px}:root[data-os=android] fmc-sheet header>span{width:12px}:root[data-os=android] dialog header h2{color:var(--ink);flex:1;margin:0;font-size:22px;font-weight:400;line-height:28px}:root[data-os=android] dialog header button:is(*,.main){min-height:48px;color:var(--mark);background-color:#0000;flex:none;padding:0 16px}:root[data-os=android] dialog header button[type=button]:not(.main){width:48px;color:var(--ink);background-color:#0000;padding:0;font-size:0}:root[data-os=android] dialog header button[type=button]:not(.main):before{content:"";background:currentColor;width:24px;height:24px;margin:auto;display:block;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E")}
 /*$vite$:1*/</style>
@@ -43,18 +49,20 @@
   /* the sheet's own color goes on below it, for the rubber band of a pull up; the shadow, since a longer box could be scrolled to */.bleed.svelte-1fzgrhe {position:absolute;inset:0 0 -50svh;z-index:-1;border-radius:24px 24px 0 0;background:var(--back);box-shadow:0 50svh 0 var(--back)}.grabber.svelte-1fzgrhe {flex:none;width:36px;height:4px;margin:8px auto 0;border-radius:2px;background:color-mix(in srgb, var(--ink) 20%, transparent)}form.svelte-1fzgrhe {display:flex;flex:auto;flex-direction:column;gap:0;width:100%;min-height:0;margin-block:0}header.svelte-1fzgrhe {flex:none;padding:4px 16px 12px}form.svelte-1fzgrhe > output {flex:none;margin:0 32px 12px}.body.svelte-1fzgrhe {flex:1;min-height:0;align-content:start;overflow-y:auto;padding:4px 16px calc(24px + max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard)))}.twin {position:fixed;top:0;left:0;transform:translateY(-3000px) scale(0)}`};n([`touchstart`,`touchend`,`focusout`,`focusin`,`click`]),customElements.define(`fmc-sheet`,l_(function(e,t){P(t,!0),ag(e,e0);let n=$(t,`heading`,7),r=$(t,`save`,7,`Save`),i=[...t.$$host.children],a,o,s,c,l=cr(0),u=cr(0);function d(){a.open&&(a.dataset.closing=``,o.scrollTop>0&&!matchMedia(`(prefers-reduced-motion: reduce)`).matches?o.scrollTo({top:0,behavior:`smooth`}):a.close())}let f=()=>{a.open&&(dr(l,Math.min(Math.max(o.scrollTop/s.offsetHeight,0),1),!0),J(l)==1&&delete a.dataset.closing,o.scrollTop<=0&&a.close())},p=()=>{a.open&&dr(u,Math.max(0,a.getBoundingClientRect().bottom-visualViewport.height-visualViewport.offsetTop),!0)};oo(()=>{let e=new AbortController;for(let t of[`resize`,`scroll`])visualViewport.addEventListener(t,p,{signal:e.signal});return()=>e.abort()});let m=[`button`,`checkbox`,`color`,`file`,`hidden`,`image`,`radio`,`range`,`reset`,`submit`],h=e=>e instanceof HTMLTextAreaElement||e instanceof HTMLInputElement&&!m.includes(e.type),g=e=>{let t=e.getBoundingClientRect(),n=visualViewport.height-t.bottom;return n>-t.height/2&&n<t.height+32},_=!0,v=e=>{_&&c.contains(e.target)&&(_=!1,c.focus({preventScroll:!0}))},y=e=>{e.target==document.activeElement&&h(e.target)&&innerHeight-200<=visualViewport.height&&c.focus({preventScroll:!0})},b=e=>{let t=e.target,n=e.relatedTarget;if(n||(_=!0),!h(n)||!c.contains(n)||`twin`in t.dataset)return;if(!h(t)||!g(t))return n.focus({preventScroll:!0});let r=t.cloneNode();r.removeAttribute(`id`),r.removeAttribute(`name`),r.dataset.twin=``,r.className=`twin`,a.append(r),r.focus({preventScroll:!0}),setTimeout(()=>{n.focus({preventScroll:!0}),r.remove()},32)},x=new WeakSet,S=({target:e})=>{if(h(e)&&!x.has(e)){x.add(e);try{e.setSelectionRange(e.value.length,e.value.length)}catch{}}};var C={open:function(){a.open||a.showModal(),a.querySelectorAll(`[aria-invalid]`).forEach(e=>e.removeAttribute(`aria-invalid`)),a.querySelectorAll(`small.bad`).forEach(e=>e.remove()),a.querySelector(`output`).textContent=``,delete a.dataset.closing,o.scrollTop=s.offsetHeight,dr(l,1),_=!0,p()},close:d,get heading(){return n()},set heading(e){n(e),V()},get save(){return r()},set save(e=`Save`){r(e),V()}},w=_1();ds(w,!0);let T;var ee=X(Y(w),2),E=X(Y(ee),2),D=Y(E),te=X(Y(D),4),ne=Y(te),O=Y(ne),k=e=>{var t=p1();pp(`click`,t,d),Z(e,t)},re=e=>{Z(e,m1())};eh(O,e=>{r()?e(k):e(re,-1)});var ae=X(O,2),oe=cd(ae,!0),se=X(ae,2),ce=e=>{var t=h1(),n=cd(t,!0);H(()=>Q(n,r())),Z(e,t)},le=e=>{var t=g1();pp(`click`,t,d),Z(e,t)};return eh(se,e=>{r()?e(ce):e(le,-1)}),A(ne),og(X(ne,4),()=>e=>e.append(...i)),A(te),A(D),t_(D,e=>c=e,()=>c),A(E),t_(E,e=>s=e,()=>s),ie(2),A(ee),t_(ee,e=>o=e,()=>o),A(w),t_(w,e=>a=e,()=>a),H(()=>{mg(w,`aria-label`,n()),T=lg(w,``,T,{"--travel":J(l),"--keyboard":`${J(u)??``}px`}),Q(oe,n())}),fp(`close`,w,()=>a.open||dr(l,0)),fp(`cancel`,w,e=>{e.preventDefault(),d()}),pp(`touchstart`,w,v,void 0,!0),pp(`touchend`,w,y),pp(`focusout`,w,b),pp(`focusin`,w,S),fp(`scroll`,ee,f),pp(`click`,ee,e=>e.composedPath().includes(c)||d()),fp(`submit`,te,e=>e.preventDefault()),Z(e,w),F(C)},{heading:{},save:{}},[],[`open`,`close`]))})();</script>
 <!-- /kit -->
 <script>
-  const URL_MAX = 200, REQUEST_URL_MAX = 255, STATES_PATH = "/api/states/", ENTITY_MAX = 64
-  const MAX = 10, PER_KEY = 5, FAVORITES = 5, NAME_MAX = 15, SECTION_MAX = 10
-  // a state over this many bytes is more than FMC Companion passes to the watch (miniapp-rpc, TOO_LARGE)
-  const BODY_MAX = 3751
+  const MAX = 10, PER_KEY = 5, FAVORITES = 5, NAME_MAX = 15, SECTION_MAX = 10, ENTITY_MAX = 255
   // what the watch turns on and off: homeassistant.turn_on / turn_off call the domain's own turn_on / turn_off, which
   // these have (a cover, a valve or a group has none, so a tap would do nothing)
   const DOMAINS = ["light", "switch", "fan", "input_boolean", "automation", "script", "siren", "humidifier", "remote"]
-  const ICONS = [["0", "From the name"], ["1", "Bulb"], ["2", "Ceiling light"], ["3", "Fan"]]
+  // proto::ICON_*: the watch draws exactly the one picked here
+  const ICONS = ["4", "1", "2", "3"]
+  // what Load my entities keeps of each entity: the whole list can be bigger than a page may get, so FMC Companion
+  // cuts it on the phone to these fields, flat ({"entity_id": …, "attributes.friendly_name": …})
+  const LISTED = ["entity_id", "state", "attributes.friendly_name", "attributes.supported_color_modes"]
 
-  let picks = [], found = new Map()
+  // the watch's controls in its order: { entity, name, section, kind, icon, fav }
+  let found = new Map(), editing
 
-  // Home Assistant's rule (VALID_ENTITY_ID in homeassistant/core.py), as the watch checks it
+  // Home Assistant's rule (VALID_ENTITY_ID in homeassistant/core.py), checked before an id goes into any request
   const part = p => /^[a-z0-9_]+$/.test(p) && !p.startsWith("_") && !p.endsWith("_")
   const validEntity = e => {
     const [domain, object, more] = e.split(".")
@@ -62,138 +70,131 @@
   }
   // the longest start of `s` that fits in `max` UTF-8 bytes
   const cut = (s, max) => { let out = ""; for (const c of s) { if (settings.bytes(out + c) > max) break; out += c } return out }
-  const base = () => { try { return document.getElementsByName("ha.url")[0].value.trim().replace(/\/+$/, "") } catch { return "" } }
-
+  const field = name => document.getElementsByName(name)[0]
+  // the sheet's fields
+  const [name, section, kind, icon, fav] = ["name", "section", "kind", "icon", "fav"].map(f => document.getElementById("pick-" + f))
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e }
-  const field = (text, input) => el("label", {}, text + " ", input)
+  const refuse = (text, f) => { throw Object.assign(new Error(text), { field: f }) }
 
-  // one card per pick; the inputs carry no name, so the kit doesn't store them: check["ha.p1"] does
-  const render = () => {
-    picks.forEach((p, i) => {
-      p.card = el("section", {},
-        el("h2", { textContent: p.entity }),
-        el("div", {},
-          field("Name on the watch", p.nameIn = el("input", { value: p.name, oninput: () => p.name = p.nameIn.value })),
-          field("Section", p.sectionIn = el("input", { value: p.section, placeholder: "None", oninput: () => p.section = p.sectionIn.value })),
-          ...(p.entity.startsWith("light.") ? [field("Kind", el("select", { onchange: e => p.kind = e.target.value },
-            el("option", { value: "t", textContent: "On and off", selected: p.kind == "t" }),
-            el("option", { value: "d", textContent: "Dims, with a slider", selected: p.kind == "d" })))] : []),
-          field("Icon", el("select", { onchange: e => p.icon = e.target.value },
-            ...ICONS.map(([v, t]) => el("option", { value: v, textContent: t, selected: p.icon == v })))),
-          field("Favorite", favorite(p)),
-          field("Place", el("select", { onchange: e => move(i, e.target.value) },
-            ...picks.map((_, k) => el("option", { value: k, textContent: `${k + 1} of ${picks.length}`, selected: k == i })),
-            el("option", { value: "remove", textContent: "Remove from the watch" }))),
-        ),
-        ...(p.big ? [el("p", { textContent: "Its state is too long for FMC Companion to pass on, so the watch shows what your last tap asked for." })] : []),
-      )
-    })
-    document.getElementById("picks").replaceChildren(...picks.map(p => p.card))
-  }
-
-  const favorite = p => {
-    const f = el("input", { type: "checkbox", checked: p.fav, onchange: () => p.fav = f.checked })
-    f.setAttribute("role", "switch")
-    return f
-  }
-
-  const move = (i, to) => {
-    const [p] = picks.splice(i, 1)
-    if (to != "remove") picks.splice(+to, 0, p)
-    render()
-  }
+  const row = p => ({ ...p, title: p.name, detail: p.fav ? "Favorite" : "" })
+  const show = list => picks.items = list.map(row)
+  const current = () => picks.items
 
   const pickOf = (id, s) => ({
     entity: id,
-    name: cut(s?.attributes?.friendly_name || id.split(".")[1], NAME_MAX),
+    name: cut(s?.["attributes.friendly_name"] || id.split(".")[1].replace(/_/g, " "), NAME_MAX).trim(),
     section: "",
-    kind: id.startsWith("light.") && (s?.attributes?.supported_color_modes ?? []).some(m => m != "onoff") ? "d" : "t",
-    icon: id.startsWith("light.") ? "1" : id.startsWith("fan.") ? "3" : "0",
+    kind: id.startsWith("light.") && (s?.["attributes.supported_color_modes"] ?? []).some(m => m != "onoff") ? "d" : "t",
+    icon: id.startsWith("light.") ? "1" : id.startsWith("fan.") ? "3" : "4",
     fav: false,
-    big: !!s && settings.bytes(JSON.stringify(s)) > BODY_MAX,
   })
 
-  const fits = id => !base() || settings.bytes(base() + STATES_PATH + id) <= REQUEST_URL_MAX
-
-  const adding = id => {
-    if (!validEntity(id)) throw new Error(`“${id}” isn't an entity id. It looks like light.kitchen: small letters, digits and _.`)
-    if (!DOMAINS.includes(id.split(".")[0])) throw new Error(`The watch turns on and off only these: ${DOMAINS.join(", ")}.`)
-    if (!fits(id)) throw new Error(`“${id}” is too long for the watch together with the address.`)
-    if (picks.some(p => p.entity == id)) throw new Error(`${id} is on the watch already.`)
-    if (picks.length >= MAX) throw new Error(`The watch takes up to ${MAX} controls.`)
-    picks.push(pickOf(id, found.get(id)))
-    render()
+  // `from`: the field the id came from, marked when it's refused
+  const adding = (id, from) => {
+    if (!validEntity(id)) refuse(`“${id}” isn't an entity id. It looks like light.kitchen: small letters, digits and _.`, from)
+    if (!DOMAINS.includes(id.split(".")[0])) refuse(`The watch turns on and off only these: ${DOMAINS.join(", ")}.`, from)
+    if (current().some(p => p.entity == id)) refuse(`${id} is on the watch already.`, from)
+    if (current().length >= MAX) refuse(`The watch takes up to ${MAX} controls.`, from)
+    show([...current(), pickOf(id, found.get(id))])
     return `Added ${id}. Save to send it to the watch.`
   }
 
-  entity.onchange = () => entity.value && settings.run(async () => { const id = entity.value; entity.value = ""; return adding(id) })
+  entity.onchange = () => entity.value && settings.run(async () => { const id = entity.value; entity.value = ""; return adding(id, entity) })
   add.onclick = () => settings.run(async () => {
     const id = typed.value.trim().toLowerCase()
-    if (!id) throw new Error("Type an entity id, such as light.kitchen, or pick one from the list.")
-    const said = adding(id)
+    if (!id) refuse("Type an entity id, such as light.kitchen, or pick one from the list.", typed)
+    const said = adding(id, typed)
     typed.value = ""
     return said
   })
 
+  picks.addEventListener("sort", () => settings.say("Moved. Save to send the new order to the watch."))
+  picks.addEventListener("pick", e => {
+    editing = e.detail
+    sheet.querySelector("h2").textContent = editing.entity
+    name.value = editing.name
+    section.value = editing.section
+    kind.value = editing.kind
+    kind.hidden = !editing.entity.startsWith("light.")
+    icon.value = editing.icon
+    fav.checked = editing.fav
+    sheet.open()
+  })
+  // Done: the control as the sheet has it, checked as the watch reads it; Save sends it
+  sheet.onsubmit = () => settings.run(async () => {
+    const n = name.value.trim().replace(/\s+/g, " "), s = section.value.trim().replace(/\s+/g, " ")
+    if (!n) refuse("Give it a name for the watch.", name)
+    if (settings.bytes(n) > NAME_MAX) refuse(`Too long for the watch: at most ${NAME_MAX} English letters or ${NAME_MAX >> 1} Cyrillic ones.`, name)
+    if (s.includes("|")) refuse("A section can't have | in it.", section)
+    if (settings.bytes(s) > SECTION_MAX) refuse(`Too long for the watch: at most ${SECTION_MAX} English letters or ${SECTION_MAX >> 1} Cyrillic ones.`, section)
+    if (fav.checked && !editing.fav && current().filter(p => p.fav).length >= FAVORITES) refuse(`Up to ${FAVORITES} favorites.`, fav)
+    const changed = { ...editing, name: n, section: s, kind: editing.entity.startsWith("light.") ? kind.value : "t",
+      icon: ICONS.includes(icon.value) ? icon.value : "4", fav: fav.checked }
+    show(current().map(p => p.entity == editing.entity ? changed : p))
+    sheet.close()
+    return "Save to send it to the watch."
+  })
+  remove.onclick = () => settings.run(async () => {
+    const before = current(), gone = editing.entity
+    show(before.filter(p => p.entity != gone))
+    sheet.close()
+    return { text: `Removed ${gone}. Save to take it off the watch.`, undo: async () => { show(before); return "Back again." } }
+  })
+
   load.onclick = () => settings.run(async () => {
-    const saved = await fmc.get("ha.url")
+    const saved = await fmc.get("_ha")
     if (!saved) throw new Error("Save the address and the token first.")
     settings.say("Asking Home Assistant...")
-    const r = await fmc.request("GET", saved.replace(/\/+$/, "") + "/api/states")
+    const r = await fmc.request("GET", saved.replace(/\/+$/, "") + "/api/states#keep=" + LISTED.join(","))
     if (r.status == 401 || r.status == 403) throw new Error("Home Assistant refused the token. Paste it again and Save.")
     if (r.status != 200) throw new Error(`Home Assistant answered ${r.status}.`)
     let states
-    try { states = JSON.parse(r.body) } catch { throw new Error("That address answered, but not as Home Assistant does.") }
+    try { states = JSON.parse(r.body) } catch { states = null }
+    if (!Array.isArray(states)) throw new Error("That address answered, but not as Home Assistant does.")
     found = new Map(states.filter(s => DOMAINS.includes(s.entity_id?.split(".")[0]) && validEntity(s.entity_id)).map(s => [s.entity_id, s]))
-    const label = s => s.attributes?.friendly_name || s.entity_id
-    entity.replaceChildren(el("option", { value: "", textContent: found.size ? "Choose one to add" : "Nothing that turns on and off" }),
+    const label = s => s["attributes.friendly_name"] || s.entity_id
+    entity.control.replaceChildren(el("option", { value: "", textContent: found.size ? "Choose one to add" : "Nothing that turns on and off" }),
       ...DOMAINS.map(d => [d, [...found.values()].filter(s => s.entity_id.startsWith(d + "."))]).filter(([, list]) => list.length)
         .map(([d, list]) => el("optgroup", { label: d },
-          ...list.sort((a, b) => label(a).localeCompare(label(b))).map(s => el("option", { value: s.entity_id, textContent: `${label(s)} (${s.entity_id})` })))))
+          ...list.sort((a, b) => label(a).localeCompare(label(b))).map(s => el("option", { value: s.entity_id,
+            textContent: `${label(s)} (${s.entity_id})${s.state == "unavailable" ? ", unavailable now" : ""}` })))))
     return found.size ? `Found ${found.size} entities that turn on and off.` : "Home Assistant has no entity this watch app can turn on and off."
   })
 
-  // the stored picks: what the watch reads back (parse_pick); a line it would leave out is left out here too
+  // what's stored, as the watch reads it back (parse_pick): line k of the pick keys and the phone-only _e<k>. Picks
+  // from 0.4 (the entity id first, the address in ha.url) are read once and saved the new way.
   settings.loaded = async () => {
-    const lines = ["ha.p1", "ha.p2"].flatMap(k => document.getElementsByName(k)[0].value.split("\n").slice(0, PER_KEY)).filter(Boolean)
-    picks = lines.map(l => {
-      const [entity, kind, fav, icon, section, ...name] = l.split("|")
-      return { ...pickOf(entity, found.get(entity)), kind: kind == "d" && entity.startsWith("light.") ? "d" : "t", fav: fav == "1", icon: icon ?? "0", section: section ?? "", name: name.join("|") }
-    }).filter(p => validEntity(p.entity) && p.name)
-    render()
+    const lines = ["ha.p1", "ha.p2"].flatMap(k => {
+      const ls = field(k).value.split("\n").slice(0, PER_KEY)
+      while (ls.length < PER_KEY) ls.push("")
+      return ls
+    })
+    show(lines.map((l, k) => {
+      const f = l.split("|")
+      const old = validEntity(f[0]) && f.length >= 6
+      const [entity, kind, fav, icon, section, ...name] = old ? f : [field("_e" + k).value, ...f]
+      if (!validEntity(entity ?? "") || !kind) return null
+      return { ...pickOf(entity), kind: kind == "d" && entity.startsWith("light.") ? "d" : "t", fav: fav == "1",
+        icon: ICONS.includes(icon) ? icon : pickOf(entity).icon, section: section ?? "", name: name.join("|") }
+    }).filter(p => p?.name))
+    if (!field("_ha").value && field("ha.url").value) field("_ha").value = field("ha.url").value
+    if (!fmc.phoneOnly) return { text: "This version of FMC Companion can't keep the address and the entities on the phone. Update it to set up Home Assistant.", bad: true }
   }
 
-  const wrong = (input, text) => {
-    input.setAttribute("aria-invalid", "true")
-    input.focus()
-    throw new Error(text)
-  }
-  const tooLong = (input, what, max) => wrong(input, `${what} is too long for the watch: at most ${max} English letters or ${max >> 1} Cyrillic ones.`)
-
-  settings.check["ha.url"] = v => {
+  settings.check["_ha"] = v => {
     if (!v) return v
     if (new URL(v).search) throw new Error("Take the part after ? out of the address.")
-    v = v.replace(/\/+$/, "")
-    if (settings.bytes(v) > URL_MAX) throw new Error(`The address is too long for the watch: at most ${URL_MAX} characters.`)
-    const long = picks.find(p => settings.bytes(v + STATES_PATH + p.entity) > REQUEST_URL_MAX)
-    if (long) throw new Error(`The address and ${long.entity} together are too long for the watch. Remove that control or use a shorter address.`)
-    return v
+    return v.replace(/\/+$/, "")
   }
+  // the address moves to the phone-only _ha: the old key goes
+  settings.check["ha.url"] = () => ""
 
-  // every pick is checked here, then each key gets its five lines
-  const lines = () => picks.map(p => {
-    p.name = p.name.trim().replace(/\s+/g, " ")
-    p.section = p.section.trim().replace(/\s+/g, " ")
-    if (!p.name) wrong(p.nameIn, `Give ${p.entity} a name for the watch.`)
-    if (settings.bytes(p.name) > NAME_MAX) tooLong(p.nameIn, `The name of ${p.entity}`, NAME_MAX)
-    if (p.section.includes("|")) wrong(p.sectionIn, "A section can't have | in it.")
-    if (settings.bytes(p.section) > SECTION_MAX) tooLong(p.sectionIn, `The section of ${p.entity}`, SECTION_MAX)
-    return [p.entity, p.kind, p.fav ? 1 : 0, p.icon, p.section, p.name].join("|")
-  })
-  settings.check["ha.p1"] = () => {
-    const favorites = picks.filter(p => p.fav).length
-    if (favorites > FAVORITES) throw new Error(`Up to ${FAVORITES} favorites. You have ${favorites}.`)
-    return lines().slice(0, PER_KEY).join("\n")
+  // each key gets its five lines; line k is slot k. The sheet checked every control already.
+  const lines = () => {
+    if (current().length && !field("_ha").value.trim()) throw new Error("Enter the address of your Home Assistant.")
+    return current().map(p => [p.kind, p.fav ? 1 : 0, p.icon, p.section, p.name].join("|"))
   }
+  settings.check["ha.p1"] = () => lines().slice(0, PER_KEY).join("\n")
   settings.check["ha.p2"] = () => lines().slice(PER_KEY).join("\n")
+  for (let k = 0; k < MAX; k++) settings.check["_e" + k] = () => current()[k]?.entity ?? ""
 </script>

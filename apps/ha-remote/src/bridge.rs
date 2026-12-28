@@ -1,42 +1,34 @@
-//! Home Assistant through FMC Companion: the watch calls Home Assistant's REST API itself with `http.request`,
-//! so the phone needs no app of its own.
+//! Home Assistant through FMC Companion. The watch knows its controls only by slot: the phone holds the address,
+//! the token and every entity id, and fills them in on the way out (VIA_COMPANION.md, "Phone-only values").
 //!
-//! - The address comes from the app's storage on the phone, key [`URL_KEY`] (`https://...`, no path). The user
-//!   sets it on the app's settings page in FMC Companion; nothing is typed on the watch.
-//! - The token never reaches the watch: the settings page saves it as a header (`Authorization: Bearer ...`) for
-//!   the address's host, and the phone adds it to every request to that host.
-//! - The controls are the user's picks from that page, keys [`PICK_KEYS`], five lines each
-//!   (`entity|kind|favorite|icon|section|name`, [`parse_pick`]). Each one's state is `GET /api/states/<entity>`,
-//!   which a token of any Home Assistant user may read.
-//! - With nothing picked, the controls are the entities with the Home Assistant label `watch` (at most 10, sorted
-//!   by entity id; `watch_fav` marks the favorites), all in one `POST /api/template` ([`TEMPLATE`]). Home Assistant
-//!   answers templates for admin users only.
-//! - A tap is `POST /api/services/...` for that entity. The row stays busy until the next read of that entity
-//!   shows what Home Assistant did.
+//! - The controls are the user's picks from the app's settings page, keys [`PICK_KEYS`], five lines each
+//!   (`kind|favorite|icon|section|name`, [`parse_pick`]): what the watch shows and nothing else. Line `k` is slot `k`.
+//! - The address is the phone-only value [`ADDRESS`], slot `k`'s entity id the phone-only value `$_e<k>$`
+//!   ([`entity`]). The watch writes the placeholders, the phone puts the values in, and neither value is ever sent
+//!   to the watch.
+//! - The token is a header the phone adds to every request to the address's host.
+//! - A state read is `GET $_ha$/api/states/$_e<k>$#keep=state,attributes.brightness`: the phone answers with only
+//!   those two fields, so no entity id or Home Assistant name crosses the link either way.
+//! - A tap is `POST $_ha$/api/services/...#keep=` for that slot's entity, answered with no body. The card stays busy
+//!   until the next read of that slot shows what Home Assistant did.
 //!
-//! The rest of the app still speaks `proto`'s frames: [`Bridge::command`] takes the frame a tap made and the
-//! answers come back as the frames the Android companion would have sent, so `proto::Model` and the screens are
-//! unchanged.
+//! The rest of the app speaks `proto`'s frames: [`Bridge::command`] takes the frame a tap made and the answers come
+//! back as frames, so `proto::Model` and the screens are the same as with the old Android companion.
 
 use crate::proto::{self, Effect, Model, KIND_DIMMER, KIND_TOGGLE, MAX_BUTTONS, MAX_FAVORITES, NAME_MAX, SECTION_MAX};
 use companion_rpc as rpc;
 
-/// The app's storage key on the phone that holds the Home Assistant address.
-pub const URL_KEY: &str = "ha.url";
-/// The picked controls: up to [`PICKS_PER_KEY`] lines in each key, the first key first. No first key: the labels.
+/// The picked controls: up to [`PICKS_PER_KEY`] lines in each key, the first key first.
 pub const PICK_KEYS: [&str; 2] = ["ha.p1", "ha.p2"];
 pub const PICKS_PER_KEY: usize = 5;
-/// The address, at most: a service call's URL is this plus the longest path (36 bytes).
-pub const URL_MAX: usize = 200;
-/// The longest URL the phone takes: `http.request` gives its length one byte.
-pub const REQUEST_URL_MAX: usize = 255;
-/// A state read is the address, this, and the entity id, together at most [`REQUEST_URL_MAX`].
-pub const STATES_PATH: &str = "/api/states/";
-/// The longest entity id the watch keeps.
-pub const ENTITY_MAX: usize = 64;
-/// The largest body an answer brings: its head and 31 records. Companions from before 2026-12-22 stop at 2048
-/// bytes; both answer `TOO_LARGE` above their limit.
-pub const BODY_MAX: usize = 31 * rpc::RECORD_MAX;
+/// The phone-only value that holds the Home Assistant address, as the start of every request's URL.
+pub const ADDRESS: &str = "$_ha$";
+/// The phone answers a state read with these fields of Home Assistant's JSON only.
+pub const STATE_KEEP: &str = "#keep=state,attributes.brightness";
+/// A service call is answered with no body.
+pub const NO_BODY: &str = "#keep=";
+/// The largest body an answer brings: two pick keys of five lines (32 bytes at most each), or a state.
+pub const BODY_MAX: usize = 2 * rpc::RECORD_MAX;
 /// Read the states again this often while the app is shown.
 pub const REFRESH_MS: u32 = 15_000;
 /// After a command: Home Assistant has the new state by the time the service call answers.
@@ -44,36 +36,18 @@ pub const AFTER_COMMAND_MS: u32 = 300;
 /// How long a service call may take before the watch counts it lost: the phone answers within 8 s (miniapp-rpc),
 /// and a reply that comes later than the 3 s a read waits still ran. Giving up sooner drops the user's next command.
 pub const COMMAND_WAIT_MS: u32 = 8_000;
-/// No address yet, or the phone asks the user to allow the host: look again this often.
+/// Nothing picked yet, or the phone asks the user to allow the host: look again this often.
 pub const AGAIN_MS: u32 = 5_000;
 /// The longest wait between two tries while the phone is silent.
 pub const LONGEST_MS: u32 = 30_000;
 /// The phone's word that the user saved the settings page (companion docs/miniapp-rpc.md, "Settings changed").
 pub const CHANGED: &[u8] = b"R1C";
 
-/// The body of `POST /api/template`. One line per entity labelled `watch`:
-/// `kind|on|available|brightness|favorite|area|name|entity_id`, kind `d` (a light that dims) or `t`. Names are cut
-/// to 15 characters and areas to 10, `|` and line breaks in them replaced, and ids over [`ENTITY_MAX`] left out,
-/// so ten lines stay under the 2048 bytes every companion answers (at most 179 bytes a line).
-pub const TEMPLATE: &str = concat!(
-    r#"{"template":"{% for e in (label_entities('watch')|reject('search','.{65}')|sort)[:10] %}"#,
-    r#"{% set s=states(e) %}{% set c=state_attr(e,'supported_color_modes') or [] %}"#,
-    r#"{{'d' if e[:6]=='light.' and c|reject('eq','onoff')|list|count>0 else 't'}}|"#,
-    r#"{{1 if s=='on' else 0}}|{{0 if s in ['unavailable','unknown'] else 1}}|"#,
-    r#"{{((state_attr(e,'brightness') or 0)/2.55)|round|int}}|{{1 if e in label_entities('watch_fav') else 0}}|"#,
-    r#"{{(area_name(e) or '')[:10]|replace('|','/')|replace('\\n',' ')}}|"#,
-    r#"{{(state_attr(e,'friendly_name') or e)[:15]|replace('|','/')|replace('\\n',' ')}}|{{e}}\n{% endfor %}"}"#
-);
-
-/// What the status row (and the widget card, up to 39 bytes) says while there is no working link. The app's
-/// settings page in FMC Companion explains each.
+/// What the status row (and the widget card, up to 39 bytes) says while there is no working link. The store page
+/// explains each.
 pub mod note {
-    /// No address stored on the phone.
+    /// Nothing picked on the phone.
     pub const SETUP: &str = "Set up in FMC Companion";
-    /// Something stored that isn't an https:// address.
-    pub const BAD_ADDRESS: &str = "Address needs https://";
-    /// An address longer than [`super::URL_MAX`].
-    pub const TOO_LONG: &str = "Address too long";
     /// The phone asks the user to allow requests to the host.
     pub const ALLOW: &str = "Allow on phone";
     /// The user turned requests to the host off.
@@ -82,26 +56,20 @@ pub mod note {
     pub const OFFLINE: &str = "Phone not answering";
     /// The phone has no network, or Home Assistant did not answer in time.
     pub const UNREACHABLE: &str = "Can't reach Home Assistant";
-    /// 401 or 403 on a state read: no token, or a wrong one.
+    /// 401 or 403: no token, or a wrong one.
     pub const TOKEN: &str = "Check the token";
-    /// 401 or 403 on the labels' template: a wrong token, or one of a user who isn't an admin.
-    pub const TOKEN_OR_PICK: &str = "Check the token or pick controls";
-    /// Any other answer: another code, or a reply too large.
+    /// Any other answer.
     pub const NO_HA: &str = "Home Assistant error";
-    /// Nothing picked, and no entity has the label `watch`.
-    pub const EMPTY: &str = "Pick controls in FMC Companion";
-    /// Picks are stored, but none the watch can use.
+    /// The picks can't be read, or the phone has no address or entity for them (it refused the request): the
+    /// settings page saves them again, or says the companion is too old.
     pub const BAD_PICKS: &str = "Save the controls again";
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Op {
-    Url,
     /// `storage.get` of `PICK_KEYS[k]`.
     Pick(u8),
-    /// The labels' template.
-    Fetch,
-    /// `GET /api/states/<entity>` of control `k`.
+    /// The state read of slot `k`.
     State(u8),
     /// `level`: a brightness from the slider; else a tap's on or off (a dimmer keeps its last brightness).
     Command { seq: u8, slot: u8, on: bool, value: u8, level: bool },
@@ -160,7 +128,7 @@ impl Body {
     }
 }
 
-/// The request being sent, part by part: the outbox holds 4 messages and a template is 8 parts.
+/// The request being sent, part by part: the outbox holds 4 messages.
 struct Out {
     payload: [u8; rpc::JOINED_MAX],
     len: usize,
@@ -170,32 +138,9 @@ struct Out {
     total: u8,
 }
 
-/// An entity id the watch keeps: [`valid_entity`], so only `a-z 0-9 _ .`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Entity {
-    id: [u8; ENTITY_MAX],
-    len: u8,
-}
-
-impl Entity {
-    const NONE: Entity = Entity { id: [0; ENTITY_MAX], len: 0 };
-
-    fn new(id: &[u8]) -> Entity {
-        let mut e = Entity::NONE;
-        e.id[..id.len()].copy_from_slice(id);
-        e.len = id.len() as u8;
-        e
-    }
-
-    fn bytes(&self) -> &[u8] {
-        &self.id[..self.len as usize]
-    }
-}
-
 /// The picks read so far from [`PICK_KEYS`], until the last key is in.
 struct Staged {
     buttons: [proto::Button; MAX_BUTTONS],
-    entities: [Entity; MAX_BUTTONS],
     favorite: [bool; MAX_BUTTONS],
     n: usize,
 }
@@ -214,33 +159,18 @@ pub struct Bridge {
     op: Op,
     out: Out,
     body: Body,
-    url: [u8; URL_MAX],
-    url_len: usize,
-    entities: [Entity; MAX_BUTTONS],
-    /// How many controls were picked; 0: the labels.
+    /// How many slots were picked, usable or not.
     picks: u8,
+    /// The slots with a usable pick, bit `k` for slot `k`: only these are read.
+    live: u16,
     staged: Staged,
     confirm: Option<Confirm>,
 }
 
-/// One parsed line of the template's answer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Line<'a> {
-    pub dimmer: bool,
-    pub on: bool,
-    pub available: bool,
-    pub brightness: u8,
-    pub favorite: bool,
-    pub area: &'a str,
-    pub name: &'a str,
-    pub entity: &'a str,
-}
-
-/// One picked control: `entity|kind|favorite|icon|section|name`, kind `d` (dims; lights only) or `t`, favorite
-/// `0` or `1`, icon `0`-`4` (`proto::ICON_*`), the section up to 10 bytes and without `|`, the name up to 15 bytes.
+/// One picked control: `kind|favorite|icon|section|name`, kind `d` (dims) or `t`, favorite `0` or `1`, icon `1`-`4`
+/// (`proto::ICON_*`), the section up to 10 bytes and without `|`, the name up to 15 bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Pick<'a> {
-    pub entity: &'a [u8],
     pub dimmer: bool,
     pub favorite: bool,
     pub icon: u8,
@@ -257,16 +187,6 @@ pub struct State {
     pub brightness: u8,
 }
 
-/// The row's icon from the entity's domain; anything else gets a power symbol (from the name, unless it says
-/// lamp, light or fan).
-fn icon_for(entity: &str) -> u8 {
-    match entity.split('.').next() {
-        Some("light") => proto::ICON_LIGHT_BULB,
-        Some("fan") => proto::ICON_FAN,
-        _ => proto::ICON_AUTO,
-    }
-}
-
 fn flag(f: &[u8]) -> Option<bool> {
     match f {
         b"1" => Some(true),
@@ -275,73 +195,22 @@ fn flag(f: &[u8]) -> Option<bool> {
     }
 }
 
-/// Home Assistant's own rule for an entity id (`VALID_ENTITY_ID` in homeassistant/core.py): `domain.object_id`, each
-/// of `a-z 0-9 _`, neither starting nor ending with `_`, and no `__` anywhere. Plus the watch's [`ENTITY_MAX`]. So
-/// a valid id needs no escaping in a JSON string or a URL path.
-pub fn valid_entity(e: &[u8]) -> bool {
-    let part = |p: &[u8]| {
-        !p.is_empty()
-            && p[0] != b'_'
-            && p[p.len() - 1] != b'_'
-            && p.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
-    };
-    let Some(dot) = e.iter().position(|&c| c == b'.') else { return false };
-    e.len() <= ENTITY_MAX && part(&e[..dot]) && part(&e[dot + 1..]) && !e.windows(2).any(|w| w == b"__")
+/// The placeholder of slot `k`'s entity id, `$_e0$` to `$_e9$`: the phone puts the id in its place.
+pub fn entity(k: u8) -> [u8; 6] {
+    [b'$', b'_', b'e', b'0' + k, b'$', 0]
 }
 
-/// `kind|on|available|brightness|favorite|area|name|entity_id`; the area and the name may hold `|` (the area's
-/// first one ends it), the entity id can't.
-pub fn parse_line(l: &[u8]) -> Option<Line<'_>> {
-    let mut f = l.splitn(6, |&c| c == b'|');
+/// One line of a pick key ([`Pick`]).
+pub fn parse_pick(l: &[u8]) -> Option<Pick<'_>> {
+    let mut f = l.splitn(5, |&c| c == b'|');
     let dimmer = match f.next()? {
         b"d" => true,
         b"t" => false,
         _ => return None,
     };
-    let on = flag(f.next()?)?;
-    let available = flag(f.next()?)?;
-    let b = f.next()?;
-    if b.is_empty() || b.len() > 3 || !b.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    let brightness = b.iter().fold(0u16, |n, d| n * 10 + (d - b'0') as u16).min(100) as u8;
-    let favorite = flag(f.next()?)?;
-    let rest = f.next()?;
-    let last = rest.iter().rposition(|&c| c == b'|')?;
-    let entity = &rest[last + 1..];
-    let mid = &rest[..last];
-    let cut = mid.iter().position(|&c| c == b'|')?;
-    let text = |b| core::str::from_utf8(b).ok();
-    if !valid_entity(entity) {
-        return None;
-    }
-    Some(Line {
-        dimmer,
-        on,
-        available,
-        brightness,
-        favorite,
-        area: text(&mid[..cut])?,
-        name: text(&mid[cut + 1..])?,
-        entity: text(entity)?,
-    })
-}
-
-/// One line of a pick key ([`Pick`]). `url_len`: the stored address's, so that its state read fits the phone's URL.
-pub fn parse_pick(l: &[u8], url_len: usize) -> Option<Pick<'_>> {
-    let mut f = l.splitn(6, |&c| c == b'|');
-    let entity = f.next()?;
-    if !valid_entity(entity) || url_len + STATES_PATH.len() + entity.len() > REQUEST_URL_MAX {
-        return None;
-    }
-    let dimmer = match f.next()? {
-        b"d" if entity.starts_with(b"light.") => true,
-        b"d" | b"t" => false,
-        _ => return None,
-    };
     let favorite = flag(f.next()?)?;
     let icon = match f.next()? {
-        [d @ b'0'..=b'4'] => d - b'0',
+        [d @ b'1'..=b'4'] => d - b'0',
         _ => return None,
     };
     let section = core::str::from_utf8(f.next()?).ok()?;
@@ -349,26 +218,27 @@ pub fn parse_pick(l: &[u8], url_len: usize) -> Option<Pick<'_>> {
     if section.len() > SECTION_MAX || name.len() > NAME_MAX || name.is_empty() {
         return None;
     }
-    Some(Pick { entity, dimmer, favorite, icon, section, name })
+    Some(Pick { dimmer, favorite, icon, section, name })
 }
 
-/// The answer to `GET /api/states/<entity>`: Home Assistant's compact JSON, `{"entity_id":"…","state":"…",
-/// "attributes":{…},…}` in that order. The id must be the one asked for. `on` for `on`; `unavailable` and
-/// `unknown` are not available. The brightness is Home Assistant's 0-255 as percent.
-pub fn parse_state(body: &[u8], entity: &[u8]) -> Option<State> {
-    let rest = body.strip_prefix(b"{\"entity_id\":\"")?.strip_prefix(entity)?.strip_prefix(b"\",\"state\":\"")?;
+/// The answer to a state read: the phone's cut of Home Assistant's JSON, `{"state":"…"}` and, when Home Assistant
+/// gave one, `"attributes.brightness":n` after it. `on` for `on`; `unavailable` and `unknown` are not available.
+/// The brightness is Home Assistant's 0-255 as percent.
+pub fn parse_state(body: &[u8]) -> Option<State> {
+    let rest = body.strip_prefix(b"{\"state\":\"")?;
     let end = rest.iter().position(|&c| c == b'"')?;
     let s = &rest[..end];
-    let key = b"\"brightness\":";
-    // a key, not text inside a value: in a value a quote comes escaped, so never right after `{` or `,`
-    let brightness = (1..rest.len())
-        .find(|&i| rest[i..].starts_with(key) && matches!(rest[i - 1], b'{' | b','))
-        .map(|i| {
-            let n = rest[i + key.len()..].iter().take_while(|c| c.is_ascii_digit()).take(3);
+    let after = &rest[end + 1..];
+    let key = b",\"attributes.brightness\":";
+    let brightness = match after.strip_prefix(key) {
+        Some(n) => {
+            let n = n.iter().take_while(|c| c.is_ascii_digit()).take(3);
             let b = n.fold(0u32, |v, d| v * 10 + (d - b'0') as u32).min(255);
             ((b * 200 + 255) / 510) as u8
-        })
-        .unwrap_or(0);
+        }
+        None if after.starts_with(b"}") => 0,
+        None => return None,
+    };
     Some(State {
         on: s == b"on",
         available: s != b"unavailable" && s != b"unknown",
@@ -392,13 +262,10 @@ fn set_text<const N: usize>(dst: &mut [u8; N], len: &mut u8, s: &[u8]) {
     *len = s.len() as u8;
 }
 
-/// The names, kinds, sections, icons and favorites changed: the caller saves them.
-fn configured(before: &([proto::Button; MAX_BUTTONS], [u8; MAX_FAVORITES]), m: &Model) -> bool {
-    let same = |a: &proto::Button, b: &proto::Button| {
-        (a.enabled, a.kind, a.icon, a.len, a.name, a.sec_len, a.section)
-            == (b.enabled, b.kind, b.icon, b.len, b.name, b.sec_len, b.section)
-    };
-    before.1 != m.favorites || !before.0.iter().zip(&m.buttons).all(|(a, b)| same(a, b))
+/// The same control: name, kind, icon and section.
+fn same(a: &proto::Button, b: &proto::Button) -> bool {
+    (a.enabled, a.kind, a.icon, a.len, a.name, a.sec_len, a.section)
+        == (b.enabled, b.kind, b.icon, b.len, b.name, b.sec_len, b.section)
 }
 
 impl Bridge {
@@ -406,29 +273,27 @@ impl Bridge {
         Bridge {
             call: rpc::Call::new(LONGEST_MS),
             ids: 0,
-            op: Op::Url,
+            op: Op::Pick(0),
             out: Out { payload: [0; rpc::JOINED_MAX], len: 0, method: 0, id: 0, next: 0, total: 0 },
             body: Body::new(),
-            url: [0; URL_MAX],
-            url_len: 0,
-            entities: [Entity::NONE; MAX_BUTTONS],
             picks: 0,
-            staged: Staged {
-                buttons: [proto::Button::EMPTY; MAX_BUTTONS],
-                entities: [Entity::NONE; MAX_BUTTONS],
-                favorite: [false; MAX_BUTTONS],
-                n: 0,
-            },
+            live: 0,
+            staged: Staged { buttons: [proto::Button::EMPTY; MAX_BUTTONS], favorite: [false; MAX_BUTTONS], n: 0 },
             confirm: None,
         }
     }
 
-    /// Start (or start over): read the address and the picks, then the states.
+    /// Start (or start over): read the picks, then the states.
     pub fn start(&mut self, now: u32, m: &mut Model) {
         if m.note.is_none() && !m.connected {
             m.note = Some(note::OFFLINE);
         }
-        self.begin(Op::Url, now, 0);
+        self.restart(now, 0);
+    }
+
+    fn restart(&mut self, now: u32, after: u32) {
+        self.staged.n = 0;
+        self.begin(Op::Pick(0), now, after);
     }
 
     fn begin(&mut self, op: Op, now: u32, after: u32) {
@@ -440,20 +305,11 @@ impl Bridge {
         }
     }
 
-    fn url(&self) -> &str {
-        core::str::from_utf8(&self.url[..self.url_len]).unwrap_or("")
-    }
-
-    /// How control `k`'s state is read: on its own, or with all of them in the labels' template.
-    fn read_op(&self, k: u8) -> Op {
-        if self.picks > 0 { Op::State(k) } else { Op::Fetch }
-    }
-
     /// A frame from `Model::toggle_frame`, `brightness_frame` or `take_later`: start its service call now (an
     /// open read is dropped). False when there is no link; the caller cancels the command.
     pub fn command(&mut self, frame: [u8; 6], now: u32, m: &Model) -> bool {
         let slot = frame[4];
-        if !m.connected || slot as usize >= MAX_BUTTONS || self.entities[slot as usize].len == 0 {
+        if !m.connected || slot as usize >= MAX_BUTTONS || self.live & (1 << slot) == 0 {
             return false;
         }
         let b = &m.buttons[slot as usize];
@@ -492,7 +348,8 @@ impl Bridge {
             }
             self.confirm = None;
             if matches!(self.op, Op::Command { .. }) {
-                self.op = Op::Url;
+                self.staged.n = 0;
+                self.op = Op::Pick(0);
             }
         }
         if matches!(self.op, Op::Command { .. }) {
@@ -500,24 +357,21 @@ impl Bridge {
         }
         self.body.clear();
         match self.op {
-            Op::Url => rpc::storage_get(id, URL_KEY),
             Op::Pick(k) => rpc::storage_get(id, PICK_KEYS[k as usize]),
-            Op::Fetch => self.build(id, rpc::http::POST, &[b"/api/template"], TEMPLATE.as_bytes()),
             Op::State(k) => {
-                let e = self.entities[k as usize];
-                self.build(id, rpc::http::GET, &[STATES_PATH.as_bytes(), e.bytes()], &[])
+                let e = entity(k);
+                self.build(id, rpc::http::GET, &[b"/api/states/", &e[..5], STATE_KEEP.as_bytes()], &[])
             }
             Op::Command { slot, on, value, level, .. } => {
-                let e = self.entities[slot as usize];
-                let mut body = [0u8; ENTITY_MAX + 48];
+                let e = entity(slot);
+                let mut body = [0u8; 48];
                 let mut n = 0;
                 let mut put = |b: &[u8]| {
                     body[n..n + b.len()].copy_from_slice(b);
                     n += b.len();
                 };
-                // the id passed `valid_entity`: nothing in it needs escaping
                 put(b"{\"entity_id\":\"");
-                put(e.bytes());
+                put(&e[..5]);
                 put(b"\"");
                 let dim = level && m.buttons[slot as usize].is_dimmer() && value > 0;
                 let path: &[u8] = if dim {
@@ -532,17 +386,16 @@ impl Bridge {
                     b"/api/services/homeassistant/turn_off"
                 };
                 put(b"}");
-                self.build(id, rpc::http::POST, &[path], &body[..n])
+                self.build(id, rpc::http::POST, &[path, NO_BODY.as_bytes()], &body[..n])
             }
         }
     }
 
-    /// The request to the stored address plus `path` (its pieces joined).
+    /// The request to [`ADDRESS`] plus `path` (its pieces joined).
     fn build(&mut self, id: u8, method: u8, path: &[&[u8]], body: &[u8]) -> Option<rpc::Msg> {
-        let mut url = [0u8; REQUEST_URL_MAX];
-        let base = self.url().trim_end_matches('/');
-        let mut n = base.len();
-        url.get_mut(..n)?.copy_from_slice(base.as_bytes());
+        let mut url = [0u8; 96];
+        let mut n = ADDRESS.len();
+        url[..n].copy_from_slice(ADDRESS.as_bytes());
         for p in path {
             url.get_mut(n..n + p.len())?.copy_from_slice(p);
             n += p.len();
@@ -576,11 +429,11 @@ impl Bridge {
     /// One message from `api.recv`. What it changed, in `proto`'s terms.
     pub fn reply(&mut self, msg: &[u8], now: u32, m: &mut Model) -> Effect {
         if msg == CHANGED {
-            // the settings page saved: read the address and the picks again (a service call in flight goes first)
+            // the settings page saved: read the picks again (a service call in flight goes first)
             self.resume(now, m);
             return Effect::Ignored;
         }
-        let http = !matches!(self.op, Op::Url | Op::Pick(_));
+        let http = !matches!(self.op, Op::Pick(_));
         match self.call.take(msg) {
             rpc::Got::Nothing => Effect::Ignored,
             rpc::Got::Record { index, total, record, last } => {
@@ -601,33 +454,13 @@ impl Bridge {
     /// The whole answer came: `code` None for `storage.get` with no value; the body is `self.body.buf[..n]`.
     fn answered(&mut self, code: Option<u16>, n: usize, now: u32, m: &mut Model) -> Effect {
         match self.op {
-            Op::Url => {
-                let body = &self.body.buf[..n];
-                let ok = body.starts_with(b"https://") && n <= URL_MAX && core::str::from_utf8(body).is_ok();
-                if code.is_none() || !ok {
-                    // something is stored that isn't a usable https:// address: say which, not "Set up"
-                    let why = if code.is_none() {
-                        note::SETUP
-                    } else if n > URL_MAX {
-                        note::TOO_LONG
-                    } else {
-                        note::BAD_ADDRESS
-                    };
-                    self.begin(Op::Url, now, AGAIN_MS);
-                    return self.down(why, m);
-                }
-                self.url[..n].copy_from_slice(body);
-                self.url_len = n;
-                self.staged.n = 0;
-                self.begin(Op::Pick(0), now, 0);
-                Effect::Ignored
-            }
             Op::Pick(k) => {
                 if code.is_none() && k == 0 {
-                    // nothing picked: the labels. Picks shown until now go at once (`staged` is empty), so a
-                    // template Home Assistant refuses doesn't leave controls on screen that were taken off the watch.
-                    self.begin(Op::Fetch, now, 0);
-                    return if self.picks > 0 { self.use_picks(m) } else { Effect::Ignored };
+                    // nothing picked: controls shown until now go at once
+                    self.restart(now, AGAIN_MS);
+                    let e = self.use_picks(m);
+                    let d = self.down(note::SETUP, m);
+                    return if e == Effect::Configured { e } else { d };
                 }
                 if code.is_some() {
                     self.stage(n);
@@ -637,24 +470,26 @@ impl Bridge {
                     return Effect::Ignored;
                 }
                 if self.staged.n == 0 {
-                    self.begin(Op::Url, now, REFRESH_MS);
-                    return self.down(note::BAD_PICKS, m);
+                    self.restart(now, REFRESH_MS);
+                    let e = self.use_picks(m);
+                    let d = self.down(note::BAD_PICKS, m);
+                    return if e == Effect::Configured { e } else { d };
                 }
-                self.begin(Op::State(0), now, 0);
-                self.use_picks(m)
+                let e = self.use_picks(m);
+                self.begin(Op::State(self.next_live(0)), now, 0);
+                e
             }
             Op::State(k) => {
-                let e = self.entities[k as usize];
                 let read = match code {
-                    Some(200) => parse_state(&self.body.buf[..n], e.bytes()),
+                    Some(200) => parse_state(&self.body.buf[..n]),
                     // renamed or deleted in Home Assistant
                     Some(404) => Some(State { on: false, available: false, brightness: 0 }),
                     Some(401) | Some(403) => {
-                        self.begin(Op::Url, now, REFRESH_MS);
+                        self.restart(now, REFRESH_MS);
                         return self.down(note::TOKEN, m);
                     }
                     _ => {
-                        self.begin(Op::Url, now, REFRESH_MS);
+                        self.restart(now, REFRESH_MS);
                         return self.down(note::NO_HA, m);
                     }
                 };
@@ -662,54 +497,39 @@ impl Bridge {
                 self.next_state(k, now);
                 self.show(k, s.on, level(m.buttons[k as usize].is_dimmer(), s.on, s.brightness), s.available, m)
             }
-            Op::Fetch => {
-                self.begin(Op::Fetch, now, REFRESH_MS);
-                match code {
-                    Some(200) => {
-                        let e = configure(&self.body.buf[..n], &mut self.entities, m);
-                        if let Some(c) = self.confirm.take() {
-                            m.settle(c.slot as usize);
-                        }
-                        e
-                    }
-                    // the address again first: one changed on the phone counts without reopening the app
-                    Some(401) | Some(403) => {
-                        self.begin(Op::Url, now, REFRESH_MS);
-                        self.down(note::TOKEN_OR_PICK, m)
-                    }
-                    _ => {
-                        self.begin(Op::Url, now, REFRESH_MS);
-                        self.down(note::NO_HA, m)
-                    }
-                }
-            }
             Op::Command { seq, slot, on, value, .. } => {
                 if !matches!(code, Some(200..=299)) {
-                    self.begin(self.read_op(0), now, AFTER_COMMAND_MS);
+                    self.begin(Op::State(self.next_live(0)), now, AFTER_COMMAND_MS);
                     m.apply(&[b'H', b'1', proto::ERROR, seq, if code == Some(401) { 41 } else { 1 }]);
                     return Effect::Error(1);
                 }
-                // it ran; the row stays busy until a read of it shows the result
+                // it ran; the card stays busy until a read of it shows the result
                 m.apply(&[b'H', b'1', proto::ACK, seq]);
                 self.confirm = Some(Confirm { slot, on, value });
-                self.begin(self.read_op(slot), now, AFTER_COMMAND_MS);
+                self.begin(Op::State(slot), now, AFTER_COMMAND_MS);
                 Effect::Changed
             }
         }
     }
 
-    /// After control `k`'s read: the next control at once, or all of them again in [`REFRESH_MS`]. A read that
-    /// confirmed a command starts the round over later.
+    /// After slot `k`'s read: the next slot at once, or all of them again in [`REFRESH_MS`]. A read that confirmed
+    /// a command starts the round over later.
     fn next_state(&mut self, k: u8, now: u32) {
         let confirmed = self.confirm.is_some_and(|c| c.slot == k);
-        if !confirmed && k + 1 < self.picks {
-            self.begin(Op::State(k + 1), now, 0);
+        let next = self.next_live(k + 1);
+        if !confirmed && next > k {
+            self.begin(Op::State(next), now, 0);
         } else {
-            self.begin(Op::State(0), now, REFRESH_MS);
+            self.begin(Op::State(self.next_live(0)), now, REFRESH_MS);
         }
     }
 
-    /// Control `k`'s state as a read showed it; a command waiting for this read is over.
+    /// The first usable slot from `k` on, else the first one at all (there is one: picks with none go down).
+    fn next_live(&self, k: u8) -> u8 {
+        (k..MAX_BUTTONS as u8).find(|&i| self.live & (1 << i) != 0).unwrap_or_else(|| self.live.trailing_zeros() as u8)
+    }
+
+    /// Slot `k`'s state as a read showed it; a command waiting for this read is over.
     fn show(&mut self, k: u8, on: bool, value: u8, available: bool, m: &mut Model) -> Effect {
         if self.confirm.is_some_and(|c| c.slot == k) {
             self.confirm = None;
@@ -722,17 +542,6 @@ impl Bridge {
         match (self.op, status) {
             // a service call whose answer is too long still ran: TOO_LARGE is only about the body
             (Op::Command { .. }, rpc::TOO_LARGE) => return self.answered(Some(200), 0, now, m),
-            // a state too long for the phone to pass on (a light with a long list of effects): the watch
-            // can't see it, so it shows what the last command asked for
-            (Op::State(k), rpc::TOO_LARGE) => {
-                let b = m.buttons[k as usize];
-                let (on, value) = match self.confirm {
-                    Some(c) if c.slot == k => (c.on, level(b.is_dimmer(), c.on, c.value)),
-                    _ => (b.on, b.value),
-                };
-                self.next_state(k, now);
-                return self.show(k, on, value, true, m);
-            }
             (Op::Command { seq, .. }, _) => {
                 m.apply(&[b'H', b'1', proto::ERROR, seq, status]);
             }
@@ -743,12 +552,13 @@ impl Bridge {
             rpc::ASK => (note::ALLOW, AGAIN_MS),
             rpc::DENIED => (note::DENIED, LONGEST_MS),
             rpc::TOO_LARGE => (note::NO_HA, REFRESH_MS),
-            rpc::BAD_REQUEST if matches!(self.op, Op::Url | Op::Pick(_)) => (note::SETUP, AGAIN_MS),
+            // no address or entity on the phone for a slot, or a companion that doesn't fill them in
+            rpc::BAD_REQUEST if !matches!(self.op, Op::Pick(_)) => (note::BAD_PICKS, REFRESH_MS),
             rpc::UNAVAILABLE => (note::UNREACHABLE, REFRESH_MS),
             _ => (note::OFFLINE, REFRESH_MS),
         };
-        // every retry reads the address first, so a fix on the phone counts without reopening the app
-        self.begin(Op::Url, now, again);
+        // every retry reads the picks first, so a fix on the phone counts without reopening the app
+        self.restart(now, again);
         self.down(why, m)
     }
 
@@ -760,29 +570,33 @@ impl Bridge {
         if changed { Effect::Changed } else { Effect::Ignored }
     }
 
-    /// The first [`PICKS_PER_KEY`] lines of a pick key (`self.body.buf[..n]`), after the ones read so far; a line
-    /// the watch can't use is left out.
+    /// The first [`PICKS_PER_KEY`] lines of a pick key (`self.body.buf[..n]`), after the ones read so far. A line
+    /// the watch can't use leaves its slot out: the slots after it keep their numbers, so each keeps its entity.
     fn stage(&mut self, n: usize) {
         let st = &mut self.staged;
         for l in self.body.buf[..n].split(|&c| c == b'\n').take(PICKS_PER_KEY) {
-            let Some(p) = parse_pick(l, self.url_len) else { continue };
             if st.n == MAX_BUTTONS {
                 break;
             }
             let b = &mut st.buttons[st.n];
             *b = proto::Button::EMPTY;
+            st.favorite[st.n] = false;
+            st.n += 1;
+            let Some(p) = parse_pick(l) else { continue };
             b.enabled = true;
             b.kind = if p.dimmer { KIND_DIMMER } else { KIND_TOGGLE };
             b.icon = p.icon;
             set_text(&mut b.name, &mut b.len, p.name.as_bytes());
             set_text(&mut b.section, &mut b.sec_len, p.section.as_bytes());
-            st.entities[st.n] = Entity::new(p.entity);
-            st.favorite[st.n] = p.favorite;
-            st.n += 1;
+            st.favorite[st.n - 1] = p.favorite;
+        }
+        // a key's empty last lines are not slots
+        while st.n > 0 && !st.buttons[st.n - 1].enabled {
+            st.n -= 1;
         }
     }
 
-    /// The staged picks become the controls. A control that keeps its entity and slot keeps its last state
+    /// The staged picks become the controls. A control that keeps its slot, name and kind keeps its last state
     /// until its read comes.
     fn use_picks(&mut self, m: &mut Model) -> Effect {
         let before = (m.buttons, m.favorites);
@@ -792,69 +606,26 @@ impl Bridge {
         for i in 0..MAX_BUTTONS {
             if i >= st.n {
                 m.buttons[i] = proto::Button::EMPTY;
-                self.entities[i] = Entity::NONE;
                 continue;
             }
-            let kept = self.picks > 0 && self.entities[i] == st.entities[i];
             let mut b = st.buttons[i];
-            if kept {
+            if self.picks > 0 && same(&m.buttons[i], &b) {
                 let old = m.buttons[i];
                 (b.on, b.available) = (old.on, old.available);
                 b.value = level(b.is_dimmer(), old.on, old.value);
             }
             m.buttons[i] = b;
-            self.entities[i] = st.entities[i];
             if st.favorite[i] && nf < MAX_FAVORITES {
                 favorites[nf] = i as u8;
                 nf += 1;
             }
         }
         self.picks = st.n as u8;
+        self.live = (0..st.n).filter(|&i| st.buttons[i].enabled).fold(0, |l, i| l | 1 << i);
         m.favorites = favorites;
-        if configured(&before, m) { Effect::Configured } else { Effect::Changed }
+        let changed = before.1 != m.favorites || !before.0.iter().zip(&m.buttons).all(|(a, b)| same(a, b));
+        if changed { Effect::Configured } else { Effect::Changed }
     }
-}
-
-/// The template's answer: the controls, their states, the favorites. `Configured` when the names, kinds,
-/// sections or favorites changed (the caller saves them), else `Changed`.
-fn configure(body: &[u8], entities: &mut [Entity; MAX_BUTTONS], m: &mut Model) -> Effect {
-    let before = (m.buttons, m.favorites);
-    let mut favorites = [proto::NO_FAVORITE; MAX_FAVORITES];
-    let mut nf = 0;
-    let mut i = 0;
-    for l in body.split(|&c| c == b'\n') {
-        let l = l.strip_suffix(b"\r").unwrap_or(l);
-        let Some(line) = parse_line(l) else { continue };
-        if i == MAX_BUTTONS {
-            break;
-        }
-        let b = &mut m.buttons[i];
-        b.enabled = true;
-        b.kind = if line.dimmer { KIND_DIMMER } else { KIND_TOGGLE };
-        b.icon = icon_for(line.entity);
-        b.on = line.on;
-        b.available = line.available;
-        b.value = level(line.dimmer, line.on, line.brightness);
-        set_text(&mut b.name, &mut b.len, line.name.as_bytes());
-        set_text(&mut b.section, &mut b.sec_len, line.area.as_bytes());
-        entities[i] = Entity::new(line.entity.as_bytes());
-        if line.favorite && nf < MAX_FAVORITES {
-            favorites[nf] = i as u8;
-            nf += 1;
-        }
-        i += 1;
-    }
-    for k in i..MAX_BUTTONS {
-        m.buttons[k] = proto::Button::EMPTY;
-        entities[k] = Entity::NONE;
-    }
-    m.favorites = favorites;
-    m.connected = true;
-    m.note = if i == 0 { Some(note::EMPTY) } else { None };
-    if m.pending.is_none() {
-        m.error = None;
-    }
-    if configured(&before, m) { Effect::Configured } else { Effect::Changed }
 }
 
 /// `v` in decimal into `out`; its length.
@@ -949,222 +720,180 @@ mod tests {
         feed(b, value.map_or_else(|| answer(id, rpc::OK, &[]), |v| stored(id, v)), now, m)
     }
 
-    /// The state read due now is for `entity`; answer it.
-    fn state(b: &mut Bridge, now: u32, m: &mut Model, entity: &str, code: u16, body: &[u8]) -> Effect {
+    /// The state read due now is for `slot`; answer it with what the phone passes on.
+    fn state(b: &mut Bridge, now: u32, m: &mut Model, slot: u8, code: u16, body: &[u8]) -> Effect {
         let (id, method, p) = request(b, now, m);
         assert_eq!(method, rpc::method::HTTP_REQUEST);
         let (verb, url, data) = parts(&p);
         assert_eq!((verb, data), (rpc::http::GET, &b""[..]));
-        assert_eq!(url, [&b"https://ha.example.net/api/states/"[..], entity.as_bytes()].concat());
+        let want = std::format!("$_ha$/api/states/$_e{slot}$#keep=state,attributes.brightness");
+        assert_eq!(std::str::from_utf8(url).unwrap(), want);
         feed(b, http(id, code, body), now, m)
     }
 
-    /// Home Assistant's answer for one entity, as `GET /api/states/<id>` gives it.
-    fn json(entity: &str, s: &str, attributes: &str) -> Vec<u8> {
-        std::format!(
-            r#"{{"entity_id":"{entity}","state":"{s}","attributes":{{{attributes}}},"last_changed":"2026-12-25T08:00:00+00:00","context":{{"id":"x","parent_id":null,"user_id":null}}}}"#
-        )
+    /// What the phone passes on of a state: the two kept fields.
+    fn kept(s: &str, brightness: Option<u32>) -> Vec<u8> {
+        match brightness {
+            Some(n) => std::format!(r#"{{"state":"{s}","attributes.brightness":{n}}}"#),
+            None => std::format!(r#"{{"state":"{s}"}}"#),
+        }
         .into_bytes()
     }
 
-    const LABELLED: &[u8] = b"t|1|1|0|1|Kitchen|Coffee|switch.coffee\nd|1|1|60|0|Kitchen|Ceiling|light.ceiling\nt|0|0|0|1||Fan|fan.hall\n";
-    const PICKS: &[u8] = b"switch.kettle|t|1|0|Galley|Kettle\nlight.reading_lamp|d|0|1|Den|Reading lamp\nfan.attic|t|1|3||Attic fan";
+    const PICKS: &[u8] = b"t|1|4|Galley|Kettle\nd|0|1|Den|Reading lamp\nt|1|3||Attic fan";
 
-    /// Address read, `p1`/`p2` as given; ready for the first state read.
+    /// `p1`/`p2` as given; ready for the first state read.
     fn picked(p1: &[u8], p2: Option<&[u8]>) -> (Bridge, Model) {
         let (mut b, mut m) = (Bridge::new(), Model::new());
         b.start(0, &mut m);
-        give(&mut b, 0, &mut m, URL_KEY, Some(b"https://ha.example.net/"));
         give(&mut b, 0, &mut m, PICK_KEYS[0], Some(p1));
         give(&mut b, 0, &mut m, PICK_KEYS[1], p2);
         (b, m)
     }
 
-    #[test]
-    fn entity_ids_follow_home_assistant() {
-        for ok in ["light.kitchen", "switch.a1", "sensor.x_y", "a.b", "light.0"] {
-            assert!(valid_entity(ok.as_bytes()), "{ok}");
-        }
-        for bad in [
-            "", "light", ".x", "x.", "light.Kitchen", "light.a.b", "light._a", "light.a_", "_l.a", "li__ght.a",
-            "light.a__b", "light.a b", "light.\"a", "light.a\\", "light.a/b", "light.a?b", "light.a%20", "light.ä",
-            "light.a\"},\"x\":\"", "light.a\n",
-        ] {
-            assert!(!valid_entity(bad.as_bytes()), "{bad:?}");
-        }
-        let long = [&b"light."[..], &[b'a'; ENTITY_MAX - 6]].concat();
-        assert!(valid_entity(&long));
-        assert!(!valid_entity(&[long.as_slice(), b"a"].concat()));
-    }
-
-    #[test]
-    fn lines_parse() {
-        let l = parse_line(b"d|1|1|60|0|Living|Room|Lamp|Big|light.lamp").unwrap();
-        assert!(l.dimmer && l.on && l.available && !l.favorite);
-        assert_eq!((l.brightness, l.area, l.name, l.entity), (60, "Living", "Room|Lamp|Big", "light.lamp"));
-        assert!(parse_line(b"x|1|1|0|0|a|b|c.d").is_none());
-        assert!(parse_line(b"t|1|1|0|0|a|b|nodot").is_none());
-        assert!(parse_line(b"t|1|1|0|0|a|b|light.A").is_none());
-        assert!(parse_line(b"t|2|1|0|0|a|b|c.d").is_none());
-        assert!(parse_line(b"").is_none());
+    /// Everything the watch sends: no address, no entity id, only placeholders.
+    fn sent(p: &[u8]) -> &str {
+        std::str::from_utf8(p).unwrap()
     }
 
     #[test]
     fn picks_parse() {
-        let p = parse_pick(b"light.reading_lamp|d|1|2|Den|Lamp|Left", 23).unwrap();
-        assert_eq!((p.entity, p.dimmer, p.favorite, p.icon, p.section, p.name), (&b"light.reading_lamp"[..], true, true, 2, "Den", "Lamp|Left"));
-        // only a light dims
-        assert!(!parse_pick(b"switch.kettle|d|0|0||Kettle", 23).unwrap().dimmer);
+        let p = parse_pick(b"d|1|2|Den|Lamp|Left").unwrap();
+        assert_eq!((p.dimmer, p.favorite, p.icon, p.section, p.name), (true, true, 2, "Den", "Lamp|Left"));
         for bad in [
-            &b"switch.Kettle|t|0|0||Kettle"[..],
-            b"switch.kettle|x|0|0||Kettle",
-            b"switch.kettle|t|2|0||Kettle",
-            b"switch.kettle|t|0|5||Kettle",
-            b"switch.kettle|t|0|0|Elevenbytes|Kettle",
-            b"switch.kettle|t|0|0||Sixteen bytes ok",
-            b"switch.kettle|t|0|0||",
-            b"switch.kettle|t|0|0",
+            &b"x|0|1||Kettle"[..],
+            b"t|2|1||Kettle",
+            b"t|0|0||Kettle",
+            b"t|0|5||Kettle",
+            b"t|0|1|Elevenbytes|Kettle",
+            b"t|0|1||Sixteen bytes ok",
+            b"t|0|1||",
+            b"t|0|1",
+            // a line of 0.4.0, with the entity id first: saved again on the phone
+            b"switch.kettle|t|0|1||Kettle",
         ] {
-            assert!(parse_pick(bad, 23).is_none(), "{}", std::string::String::from_utf8_lossy(bad));
+            assert!(parse_pick(bad).is_none(), "{}", std::string::String::from_utf8_lossy(bad));
         }
         // a name of 15 bytes is the most; Cyrillic counts two a letter
-        assert!(parse_pick("switch.k|t|0|0||Чайник Кухня".as_bytes(), 23).is_none());
-        assert!(parse_pick("switch.k|t|0|0||Чайник".as_bytes(), 23).is_some());
-        // the state read's URL must fit the phone's 255 bytes
-        let id = [&b"switch."[..], &[b'k'; 40]].concat();
-        let line = [id.as_slice(), b"|t|0|0||K"].concat();
-        assert!(parse_pick(&line, REQUEST_URL_MAX - STATES_PATH.len() - id.len()).is_some());
-        assert!(parse_pick(&line, REQUEST_URL_MAX - STATES_PATH.len() - id.len() + 1).is_none());
+        assert!(parse_pick("t|0|1||Чайник Кухня".as_bytes()).is_none());
+        assert!(parse_pick("t|0|1||Чайник".as_bytes()).is_some());
     }
 
     #[test]
     fn states_parse() {
-        let s = parse_state(&json("light.reading_lamp", "on", r#""supported_color_modes":["brightness"],"brightness":153,"friendly_name":"Reading lamp""#), b"light.reading_lamp").unwrap();
-        assert_eq!(s, State { on: true, available: true, brightness: 60 });
-        let s = parse_state(&json("light.reading_lamp", "off", r#""brightness":null"#), b"light.reading_lamp").unwrap();
-        assert_eq!(s, State { on: false, available: true, brightness: 0 });
-        assert_eq!(parse_state(&json("light.x", "on", r#""brightness":255"#), b"light.x").unwrap().brightness, 100);
-        assert_eq!(parse_state(&json("light.x", "on", r#""brightness":1"#), b"light.x").unwrap().brightness, 0);
-        assert!(!parse_state(&json("switch.k", "unavailable", ""), b"switch.k").unwrap().available);
-        assert!(!parse_state(&json("switch.k", "unknown", ""), b"switch.k").unwrap().available);
-        assert!(!parse_state(&json("fan.attic", "off", ""), b"fan.attic").unwrap().on);
-        // "brightness" inside a name is not the attribute
-        let s = parse_state(&json("light.x", "on", r#""friendly_name":"a,\"brightness\":99""#), b"light.x").unwrap();
-        assert_eq!(s.brightness, 0);
-        // another entity's answer, or no JSON at all
-        assert!(parse_state(&json("light.y", "on", ""), b"light.x").is_none());
-        assert!(parse_state(&json("light.xy", "on", ""), b"light.x").is_none());
-        assert!(parse_state(b"404: Not Found", b"light.x").is_none());
+        assert_eq!(parse_state(&kept("on", Some(153))), Some(State { on: true, available: true, brightness: 60 }));
+        assert_eq!(parse_state(&kept("off", None)), Some(State { on: false, available: true, brightness: 0 }));
+        assert_eq!(parse_state(br#"{"state":"off","attributes.brightness":null}"#).unwrap().brightness, 0);
+        assert_eq!(parse_state(&kept("on", Some(255))).unwrap().brightness, 100);
+        assert_eq!(parse_state(&kept("on", Some(1))).unwrap().brightness, 0);
+        assert!(!parse_state(&kept("unavailable", None)).unwrap().available);
+        assert!(!parse_state(&kept("unknown", None)).unwrap().available);
+        // Home Assistant's whole answer, from a companion that doesn't cut it: not read
+        assert!(parse_state(br#"{"entity_id":"light.x","state":"on","attributes":{}}"#).is_none());
+        assert!(parse_state(br#"{"state":"on","attributes":{"brightness":3}}"#).is_none());
+        assert!(parse_state(b"404: Not Found").is_none());
+        assert!(parse_state(b"").is_none());
     }
 
     #[test]
-    fn template_is_one_json_string_that_fits() {
-        assert!(TEMPLATE.starts_with("{\"template\":\"") && TEMPLATE.ends_with("\"}"));
-        assert_eq!(TEMPLATE.matches('"').count(), 4);
-        assert!(2 + URL_MAX + "/api/template".len() + TEMPLATE.len() <= rpc::JOINED_MAX);
-        // ten of the longest lines: four bytes a character in the name and the area, the longest id
-        let line = 1 + 1 + 1 + 3 + 1 + 10 * 4 + 15 * 4 + ENTITY_MAX + 7 + 1;
-        assert!(10 * line <= 2048, "{}", 10 * line);
-        assert!(TEMPLATE.contains(&std::format!(".{{{}}}", ENTITY_MAX + 1)));
+    fn placeholders_name_each_slot() {
+        for k in 0..MAX_BUTTONS as u8 {
+            assert_eq!(&entity(k)[..5], std::format!("$_e{k}$").as_bytes());
+        }
     }
 
     #[test]
-    fn no_address_says_set_up_and_asks_again() {
+    fn nothing_picked_says_set_up_and_asks_again() {
         let (mut b, mut m) = (Bridge::new(), Model::new());
         b.start(0, &mut m);
-        assert_eq!(give(&mut b, 0, &mut m, URL_KEY, None), Effect::Changed);
+        assert_eq!(give(&mut b, 0, &mut m, PICK_KEYS[0], None), Effect::Changed);
         assert_eq!((m.note, m.connected), (Some(note::SETUP), false));
         assert!(b.poll(AGAIN_MS - 1, &mut m).is_none());
-        assert!(b.poll(AGAIN_MS, &mut m).is_some());
+        give(&mut b, AGAIN_MS, &mut m, PICK_KEYS[0], None);
     }
 
     #[test]
     fn picks_then_their_states_then_a_tap_that_waits_for_the_read() {
         let (mut b, mut m) = picked(PICKS, None);
         assert_eq!((m.buttons[0].label(), m.buttons[0].section_label()), ("Kettle", "Galley"));
+        assert_eq!(m.buttons[0].icon, proto::ICON_DEVICE);
         assert!(m.buttons[1].is_dimmer() && m.buttons[1].icon == proto::ICON_LIGHT_BULB);
         assert_eq!(m.buttons[2].icon, proto::ICON_FAN);
         assert!(!m.buttons[3].enabled);
         assert_eq!(&m.favorites[..3], &[0, 2, proto::NO_FAVORITE]);
         assert!(!m.connected, "connected once a state came");
 
-        state(&mut b, 0, &mut m, "switch.kettle", 200, &json("switch.kettle", "on", r#""friendly_name":"Kettle""#));
+        state(&mut b, 0, &mut m, 0, 200, &kept("on", None));
         assert!(m.connected && m.note.is_none() && m.buttons[0].on);
-        state(&mut b, 0, &mut m, "light.reading_lamp", 200, &json("light.reading_lamp", "on", r#""brightness":102"#));
+        state(&mut b, 0, &mut m, 1, 200, &kept("on", Some(102)));
         assert_eq!(m.buttons[1].value, 40);
-        state(&mut b, 0, &mut m, "fan.attic", 404, b"");
+        state(&mut b, 0, &mut m, 2, 404, b"");
         assert!(!m.buttons[2].available);
         // the round is over: the next in REFRESH_MS
         assert!(b.poll(REFRESH_MS - 1, &mut m).is_none());
-        state(&mut b, REFRESH_MS, &mut m, "switch.kettle", 200, &json("switch.kettle", "on", ""));
+        state(&mut b, REFRESH_MS, &mut m, 0, 200, &kept("on", None));
 
-        // tap the kettle off: the row is busy until a read shows Home Assistant's state
+        // tap the kettle off: the card is busy until a read shows Home Assistant's state
         let t = REFRESH_MS + 1;
-        let frame = m.toggle_frame(0, 7).unwrap();
-        assert!(b.command(frame, t, &m));
+        assert!(b.command(m.toggle_frame(0, 7).unwrap(), t, &m));
         let (id, _, p) = request(&mut b, t, &mut m);
         let (verb, url, body) = parts(&p);
-        assert_eq!((verb, url), (rpc::http::POST, &b"https://ha.example.net/api/services/homeassistant/turn_off"[..]));
-        assert_eq!(body, br#"{"entity_id":"switch.kettle"}"#);
-        assert_eq!(feed(&mut b, http(id, 200, b"[]"), t, &mut m), Effect::Changed);
+        assert_eq!((verb, sent(url)), (rpc::http::POST, "$_ha$/api/services/homeassistant/turn_off#keep="));
+        assert_eq!(sent(body), r#"{"entity_id":"$_e0$"}"#);
+        assert_eq!(feed(&mut b, http(id, 200, b""), t, &mut m), Effect::Changed);
         assert!(m.pending == Some(0) && m.buttons[0].on, "not shown off before the read");
         assert!(b.poll(t + AFTER_COMMAND_MS - 1, &mut m).is_none());
         // Home Assistant says it is still on (the switch refused): the watch shows that
-        state(&mut b, t + AFTER_COMMAND_MS, &mut m, "switch.kettle", 200, &json("switch.kettle", "on", ""));
+        state(&mut b, t + AFTER_COMMAND_MS, &mut m, 0, 200, &kept("on", None));
         assert!(m.pending.is_none() && m.buttons[0].on && m.error.is_none());
-        // and the round starts over later
         assert!(b.poll(t + AFTER_COMMAND_MS + REFRESH_MS - 1, &mut m).is_none());
 
         // dim the lamp to 25 %
         let t = t + 60_000;
-        let frame = m.brightness_frame(1, 25, 8).unwrap();
-        assert!(b.command(frame, t, &m));
+        assert!(b.command(m.brightness_frame(1, 25, 8).unwrap(), t, &m));
         let (id, _, p) = request(&mut b, t, &mut m);
         let (_, url, body) = parts(&p);
-        assert_eq!(url, b"https://ha.example.net/api/services/light/turn_on");
-        assert_eq!(body, br#"{"entity_id":"light.reading_lamp","brightness_pct":25}"#);
-        feed(&mut b, http(id, 200, b"[]"), t, &mut m);
+        assert_eq!(sent(url), "$_ha$/api/services/light/turn_on#keep=");
+        assert_eq!(sent(body), r#"{"entity_id":"$_e1$","brightness_pct":25}"#);
+        feed(&mut b, http(id, 200, b""), t, &mut m);
         assert_eq!(m.pending, Some(1));
-        state(&mut b, t + AFTER_COMMAND_MS, &mut m, "light.reading_lamp", 200, &json("light.reading_lamp", "on", r#""brightness":64"#));
+        state(&mut b, t + AFTER_COMMAND_MS, &mut m, 1, 200, &kept("on", Some(64)));
         assert!(m.pending.is_none() && m.buttons[1].value == 25);
-    }
 
-    #[test]
-    fn a_state_too_long_to_read_shows_the_command() {
-        let (mut b, mut m) = picked(b"light.strip|d|0|1||Strip", None);
-        state(&mut b, 0, &mut m, "light.strip", 200, &json("light.strip", "off", ""));
-        let frame = m.toggle_frame(0, 1).unwrap();
-        assert!(b.command(frame, 10, &m));
-        let (id, _, _) = request(&mut b, 10, &mut m);
-        feed(&mut b, http(id, 200, b"[]"), 10, &mut m);
-        let (id, _, _) = request(&mut b, 10 + AFTER_COMMAND_MS, &mut m);
-        feed(&mut b, answer(id, rpc::TOO_LARGE, &[]), 10 + AFTER_COMMAND_MS, &mut m);
-        assert!(m.pending.is_none() && m.buttons[0].on && m.buttons[0].value == 100 && m.connected);
+        // the fan back on
+        let t = t + 60_000;
+        assert!(b.command(m.toggle_frame(2, 9).unwrap(), t, &m));
+        let (_, _, p) = request(&mut b, t, &mut m);
+        assert_eq!(sent(parts(&p).1), "$_ha$/api/services/homeassistant/turn_on#keep=");
+        assert_eq!(sent(parts(&p).2), r#"{"entity_id":"$_e2$"}"#);
     }
 
     #[test]
     fn a_failed_service_call_is_an_error_not_a_state() {
-        let (mut b, mut m) = picked(b"switch.kettle|t|0|0||Kettle", None);
-        state(&mut b, 0, &mut m, "switch.kettle", 200, &json("switch.kettle", "off", ""));
+        let (mut b, mut m) = picked(b"t|0|4||Kettle", None);
+        state(&mut b, 0, &mut m, 0, 200, &kept("off", None));
         assert!(b.command(m.toggle_frame(0, 3).unwrap(), 10, &m));
         let (id, _, _) = request(&mut b, 10, &mut m);
-        assert_eq!(feed(&mut b, http(id, 500, b"500 Internal Server Error"), 10, &mut m), Effect::Error(1));
+        assert_eq!(feed(&mut b, http(id, 500, b""), 10, &mut m), Effect::Error(1));
         assert!(m.pending.is_none() && !m.buttons[0].on && m.error == Some(1));
     }
 
     #[test]
-    fn picks_span_both_keys_and_bad_lines_are_left_out() {
-        let p1 = b"switch.a|t|0|0||A\nswitch.b|t|0|0||B\nswitch.C|t|0|0||Bad\nswitch.c|t|0|0||C\nswitch.d|t|0|0||D";
-        let (b, m) = picked(p1, Some(b"switch.e|t|0|0||E\nswitch.f|t|1|0||F"));
-        let names: Vec<&str> = m.buttons.iter().filter(|b| b.enabled).map(|b| b.label()).collect();
-        assert_eq!(names, ["A", "B", "C", "D", "E", "F"]);
-        assert_eq!(m.favorites[0], 5);
-        assert_eq!(b.picks, 6);
-        // nothing usable: say so, not the labels
+    fn picks_span_both_keys_and_a_bad_line_keeps_the_others_in_their_slots() {
+        let p1 = b"t|0|4||A\nt|0|4||B\nt|0|9||Bad\nt|0|4||C\nt|0|4||D";
+        let (mut b, mut m) = picked(p1, Some(b"t|0|4||E\nt|1|4||F"));
+        let names: Vec<&str> = m.buttons.iter().map(|b| b.label()).collect();
+        assert_eq!(&names[..7], ["A", "B", "", "C", "D", "E", "F"]);
+        assert!(!m.buttons[2].enabled && m.favorites[0] == 6);
+        // slot 2 is never read and can't be tapped; C is still slot 3, so still `$_e3$`
+        state(&mut b, 0, &mut m, 0, 200, &kept("on", None));
+        state(&mut b, 0, &mut m, 1, 200, &kept("on", None));
+        state(&mut b, 0, &mut m, 3, 200, &kept("on", None));
+        assert!(m.toggle_frame(2, 1).map_or(true, |f| !b.command(f, 1, &m)));
+        // nothing usable: say so
         let (mut b, mut m) = (Bridge::new(), Model::new());
         b.start(0, &mut m);
-        give(&mut b, 0, &mut m, URL_KEY, Some(b"https://ha.example.net"));
-        give(&mut b, 0, &mut m, PICK_KEYS[0], Some(b"light.\"x\"|t|0|0||X"));
+        give(&mut b, 0, &mut m, PICK_KEYS[0], Some(b"switch.x|t|0|1||X"));
         assert_eq!(give(&mut b, 0, &mut m, PICK_KEYS[1], None), Effect::Changed);
         assert_eq!(m.note, Some(note::BAD_PICKS));
     }
@@ -1172,205 +901,120 @@ mod tests {
     #[test]
     fn saved_settings_are_read_again() {
         let (mut b, mut m) = picked(PICKS, None);
-        state(&mut b, 0, &mut m, "switch.kettle", 200, &json("switch.kettle", "on", ""));
+        state(&mut b, 0, &mut m, 0, 200, &kept("on", None));
         assert_eq!(b.reply(CHANGED, 5, &mut m), Effect::Ignored);
-        give(&mut b, 5, &mut m, URL_KEY, Some(b"https://ha.example.net"));
-        give(&mut b, 5, &mut m, PICK_KEYS[0], Some(b"switch.kettle|t|0|0|Galley|Kettle"));
+        give(&mut b, 5, &mut m, PICK_KEYS[0], Some(b"t|0|4|Galley|Kettle"));
         assert_eq!(give(&mut b, 5, &mut m, PICK_KEYS[1], None), Effect::Configured);
         assert!(m.buttons[0].on, "the same control keeps its state until its read");
         assert!(!m.buttons[1].enabled && m.favorites[0] == proto::NO_FAVORITE);
         // with a tap in flight the service call finishes first
-        state(&mut b, 5, &mut m, "switch.kettle", 200, &json("switch.kettle", "on", ""));
+        state(&mut b, 5, &mut m, 0, 200, &kept("on", None));
         assert!(b.command(m.toggle_frame(0, 1).unwrap(), 6, &m));
         let (id, _, _) = request(&mut b, 6, &mut m);
         b.reply(CHANGED, 7, &mut m);
-        feed(&mut b, http(id, 200, b"[]"), 8, &mut m);
-        state(&mut b, 8 + AFTER_COMMAND_MS, &mut m, "switch.kettle", 200, &json("switch.kettle", "off", ""));
+        feed(&mut b, http(id, 200, b""), 8, &mut m);
+        state(&mut b, 8 + AFTER_COMMAND_MS, &mut m, 0, 200, &kept("off", None));
         assert!(m.pending.is_none() && !m.buttons[0].on);
     }
 
     #[test]
-    fn picks_taken_off_go_before_the_labels_answer() {
+    fn picks_taken_off_leave_the_watch_at_once() {
         let (mut b, mut m) = picked(PICKS, None);
-        state(&mut b, 0, &mut m, "switch.kettle", 200, &json("switch.kettle", "on", ""));
+        state(&mut b, 0, &mut m, 0, 200, &kept("on", None));
         b.reply(CHANGED, 5, &mut m);
-        give(&mut b, 5, &mut m, URL_KEY, Some(b"https://ha.example.net"));
         assert_eq!(give(&mut b, 5, &mut m, PICK_KEYS[0], None), Effect::Configured);
         assert!(m.buttons.iter().all(|b| !b.enabled) && m.favorites[0] == proto::NO_FAVORITE && b.picks == 0);
+        assert_eq!(m.note, Some(note::SETUP));
         assert!(m.toggle_frame(0, 1).is_none());
-        let (id, _, p) = request(&mut b, 5, &mut m);
-        assert_eq!(parts(&p).1, b"https://ha.example.net/api/template");
-        feed(&mut b, http(id, 401, b"401: Unauthorized"), 5, &mut m);
-        assert!(m.note == Some(note::TOKEN_OR_PICK) && m.buttons.iter().all(|b| !b.enabled));
     }
 
     #[test]
     fn a_bad_token_on_a_state_read() {
         let (mut b, mut m) = picked(PICKS, None);
-        state(&mut b, 0, &mut m, "switch.kettle", 401, b"401: Unauthorized");
+        state(&mut b, 0, &mut m, 0, 401, b"");
         assert_eq!((m.note, m.connected), (Some(note::TOKEN), false));
         let (_, method, _) = request(&mut b, REFRESH_MS, &mut m);
         assert_eq!(method, rpc::method::STORAGE_GET);
     }
 
-    /// Nothing picked: the labels' template.
-    fn labelled() -> (Bridge, Model) {
-        let (mut b, mut m) = (Bridge::new(), Model::new());
-        b.start(0, &mut m);
-        give(&mut b, 0, &mut m, URL_KEY, Some(b"https://ha.example.net/"));
-        give(&mut b, 0, &mut m, PICK_KEYS[0], None);
-        (b, m)
+    #[test]
+    fn a_phone_that_cant_fill_the_slots_asks_for_a_save() {
+        // no address or entity saved for a slot, or a companion without phone-only values: BAD_REQUEST
+        let (mut b, mut m) = picked(PICKS, None);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, answer(id, rpc::BAD_REQUEST, &[]), 0, &mut m);
+        assert_eq!((m.note, m.connected), (Some(note::BAD_PICKS), false));
+        give(&mut b, REFRESH_MS, &mut m, PICK_KEYS[0], Some(PICKS));
     }
 
     #[test]
-    fn labels_then_a_tap_that_waits_for_the_template() {
-        let (mut b, mut m) = labelled();
-        let (id, method, p) = request(&mut b, 0, &mut m);
-        assert_eq!(method, rpc::method::HTTP_REQUEST);
-        let (verb, url, body) = parts(&p);
-        assert_eq!((verb, url, body), (rpc::http::POST, &b"https://ha.example.net/api/template"[..], TEMPLATE.as_bytes()));
-        assert_eq!(feed(&mut b, http(id, 200, LABELLED), 0, &mut m), Effect::Configured);
-        assert!(m.connected && m.note.is_none());
-        assert_eq!((m.buttons[0].label(), m.buttons[0].on, m.buttons[0].section_label()), ("Coffee", true, "Kitchen"));
-        assert!(m.buttons[1].is_dimmer() && m.buttons[1].value == 60);
-        assert!(!m.buttons[2].available && !m.buttons[3].enabled);
-        assert_eq!(&m.favorites[..3], &[0, 2, proto::NO_FAVORITE]);
-        // the same states again: nothing to save
-        let (id, _, _) = request(&mut b, REFRESH_MS, &mut m);
-        assert_eq!(feed(&mut b, http(id, 200, LABELLED), REFRESH_MS, &mut m), Effect::Changed);
+    fn refused_host() {
+        let (mut b, mut m) = picked(PICKS, None);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, answer(id, rpc::ASK, &[]), 0, &mut m);
+        assert_eq!(m.note, Some(note::ALLOW));
+        give(&mut b, AGAIN_MS, &mut m, PICK_KEYS[0], Some(PICKS));
+        let (mut b, mut m) = picked(PICKS, None);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, answer(id, rpc::DENIED, &[]), 0, &mut m);
+        assert_eq!(m.note, Some(note::DENIED));
+    }
 
-        let t = REFRESH_MS + 1;
-        assert!(b.command(m.toggle_frame(0, 7).unwrap(), t, &m));
-        let (id, _, p) = request(&mut b, t, &mut m);
-        assert_eq!(parts(&p).2, br#"{"entity_id":"switch.coffee"}"#);
-        feed(&mut b, http(id, 200, b"[]"), t, &mut m);
-        assert!(m.pending == Some(0) && m.buttons[0].on);
-        let (id, _, p) = request(&mut b, t + AFTER_COMMAND_MS, &mut m);
-        assert_eq!(parts(&p).1, b"https://ha.example.net/api/template");
-        let off = [&b"t|0"[..], &LABELLED[3..]].concat();
-        feed(&mut b, http(id, 200, &off), t + AFTER_COMMAND_MS, &mut m);
-        assert!(m.pending.is_none() && !m.buttons[0].on);
+    #[test]
+    fn home_assistant_out_of_reach_is_not_the_phone() {
+        let (mut b, mut m) = picked(PICKS, None);
+        let (id, _, _) = request(&mut b, 0, &mut m);
+        feed(&mut b, answer(id, rpc::UNAVAILABLE, &[]), 0, &mut m);
+        assert_eq!(m.note, Some(note::UNREACHABLE));
+        let (mut b, mut m) = picked(PICKS, None);
+        state(&mut b, 0, &mut m, 0, 502, b"");
+        assert_eq!(m.note, Some(note::NO_HA));
+    }
 
-        // a slow phone: a service call is not given up after a read's 3 s, so a tap behind it is not dropped
-        let t = t + 60_000;
+    #[test]
+    fn every_note_fits_the_widget_card() {
+        for n in [note::SETUP, note::ALLOW, note::DENIED, note::OFFLINE, note::UNREACHABLE, note::TOKEN, note::NO_HA,
+                  note::BAD_PICKS] {
+            assert!(n.len() <= 39 && n.is_ascii(), "{n}");
+        }
+    }
+
+    #[test]
+    fn a_slow_phone_keeps_the_next_tap_and_a_silent_one_cancels() {
+        let (mut b, mut m) = picked(PICKS, None);
+        state(&mut b, 0, &mut m, 0, 200, &kept("off", None));
+        state(&mut b, 0, &mut m, 1, 200, &kept("off", None));
+        state(&mut b, 0, &mut m, 2, 200, &kept("off", None));
+        let t = 1_000;
         b.poll(t, &mut m);
         assert!(b.command(m.toggle_frame(1, 20).unwrap(), t, &m));
         let (id, _, _) = request(&mut b, t, &mut m);
         assert!(m.toggle_frame(1, 21).is_none(), "queued behind the open call");
         assert!(b.poll(t + rpc::RETRY_MS + 1_000, &mut m).is_none());
         assert!(m.pending.is_some() && m.later.is_some() && m.connected);
-        feed(&mut b, http(id, 200, b"[]"), t + 6_000, &mut m);
+        feed(&mut b, http(id, 200, b""), t + 6_000, &mut m);
         assert!(m.pending.is_some(), "until the read");
-        let (id, _, _) = request(&mut b, t + 6_000 + AFTER_COMMAND_MS, &mut m);
-        feed(&mut b, http(id, 200, LABELLED), t + 6_000 + AFTER_COMMAND_MS, &mut m);
+        state(&mut b, t + 6_000 + AFTER_COMMAND_MS, &mut m, 1, 200, &kept("on", Some(255)));
         assert!(m.pending.is_none());
-        assert_eq!(m.take_later(22), Some([b'H', b'1', proto::TOGGLE, 22, 1, 1]));
-        // and one the phone never answers is given up after COMMAND_WAIT_MS
+        assert_eq!(m.take_later(22), Some([b'H', b'1', proto::TOGGLE, 22, 1, 0]));
+        // one the phone never answers is given up after COMMAND_WAIT_MS
         let t = t + 10_000;
-        assert!(b.command([b'H', b'1', proto::TOGGLE, 22, 1, 1], t, &m));
+        assert!(b.command([b'H', b'1', proto::TOGGLE, 22, 1, 0], t, &m));
         request(&mut b, t, &mut m);
+        assert!(b.poll(t + rpc::RETRY_MS, &mut m).is_none(), "a service call gets the phone's 8 s");
         assert!(b.poll(t + COMMAND_WAIT_MS + 1, &mut m).is_some());
-        assert!(m.pending.is_none() && !m.connected);
+        assert!(m.pending.is_none() && !m.connected && m.note == Some(note::OFFLINE));
     }
 
     #[test]
-    fn labels_with_a_token_that_cant_read_templates() {
-        let (mut b, mut m) = labelled();
-        let (id, _, _) = request(&mut b, 0, &mut m);
-        feed(&mut b, http(id, 401, b"401: Unauthorized"), 0, &mut m);
-        assert_eq!((m.note, m.connected), (Some(note::TOKEN_OR_PICK), false));
-        let (mut b, mut m) = labelled();
-        let (id, _, _) = request(&mut b, 0, &mut m);
-        feed(&mut b, http(id, 200, b""), 0, &mut m);
-        assert_eq!(m.note, Some(note::EMPTY));
-    }
-
-    #[test]
-    fn refused_host() {
-        let (mut b, mut m) = labelled();
-        let (id, _, _) = request(&mut b, 0, &mut m);
-        feed(&mut b, answer(id, rpc::ASK, &[]), 0, &mut m);
-        assert_eq!(m.note, Some(note::ALLOW));
-        give(&mut b, AGAIN_MS, &mut m, URL_KEY, Some(b"https://ha.example.net"));
-    }
-
-    #[test]
-    fn something_else_stored_says_bad_address() {
-        let (mut b, mut m) = (Bridge::new(), Model::new());
-        b.start(0, &mut m);
-        assert_eq!(give(&mut b, 0, &mut m, URL_KEY, Some(b"not-an-address")), Effect::Changed);
-        assert_eq!((m.note, m.connected), (Some(note::BAD_ADDRESS), false));
-        give(&mut b, AGAIN_MS, &mut m, URL_KEY, None);
-    }
-
-    #[test]
-    fn each_kind_of_address_problem_has_its_own_note() {
-        let (mut b, mut m) = (Bridge::new(), Model::new());
-        b.start(0, &mut m);
-        give(&mut b, 0, &mut m, URL_KEY, Some(b"http://homeassistant.local:8123"));
-        assert_eq!(m.note, Some(note::BAD_ADDRESS));
-        let long = [b"https://".as_slice(), &[b'a'; URL_MAX]].concat();
-        let (mut b, mut m) = (Bridge::new(), Model::new());
-        b.start(0, &mut m);
-        give(&mut b, 0, &mut m, URL_KEY, Some(&long));
-        assert_eq!(m.note, Some(note::TOO_LONG));
-        // the longest address the watch takes still works, for the template and for a service call
-        let ok = [b"https://".as_slice(), &[b'a'; URL_MAX - 8]].concat();
-        let (mut b, mut m) = (Bridge::new(), Model::new());
-        b.start(0, &mut m);
-        give(&mut b, 0, &mut m, URL_KEY, Some(&ok));
-        give(&mut b, 0, &mut m, PICK_KEYS[0], None);
-        let (id, method, p) = request(&mut b, 0, &mut m);
-        assert_eq!(method, rpc::method::HTTP_REQUEST);
-        assert!(parts(&p).1.ends_with(b"/api/template"));
-        feed(&mut b, http(id, 200, LABELLED), 0, &mut m);
-        assert!(b.command(m.toggle_frame(0, 1).unwrap(), 1, &m));
-        let (_, _, p) = request(&mut b, 1, &mut m);
-        assert!(parts(&p).1.ends_with(b"/api/services/homeassistant/turn_off"));
-    }
-
-    #[test]
-    fn home_assistant_out_of_reach_is_not_the_phone() {
-        let (mut b, mut m) = labelled();
-        let (id, _, _) = request(&mut b, 0, &mut m);
-        feed(&mut b, answer(id, rpc::UNAVAILABLE, &[]), 0, &mut m);
-        assert_eq!(m.note, Some(note::UNREACHABLE));
-    }
-
-    #[test]
-    fn every_note_fits_the_widget_card() {
-        for n in [note::SETUP, note::BAD_ADDRESS, note::TOO_LONG, note::ALLOW, note::DENIED, note::OFFLINE,
-                  note::UNREACHABLE, note::TOKEN, note::TOKEN_OR_PICK, note::NO_HA, note::EMPTY, note::BAD_PICKS] {
-            assert!(n.len() <= 39 && n.is_ascii(), "{n}");
+    fn no_request_carries_anything_but_placeholders() {
+        let (mut b, mut m) = picked(PICKS, None);
+        for k in 0..3 {
+            let (id, _, p) = request(&mut b, 0, &mut m);
+            let (_, url, _) = parts(&p);
+            assert!(sent(url).starts_with("$_ha$/") && !sent(url).contains("https") && !sent(url).contains("light."));
+            feed(&mut b, http(id, 200, &kept("off", None)), 0, &mut m);
+            let _ = k;
         }
-    }
-
-    #[test]
-    fn an_address_fixed_on_the_phone_counts_without_reopening() {
-        let (mut b, mut m) = (Bridge::new(), Model::new());
-        b.start(0, &mut m);
-        give(&mut b, 0, &mut m, URL_KEY, Some(b"https://wrong.example"));
-        give(&mut b, 0, &mut m, PICK_KEYS[0], None);
-        let (id, _, _) = request(&mut b, 0, &mut m);
-        feed(&mut b, http(id, 404, b""), 0, &mut m);
-        assert_eq!(m.note, Some(note::NO_HA));
-        give(&mut b, REFRESH_MS, &mut m, URL_KEY, Some(b"https://ha.example.net"));
-        give(&mut b, REFRESH_MS, &mut m, PICK_KEYS[0], None);
-        let (_, method, p) = request(&mut b, REFRESH_MS, &mut m);
-        assert_eq!(method, rpc::method::HTTP_REQUEST);
-        assert_eq!(parts(&p).1, b"https://ha.example.net/api/template");
-    }
-
-    #[test]
-    fn a_silent_phone_cancels_the_tap() {
-        let (mut b, mut m) = labelled();
-        let (id, _, _) = request(&mut b, 0, &mut m);
-        feed(&mut b, http(id, 200, LABELLED), 0, &mut m);
-        let frame = m.toggle_frame(0, 1).unwrap();
-        assert!(b.command(frame, 100, &m));
-        request(&mut b, 100, &mut m);
-        assert!(b.poll(100 + rpc::RETRY_MS, &mut m).is_none(), "a service call gets the phone's 8 s");
-        assert!(b.poll(100 + COMMAND_WAIT_MS, &mut m).is_some());
-        assert!(m.pending.is_none() && m.error == Some(2) && m.note == Some(note::OFFLINE));
     }
 }

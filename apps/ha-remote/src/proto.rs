@@ -1,11 +1,6 @@
-//! Compact, bounded protocol shared with the Android companion.
-//!
-//! Frames are ASCII `H1`, a type byte and fixed binary fields. v3 carries ten slots, a
-//! control kind per slot (toggle or dimmer) and up to five favorites. Ten 15-byte names do
-//! not fit one 128-byte message, so configuration is split: `V`/`K` configure slots 5..10
-//! (config, sections), `J` their sections and `U` slots 0..5 plus the favorites; the phone
-//! sends V, J, K, U in that order and `U` commits the state to NAND. The legacy `C`/`G`
-//! frames from an older companion stay accepted, so an old phone still works.
+//! The controls and their states, and the frames the bridge feeds them (`H1`, a type byte, fixed fields): a state
+//! (`S`), an acknowledgement (`A`) or an error (`E`) from Home Assistant, and the tap (`T`) and level (`B`) frames a
+//! control makes. The frames are the app's own, inside the watch: nothing sends them over Bluetooth any more.
 
 pub const MAX_BUTTONS: usize = 10;
 pub const MAX_FAVORITES: usize = 5;
@@ -15,21 +10,14 @@ pub const SECTION_MAX: usize = 10;
 
 pub const KIND_TOGGLE: u8 = 0;
 pub const KIND_DIMMER: u8 = 1;
-pub const ICON_AUTO: u8 = 0;
+/// No icon picked (an empty slot, or a control saved before the phone picked icons): drawn as power, like `ICON_DEVICE`.
+pub const ICON_NONE: u8 = 0;
 pub const ICON_LIGHT_BULB: u8 = 1;
 pub const ICON_CEILING_LIGHT: u8 = 2;
 pub const ICON_FAN: u8 = 3;
 pub const ICON_DEVICE: u8 = 4;
 
-pub const CONFIG_A: u8 = b'U';
-pub const CONFIG_B: u8 = b'V';
-pub const SECTIONS_A: u8 = b'J';
-pub const SECTIONS_B: u8 = b'K';
-pub const ICONS: u8 = b'I';
-pub const CONFIG: u8 = b'C';
-pub const GROUPS: u8 = b'G';
 pub const STATE: u8 = b'S';
-pub const HEARTBEAT: u8 = b'P';
 pub const ACK: u8 = b'A';
 pub const ERROR: u8 = b'E';
 pub const TOGGLE: u8 = b'T';
@@ -66,7 +54,7 @@ impl Button {
         available: true,
         value: 0,
         kind: KIND_TOGGLE,
-        icon: ICON_AUTO,
+        icon: ICON_NONE,
         name: [0; NAME_MAX],
         len: 0,
         section: [0; SECTION_MAX],
@@ -88,11 +76,8 @@ impl Button {
 pub enum Effect {
     Ignored,
     Changed,
-    /// A half config or sections frame: redraw, mark linked, no NAND write yet.
-    Linked,
-    /// The commit frame: redraw and persist.
+    /// The controls themselves changed: redraw and persist.
     Configured,
-    Heartbeat,
     Ack(u8),
     Error(u8),
 }
@@ -143,190 +128,9 @@ impl Model {
         self.favorites.iter().any(|&f| f as usize == slot)
     }
 
-    fn parse_record(msg: &[u8], p: usize, three_byte: bool) -> Option<(usize, bool, u8, usize, [u8; NAME_MAX])> {
-        // three_byte: v3 records carry `enabled, kind, len`; legacy carries `enabled, len`.
-        let head = if three_byte { 3 } else { 2 };
-        if p + head > msg.len() { return None; }
-        let enabled = msg[p];
-        let (kind, len_at) = if three_byte { (msg[p + 1], p + 2) } else { (KIND_TOGGLE, p + 1) };
-        let len = msg[len_at] as usize;
-        if enabled > 1 || len > NAME_MAX { return None; }
-        if three_byte && kind != KIND_TOGGLE && kind != KIND_DIMMER { return None; }
-        let name_at = p + head;
-        if name_at + len > msg.len() { return None; }
-        if core::str::from_utf8(&msg[name_at..name_at + len]).is_err() { return None; }
-        let mut name = [0u8; NAME_MAX];
-        name[..len].copy_from_slice(&msg[name_at..name_at + len]);
-        Some((name_at + len, enabled == 1, kind, len, name))
-    }
-
-    fn config_half(&mut self, msg: &[u8], base: usize, with_favs: bool) -> Effect {
-        if base >= MAX_BUTTONS || msg[3] as usize > HALF { return Effect::Ignored; }
-        let n = msg[3] as usize;
-        let mut p = 4;
-        let mut parsed = [(false, KIND_TOGGLE, 0usize, [0u8; NAME_MAX]); HALF];
-        for slot in parsed.iter_mut().take(n) {
-            match Self::parse_record(msg, p, true) {
-                Some((next, enabled, kind, len, name)) => {
-                    p = next;
-                    *slot = (enabled, kind, len, name);
-                }
-                None => return Effect::Ignored,
-            }
-        }
-        let fav_len = if with_favs { MAX_FAVORITES } else { 0 };
-        if p + fav_len != msg.len() { return Effect::Ignored; }
-        let mut favs = self.favorites;
-        if with_favs {
-            favs = [NO_FAVORITE; MAX_FAVORITES];
-            for (f, &b) in favs.iter_mut().zip(&msg[p..p + MAX_FAVORITES]) {
-                if b != NO_FAVORITE && b as usize >= MAX_BUTTONS { return Effect::Ignored; }
-                *f = b;
-            }
-        }
-        for (i, &(enabled, kind, len, ref name)) in parsed.iter().enumerate().take(n) {
-            let b = &mut self.buttons[base + i];
-            b.enabled = enabled;
-            b.kind = kind;
-            b.icon = ICON_AUTO;
-            b.len = len as u8;
-            b.name = *name;
-        }
-        for i in n..HALF {
-            let b = &mut self.buttons[base + i];
-            b.enabled = false;
-            b.icon = ICON_AUTO;
-            b.len = 0;
-        }
-        if with_favs { self.favorites = favs; }
-        self.connected = true;
-        if with_favs { Effect::Configured } else { Effect::Linked }
-    }
-
-    fn sections_half(&mut self, msg: &[u8], base: usize) -> Effect {
-        if base >= MAX_BUTTONS || msg[3] as usize > HALF { return Effect::Ignored; }
-        let n = msg[3] as usize;
-        let mut p = 4;
-        let mut sections = [[0u8; SECTION_MAX]; HALF];
-        let mut lens = [0usize; HALF];
-        for i in 0..n {
-            if p >= msg.len() { return Effect::Ignored; }
-            let len = msg[p] as usize;
-            p += 1;
-            if len > SECTION_MAX || p + len > msg.len() { return Effect::Ignored; }
-            if core::str::from_utf8(&msg[p..p + len]).is_err() { return Effect::Ignored; }
-            sections[i][..len].copy_from_slice(&msg[p..p + len]);
-            lens[i] = len;
-            p += len;
-        }
-        if p != msg.len() { return Effect::Ignored; }
-        for i in 0..HALF {
-            let b = &mut self.buttons[base + i];
-            if i < n {
-                b.sec_len = lens[i] as u8;
-                b.section = sections[i];
-            } else {
-                b.sec_len = 0;
-            }
-        }
-        self.connected = true;
-        Effect::Linked
-    }
-
-    fn icons(&mut self, msg: &[u8]) -> Effect {
-        if msg.len() != 3 + MAX_BUTTONS || msg[3..].iter().any(|&icon| icon > ICON_DEVICE) {
-            return Effect::Ignored;
-        }
-        for (button, &icon) in self.buttons.iter_mut().zip(&msg[3..]) {
-            button.icon = icon;
-        }
-        self.connected = true;
-        Effect::Configured
-    }
-
-    fn legacy_config(&mut self, msg: &[u8]) -> Effect {
-        let n = msg[3] as usize;
-        if n > HALF { return Effect::Ignored; }
-        let mut p = 4;
-        let mut parsed = [(false, 0usize, [0u8; NAME_MAX]); HALF];
-        for slot in parsed.iter_mut().take(n) {
-            match Self::parse_record(msg, p, false) {
-                Some((next, enabled, _, len, name)) => { p = next; *slot = (enabled, len, name); }
-                None => return Effect::Ignored,
-            }
-        }
-        let mut favs = self.favorites;
-        if p == msg.len() {
-            // older phone, no favorite byte: keep what we have
-        } else if p + 1 == msg.len() {
-            let fav = msg[p];
-            if fav != NO_FAVORITE && fav as usize >= MAX_BUTTONS { return Effect::Ignored; }
-            favs = [NO_FAVORITE; MAX_FAVORITES];
-            favs[0] = fav;
-        } else {
-            return Effect::Ignored;
-        }
-        for (i, &(enabled, len, ref name)) in parsed.iter().enumerate().take(n) {
-            let b = &mut self.buttons[i];
-            b.enabled = enabled;
-            b.icon = ICON_AUTO;
-            b.len = len as u8;
-            b.name = *name;
-        }
-        for i in n..HALF {
-            self.buttons[i].enabled = false;
-            self.buttons[i].icon = ICON_AUTO;
-            self.buttons[i].len = 0;
-        }
-        self.favorites = favs;
-        self.connected = true;
-        Effect::Configured
-    }
-
-    fn legacy_groups(&mut self, msg: &[u8]) -> Effect {
-        if msg[3] as usize != HALF { return Effect::Ignored; }
-        let mut p = 4;
-        let mut sections = [[0u8; SECTION_MAX]; HALF];
-        let mut lens = [0usize; HALF];
-        for i in 0..HALF {
-            if p >= msg.len() { return Effect::Ignored; }
-            let len = msg[p] as usize;
-            p += 1;
-            if len > SECTION_MAX || p + len > msg.len() { return Effect::Ignored; }
-            if core::str::from_utf8(&msg[p..p + len]).is_err() { return Effect::Ignored; }
-            sections[i][..len].copy_from_slice(&msg[p..p + len]);
-            lens[i] = len;
-            p += len;
-        }
-        let mut favs = self.favorites;
-        if p + 1 == msg.len() {
-            let fav = msg[p];
-            if fav != NO_FAVORITE && fav as usize >= MAX_BUTTONS { return Effect::Ignored; }
-            favs = [NO_FAVORITE; MAX_FAVORITES];
-            favs[0] = fav;
-        } else if p != msg.len() {
-            return Effect::Ignored;
-        }
-        for i in 0..HALF {
-            self.buttons[i].sec_len = lens[i] as u8;
-            self.buttons[i].section = sections[i];
-        }
-        self.favorites = favs;
-        self.connected = true;
-        Effect::Configured
-    }
-
     pub fn apply(&mut self, msg: &[u8]) -> Effect {
         if msg.len() < 3 || &msg[..2] != b"H1" { return Effect::Ignored; }
         match msg[2] {
-            CONFIG_A if msg.len() >= 4 => self.config_half(msg, 0, true),
-            CONFIG_B if msg.len() >= 4 => self.config_half(msg, HALF, false),
-            SECTIONS_A if msg.len() >= 4 => self.sections_half(msg, 0),
-            SECTIONS_B if msg.len() >= 4 => self.sections_half(msg, HALF),
-            ICONS => self.icons(msg),
-            CONFIG if msg.len() >= 4 => self.legacy_config(msg),
-            GROUPS if msg.len() >= 4 => self.legacy_groups(msg),
-            HEARTBEAT if msg.len() == 3 => { self.connected = true; Effect::Heartbeat }
             STATE if matches!(msg.len(), 6 | 7 | 8) => {
                 let i = msg[3] as usize;
                 if i >= MAX_BUTTONS || msg[4] > 1 { return Effect::Ignored; }
@@ -541,7 +345,7 @@ impl Model {
                 }
                 migrated[new] = bytes[old];
                 migrated[new + 1] = bytes[old + 1];
-                migrated[new + 2] = ICON_AUTO;
+                migrated[new + 2] = ICON_NONE;
                 migrated[new + 3] = bytes[old + 2];
                 migrated[new + 4] = bytes[old + 3];
                 migrated[new + 5] = len as u8;
@@ -614,70 +418,32 @@ impl Model {
 mod tests {
     use super::*;
 
-    fn config_frame(t: u8, base: usize, specs: &[(&str, bool, u8)], favs: Option<&[u8]>) -> Vec<u8> {
-        let mut f = vec![b'H', b'1', t, specs.len() as u8];
-        for (name, enabled, kind) in specs {
-            let raw = name.as_bytes();
-            f.push(*enabled as u8);
-            f.push(*kind);
-            f.push(raw.len() as u8);
-            f.extend_from_slice(raw);
-        }
-        if let Some(favs) = favs { f.extend_from_slice(favs); }
-        let _ = base;
-        f
-    }
-
-    fn sections_frame(t: u8, sections: &[&str]) -> Vec<u8> {
-        let mut f = vec![b'H', b'1', t, sections.len() as u8];
-        for s in sections {
-            f.push(s.len() as u8);
-            f.extend_from_slice(s.as_bytes());
-        }
-        f
-    }
-
+    /// Ten slots as the bridge sets them from the phone's picks.
     fn ten_slots() -> Model {
         let mut m = Model::new();
-        let half_a = [("Lamp", true, KIND_DIMMER), ("Fan", true, KIND_TOGGLE), ("Desk", true, KIND_TOGGLE), ("Hall", false, KIND_TOGGLE), ("Plug", true, KIND_TOGGLE)];
-        let half_b = [("Strip", true, KIND_DIMMER), ("Porch", false, KIND_TOGGLE), ("Bed", true, KIND_DIMMER), ("TV", true, KIND_TOGGLE), ("Heater", true, KIND_TOGGLE)];
-        let favs = [0u8, 5, 7, 9, NO_FAVORITE];
-        assert_eq!(m.apply(&config_frame(CONFIG_B, HALF, &half_b, None)), Effect::Linked);
-        assert_eq!(m.apply(&sections_frame(SECTIONS_A, &["Room", "Room", "", "", ""])), Effect::Linked);
-        assert_eq!(m.apply(&sections_frame(SECTIONS_B, &["", "", "Room", "", ""])), Effect::Linked);
-        assert_eq!(m.apply(&config_frame(CONFIG_A, 0, &half_a, Some(&favs))), Effect::Configured);
+        let specs = [("Lamp", true, KIND_DIMMER, "Room"), ("Fan", true, KIND_TOGGLE, "Room"), ("Desk", true, KIND_TOGGLE, ""),
+            ("Hall", false, KIND_TOGGLE, ""), ("Plug", true, KIND_TOGGLE, ""), ("Strip", true, KIND_DIMMER, ""),
+            ("Porch", false, KIND_TOGGLE, ""), ("Bed", true, KIND_DIMMER, "Room"), ("TV", true, KIND_TOGGLE, ""),
+            ("Heater", true, KIND_TOGGLE, "")];
+        for (b, (name, enabled, kind, section)) in m.buttons.iter_mut().zip(specs) {
+            b.enabled = enabled;
+            b.kind = kind;
+            b.name[..name.len()].copy_from_slice(name.as_bytes());
+            b.len = name.len() as u8;
+            b.section[..section.len()].copy_from_slice(section.as_bytes());
+            b.sec_len = section.len() as u8;
+        }
+        m.favorites = [0, 5, 7, 9, NO_FAVORITE];
+        m.connected = true;
         m
     }
 
     #[test]
-    fn ten_slots_kinds_sections_and_favorites() {
+    fn favorites_and_the_primary_control() {
         let m = ten_slots();
-        assert_eq!(m.buttons[0].label(), "Lamp");
-        assert!(m.buttons[0].is_dimmer());
-        assert_eq!(m.buttons[5].label(), "Strip");
-        assert!(m.buttons[5].is_dimmer());
-        assert!(!m.buttons[1].is_dimmer());
-        assert!(!m.buttons[6].enabled);
-        assert_eq!(m.buttons[0].section_label(), "Room");
-        assert_eq!(m.buttons[7].section_label(), "Room");
-        assert_eq!(m.favorites, [0, 5, 7, 9, NO_FAVORITE]);
-        assert!(m.is_favorite(9));
-        assert!(!m.is_favorite(1));
+        assert!(m.is_favorite(9) && !m.is_favorite(1));
         assert_eq!(m.primary(), Some(0));
-    }
-
-    #[test]
-    fn legacy_five_slot_companion_still_configures() {
-        let mut m = Model::new();
-        assert_eq!(m.apply(b"H1C\x02\x01\x04Desk\x01\x05Hall1"), Effect::Configured);
-        assert_eq!(m.apply(b"H1G\x05\x04Room\x00\x00\x00\x00\x00"), Effect::Configured);
-        assert!(m.buttons[0].enabled);
-        assert_eq!(m.buttons[0].label(), "Desk");
-        assert_eq!(m.buttons[0].section_label(), "Room");
-        assert!(!m.buttons[0].is_dimmer());
-        assert_eq!(m.favorites[0], 0);
-        for i in HALF..MAX_BUTTONS { assert!(!m.buttons[i].enabled); }
-        assert_eq!(m.apply(b"H1C\x06"), Effect::Ignored);
+        assert_eq!(m.buttons[7].section_label(), "Room");
     }
 
     #[test]
@@ -748,8 +514,11 @@ mod tests {
         assert_eq!(m.error, None);
         assert!(m.toggle_frame(0, 1).is_none());
         assert!(m.brightness_frame(0, 10, 1).is_none());
-        assert_eq!(m.apply(b"H1P"), Effect::Heartbeat);
-        assert!(m.connected);
+        // the old companion's frames mean nothing now
+        for old in [&b"H1P"[..], b"H1C\x01\x01\x01X", b"H1G\x01\x01X", b"H1U\x00", b"H1I\x00"] {
+            assert_eq!(m.apply(old), Effect::Ignored);
+        }
+        assert!(!m.connected);
     }
 
     #[test]
@@ -770,17 +539,11 @@ mod tests {
     }
 
     #[test]
-    fn malformed_v3_frames_are_ignored_without_mutation() {
+    fn malformed_states_are_ignored_without_mutation() {
         let mut m = ten_slots();
-        let before = m.buttons[0].label().to_string();
-        assert_eq!(m.apply(&config_frame(CONFIG_A, 0, &[("X", true, KIND_DIMMER)], Some(&[0, 1, 2, 3, 10]))), Effect::Ignored); // favorite 10 is not a slot
-        let mut bad_kind = config_frame(CONFIG_A, 0, &[("X", true, 9)], Some(&[0, 1, 2, 3, 4]));
-        bad_kind[3] = 1;
-        assert_eq!(m.apply(&bad_kind), Effect::Ignored);
-        assert_eq!(m.apply(&sections_frame(SECTIONS_A, &["Room", "Room", "", "", "", "Extra"])), Effect::Ignored);
         assert_eq!(m.apply(b"H1S\x0A\x01\x32\x00"), Effect::Ignored); // slot 10
         assert_eq!(m.apply(b"H1S\x00\x01\x65\x00"), Effect::Ignored); // 101 percent
-        assert_eq!(m.buttons[0].label(), before);
+        assert!(!m.buttons[0].on);
     }
 
     #[test]
