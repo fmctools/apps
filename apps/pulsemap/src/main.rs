@@ -20,7 +20,7 @@ mod device {
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
 
-    // Model (~8.5 KiB) and row strip (11.2 KiB): MUST stay off the 8 KiB watch stack!
+    // Model (~8.5 KiB) and 8-row strip (7.5 KiB): MUST stay off the 8 KiB watch stack!
     // Compositing into STRIP in SRAM and blitting with api.pixels() prevents live-framebuffer blanking/flicker.
     static mut MODEL: Model = Model::new();
     static mut BUF: [u8; MSG_MAX] = [0u8; MSG_MAX];

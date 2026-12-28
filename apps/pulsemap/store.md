@@ -1,4 +1,12 @@
-A Samsung Galaxy Watch–inspired live street-map navigation view powered by the Vela `n1` BLE protocol (compatible with `v-maps` `N`/`G`/`O` nearby streets and `n1H`/`n1W` Home/Work shortcuts): anti-aliased rounded curves and baked Liberation Sans typography, dark AMOLED cased streets, 512-point glowing route polyline with destination pin, outer route-progress ring, true heading-up or north-up rotation with orbiting north marker, 3D two-tone chevron puck, crown zoom, floating color-coded next-turn pill with SDF vector icons, speed limit badge, auto-sized scale bar, and centered ETA pill.
+A Samsung Galaxy Watch (Wear OS Google Maps)–inspired live street-map navigation view powered by the Vela `n1` BLE protocol (compatible with `v-maps` `N`/`G`/`O` nearby streets and `n1H`/`n1W` Home/Work shortcuts):
+
+- Full-bleed curved top maneuver header (Google Maps green, amber under 100 m, red off-route) with crisp SDF vector turn icons, road name, and optional attached **Then** next-turn badge
+- Flicker-free 8-row SRAM strip compositing (`Api::pixels`) with crown coalescing and 50 ms frame pacing
+- Dark-mode matte slate streets with sealed Bézier bends, vivid blue 512-point route polyline, and red teardrop destination pin
+- Crisp white circular navigation puck with solid blue directional arrow and soft curved heading beam
+- Right-edge circular compass FAB (rotating red/white needle), left speed limit sign, and compact scale bracket
+- Curved dark bottom ETA sheet with top route-progress bar, grab handle, mint-green ETA, remaining distance, and orientation status
+- Clean dark Home / Work launcher screen and arrived screen
 
 ## Requirements
 

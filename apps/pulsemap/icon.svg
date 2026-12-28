@@ -1,76 +1,75 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
   <defs>
-    <radialGradient id="bg" cx="50%" cy="38%" r="70%">
-      <stop offset="0%" stop-color="#17243D"/>
-      <stop offset="65%" stop-color="#0C1424"/>
-      <stop offset="100%" stop-color="#070B14"/>
+    <radialGradient id="mapBg" cx="46%" cy="40%" r="68%">
+      <stop offset="0%" stop-color="#263140"/>
+      <stop offset="70%" stop-color="#1A222D"/>
+      <stop offset="100%" stop-color="#121821"/>
     </radialGradient>
     <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.45"/>
-      <stop offset="50%" stop-color="#1E3A5F" stop-opacity="0.25"/>
-      <stop offset="100%" stop-color="#10B981" stop-opacity="0.45"/>
+      <stop offset="0%" stop-color="#60A5FA" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#334155" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#34D399" stop-opacity="0.5"/>
     </linearGradient>
-    <linearGradient id="route" x1="18" y1="74" x2="72" y2="20" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10B981"/>
-      <stop offset="48%" stop-color="#22D3EE"/>
-      <stop offset="100%" stop-color="#3B82F6"/>
+    <linearGradient id="routeBlue" x1="24" y1="70" x2="66" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34A853"/>
+      <stop offset="35%" stop-color="#4285F4"/>
+      <stop offset="100%" stop-color="#5EA2FF"/>
     </linearGradient>
-    <linearGradient id="glow" x1="18" y1="74" x2="72" y2="20" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10B981" stop-opacity="0.32"/>
-      <stop offset="50%" stop-color="#38BDF8" stop-opacity="0.38"/>
-      <stop offset="100%" stop-color="#3B82F6" stop-opacity="0.35"/>
+    <linearGradient id="pinRed" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF5B4D"/>
+      <stop offset="100%" stop-color="#D93025"/>
     </linearGradient>
-    <linearGradient id="arrowL" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#7DD3FC"/>
-      <stop offset="100%" stop-color="#38BDF8"/>
-    </linearGradient>
-    <linearGradient id="arrowR" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#3B82F6"/>
-      <stop offset="100%" stop-color="#1D4ED8"/>
-    </linearGradient>
-    <clipPath id="badge">
-      <rect width="96" height="96" rx="26"/>
+    <clipPath id="circleClip">
+      <circle cx="48" cy="48" r="46"/>
     </clipPath>
   </defs>
 
-  <g clip-path="url(#badge)">
-    <!-- Deep AMOLED midnight map base -->
-    <rect width="96" height="96" fill="url(#bg)"/>
+  <g clip-path="url(#circleClip)">
+    <!-- Circular dark map canvas -->
+    <rect width="96" height="96" fill="url(#mapBg)"/>
 
-    <!-- Subtle curved map streets for depth -->
-    <path d="M-8 34 Q 32 42 54 20 T 104 16" fill="none" stroke="#1E2E4A" stroke-width="4.5" stroke-linecap="round"/>
-    <path d="M-6 62 Q 26 52 52 66 T 104 54" fill="none" stroke="#1A2842" stroke-width="4" stroke-linecap="round"/>
-    <path d="M22 -6 Q 30 34 20 58 T 36 104" fill="none" stroke="#1A2842" stroke-width="4" stroke-linecap="round"/>
-    <path d="M68 -6 Q 58 28 74 58 T 66 104" fill="none" stroke="#1E2E4A" stroke-width="4.5" stroke-linecap="round"/>
+    <!-- Stylized dark-mode park block (top-left) -->
+    <path d="M-2 -2 L42 -2 L32 34 L-2 26 Z" fill="#173528"/>
+    <!-- Stylized dark-mode water curve (bottom-right) -->
+    <path d="M62 98 C66 72, 82 64, 98 62 L98 98 Z" fill="#162D48"/>
 
-    <!-- Subtle radar range ring -->
-    <circle cx="48" cy="48" r="35" fill="none" stroke="#223554" stroke-width="1.2" opacity="0.65"/>
+    <!-- Clean dark-mode street grid -->
+    <path d="M-4 32 L100 54" fill="none" stroke="#11161D" stroke-width="7.5"/>
+    <path d="M-4 32 L100 54" fill="none" stroke="#364457" stroke-width="4.5"/>
 
-    <!-- Glowing soft route casing -->
-    <path d="M22 72 C 22 50, 48 56, 48 44" fill="none" stroke="url(#glow)" stroke-width="13" stroke-linecap="round"/>
-    <!-- Dark contrast bed under route -->
-    <path d="M22 72 C 22 50, 48 56, 48 44" fill="none" stroke="#081529" stroke-width="9" stroke-linecap="round"/>
-    <!-- Crisp bright curved route ribbon -->
-    <path d="M22 72 C 22 50, 48 56, 48 44" fill="none" stroke="url(#route)" stroke-width="5.5" stroke-linecap="round"/>
+    <path d="M36 -4 L18 100" fill="none" stroke="#11161D" stroke-width="7"/>
+    <path d="M36 -4 L18 100" fill="none" stroke="#364457" stroke-width="4"/>
 
-    <!-- Origin pulse dot (emerald green) -->
-    <circle cx="22" cy="72" r="8.5" fill="#10B981" opacity="0.25"/>
-    <circle cx="22" cy="72" r="5" fill="#22C55E" stroke="#F8FAFC" stroke-width="2"/>
+    <path d="M-4 66 L100 28" fill="none" stroke="#11161D" stroke-width="7.5"/>
+    <path d="M-4 66 L100 28" fill="none" stroke="#3F4F65" stroke-width="4.5"/>
 
-    <!-- Destination hint arc at top right -->
-    <path d="M51 43 C 57 35, 64 28, 70 22" fill="none" stroke="#38BDF8" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="3.5 5.5" opacity="0.9"/>
-    <circle cx="72" cy="20" r="7.5" fill="#F43F5E" opacity="0.22"/>
-    <circle cx="72" cy="20" r="4.2" fill="#F43F5E" stroke="#F8FAFC" stroke-width="1.9"/>
+    <path d="M68 -4 L76 100" fill="none" stroke="#11161D" stroke-width="6"/>
+    <path d="M68 -4 L76 100" fill="none" stroke="#313E50" stroke-width="3.5"/>
 
-    <!-- Sleek floating 3D two-tone navigation chevron (white border) -->
-    <g transform="translate(46 48) rotate(42)">
-      <circle cx="0" cy="2" r="16" fill="#0EA5E9" opacity="0.22"/>
-      <path d="M0 -15 L12.5 11 L0 5 L-12.5 11 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="3.2" stroke-linejoin="round"/>
-      <path d="M0 -13 L0 3.5 L-10 9 Z" fill="url(#arrowL)"/>
-      <path d="M0 -13 L10 9 L0 3.5 Z" fill="url(#arrowR)"/>
+    <!-- Active route casing + blue ribbon -->
+    <path d="M25 70 C 30 55, 38 52, 47 47 C 56 42, 62 36, 65 30" fill="none" stroke="#174EA6" stroke-width="10" stroke-linecap="round"/>
+    <path d="M25 70 C 30 55, 38 52, 47 47 C 56 42, 62 36, 65 30" fill="none" stroke="url(#routeBlue)" stroke-width="6" stroke-linecap="round"/>
+
+    <!-- Start dot -->
+    <circle cx="25" cy="70" r="4.6" fill="#34A853" stroke="#FFFFFF" stroke-width="2"/>
+
+    <!-- Red teardrop destination pin -->
+    <g transform="translate(65 25) scale(0.92)">
+      <path d="M0 11 C-3 6, -8.5 1, -8.5 -3.5 A8.5 8.5 0 1 1 8.5 -3.5 C8.5 1, 3 6, 0 11 Z" fill="url(#pinRed)" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="0" cy="-3.5" r="3.2" fill="#7A1C16"/>
+    </g>
+
+    <!-- Classic Wear OS circular white puck + bold blue arrowhead -->
+    <g transform="translate(46 49)">
+      <circle cx="0" cy="0" r="16" fill="#1A73E8" opacity="0.22"/>
+      <circle cx="0" cy="1" r="12.6" fill="#0B1220" opacity="0.45"/>
+      <circle cx="0" cy="0" r="12" fill="#FFFFFF"/>
+      <g transform="rotate(52)">
+        <path d="M0 -7.6 L6.2 6 L0 2.9 L-6.2 6 Z" fill="#1A73E8"/>
+      </g>
     </g>
   </g>
 
-  <!-- Crisp outer glass edge -->
-  <rect x="0.75" y="0.75" width="94.5" height="94.5" rx="25.25" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
+  <!-- Crisp circular outer rim -->
+  <circle cx="48" cy="48" r="45.25" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
 </svg>
