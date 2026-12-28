@@ -11,4 +11,5 @@ A Samsung Galaxy Watch (Wear OS Google Maps)–inspired live street-map navigati
 ## Requirements
 
 - The patched firmware and App Loader from [FMC Firmware](/firmware) (note: Watch 3 Pro builds are currently emulator-only).
-- **Vela for Android** with the CMF Watch link enabled (OpenStreetMap-based navigation sending `n1` packets over BLE).
+- **Vela for Android** — specifically [Abdalrahman's V-Maps Android build](https://github.com/abdalrahmanmamdouh2004-svg/V-Maps/releases/tag/V-Maps) (uses `N`/`G`/`O` nearby streets and `n1H`/`n1W` Home/Work shortcuts), on the phone paired with the watch in Nothing X. In Vela: **Settings > Nav device > CMF watch test**, pick the watch, and turn on **Show navigation on the watch**.
+- *Note:* `arunk140`'s Vela `watch-v1.4.0` build uses a different nearby-streets/shortcut format (`G`/`H`/`J` and `n1A`) and is not currently supported for street context or shortcuts.
