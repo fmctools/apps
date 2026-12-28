@@ -1,0 +1,12 @@
+[package]
+name = "time-of-day"
+description = "Times of day written the way the watch is set, 12 or 24 hours (`Api::hour_format`): no_std, no allocation"
+edition = "2024"
+license = "MIT"
+version = "0.1.0"
+
+[lib]
+bench = false
+
+[dependencies]
+cmf-wp2-app = { path = "../../.sdk/wp2-apps/sdk/cmf-wp2-app" }

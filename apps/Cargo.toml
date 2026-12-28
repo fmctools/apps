@@ -17,6 +17,7 @@ wp2-core = { path = "../.sdk/wp2-apps/fw/wp2-core" }
 # shared by the apps here (../crates)
 companion-rpc = { path = "../crates/companion-rpc" }
 face-kit = { path = "../crates/face-kit" }
+time-of-day = { path = "../crates/time-of-day" }
 # the native components (docs/components.md)
 cmf-look = { path = "../crates/cmf-look" }
 
