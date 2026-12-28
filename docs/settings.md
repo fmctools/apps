@@ -60,7 +60,7 @@ or when what's stored isn't one of the choices.
 | Component | Markup | Stored as |
 |---|---|---|
 | Text | `<fmc-field label="Title" name="title" bytes="24">` | the text, trimmed |
-| Address | `<fmc-field label="Address" type="url" name="url">` | an `https://` address without `#…`; user names and passwords are refused, and so are hosts FMC Companion can't keep a token for yet: an IPv6 address, a name with `_` |
+| Address | `<fmc-field label="Address" type="url" name="url">` | an `https://` address without `#…`; user names and passwords are refused. An IPv6 address or a name with `_` needs a companion with `fmc.phoneOnly`; on an older one the page says to update |
 | Secret | `<fmc-field label="Token" type="password" header="Authorization" prefix="Bearer " for="url">` | nothing: it goes to `fmc.setHeader`. **It has no `name`** |
 | Number | `<fmc-field label="Goal" type="number" name="goal" min="1" max="99" value="8" inputmode="numeric">` | `8` |
 | Time | `<fmc-field label="Remind me at" type="time" name="at" value="09:00">` | `09:00`, always 24-hour |
@@ -77,6 +77,10 @@ or when what's stored isn't one of the choices.
 - Any other attribute goes to the native field inside: `required`, `min`, `max`, `step`, `pattern`, `placeholder`. For `pattern`, put the sentence to show in
   `title`.
 - An empty field deletes its key.
+- A `name` that starts with `_` is for this phone only: it never goes to the watch, whose requests name it as
+  `$_name$` and get it filled in on the phone ([companion.md](companion.md), "Phone-only values"). The kit's line
+  about Bluetooth then says some settings stay on the phone, and Save refuses such a field on a companion without
+  `fmc.phoneOnly`, which would hand it to the watch.
 - Secret: `for` names the address field its host comes from; for a fixed server use `host="api.example.com"`.
   A typed `Bearer ` isn't doubled. An empty field keeps the saved secret, and says "Saved".
 - The address and its secret are one save. The secret is set first; if a value then can't be stored, the values already

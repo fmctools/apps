@@ -539,6 +539,27 @@ fn http() {
     }
 }
 
+/// Phone-only values: what a watch app sends with `$_key$` and `#keep=` (the companion fills and cuts it) builds to
+/// the same bytes here.
+#[test]
+fn phone_only_requests() {
+    for r in vectors().get("phone_only").get("requests").arr() {
+        if r.get("bad").truthy() {
+            continue;
+        }
+        let m = hexes(r.get("messages")).remove(0);
+        let built = if m[4] == 0x40 {
+            http_get(m[3], core::str::from_utf8(&m[5..]).unwrap()).unwrap().to_vec()
+        } else {
+            let (method, len) = (m[7], m[8] as usize);
+            let (url, body) = (core::str::from_utf8(&m[9..9 + len]).unwrap(), &m[9 + len..]);
+            let mut out = [0u8; JOINED_MAX];
+            joined(http_request(m[3], method, url, body, &mut out).unwrap()).concat()
+        };
+        assert_eq!(built, m, "{}", r.get("note").str());
+    }
+}
+
 #[test]
 fn notifications() {
     for r in vectors().get("notifications").arr() {

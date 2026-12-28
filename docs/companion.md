@@ -101,15 +101,25 @@ The page reaches the phone only through `fmc`. Every call returns a Promise:
 | `fmc.set(key, value)` | saves it; `""` deletes the key. A key is 1-16 of `A-Za-z0-9._-`, a value 1-512 bytes of UTF-8, no control characters but `\n` (a list, one item a line) |
 | `fmc.setHeader(host, name, value)` | a header for the app's requests to that host; `""` removes it. The host has no scheme, port or path |
 | `fmc.headers(host)` | the names of the headers set for that host. Nothing reads a value back |
-| `fmc.request(method, url, body)` | asks an allowed host, with its headers: `{status, body}`, at most 256 KiB |
+| `fmc.request(method, url, body)` | asks an allowed host, with its headers: `{status, body}`, at most 256 KiB. With `fmc.phoneOnly`, a URL ending in `#keep=a,b.c` gets only those fields of each JSON object, flat (below), so a long list fits |
 | `fmc.login(host, {authorize, token, client, scope})` | opens the host's sign-in and keeps the token as its `Authorization` header |
 | `fmc.logout(host)` | forgets that sign-in |
+| `fmc.phoneOnly` | `true` on a companion that keeps phone-only values (below); not a call |
 
 A refused call throws an Error whose message is `invalid`, `token` (a token given to `set`), `full`,
 `denied` (the user said no) or `failed` (no answer). Turn it into a sentence that says what to do; the kit does.
 
 - **A secret goes to `setHeader`, never to `set`.** Everything in the store goes to the watch over Bluetooth, and anyone
   nearby can read it there. Say so on the page. A header stays on the phone, in the Keychain or SecureStore.
+- **Phone-only values.** A key that starts with `_` (`_url`, `_e1`) is for this phone only: the page reads and writes
+  it, the watch can't read it, and a request the watch makes names it as `$_key$`, which the phone fills in. `$_url$`
+  at the start of a request's URL is the whole address, so the watch never learns the host either. A reply never
+  brings a filled value back, and a URL that ends in `#keep=state,attributes.brightness` is answered with only those
+  fields of the JSON, as `{"state":"on","attributes.brightness":128}`, so the rest of the reply stays on the phone
+  too (`#keep=` with nothing after it: no body). This needs a companion with `fmc.phoneOnly`; on an older one the
+  watch app's requests answer `BAD_REQUEST`, and the kit refuses to save a phone-only field. `companion-rpc`'s
+  `url_ok` takes such a URL. FMC Companion's miniapp-rpc.md, "Phone-only values" (nightly companion, not yet in a
+  release); `apps/ha-remote` keeps its address and entity ids this way.
 - **The user still has to allow the host.** After `setHeader` it's on the app's page with a switch; tell them to go back
   and turn it on.
 - **Check what the watch checks.** Take the limits from the app's own parser, and say what's wrong before saving. The

@@ -46,12 +46,13 @@ window.settings = (() => {
     let u
     try { u = new URL(f.value.trim()) } catch { fail("This isn't an address. It starts with https://", f) }
     if (u.protocol != "https:") fail("The address must start with https://", f)
-    // FMC Companion keeps a token for a host of a-z 0-9 . - only, as DNS does
-    if (u.hostname.startsWith("[")) fail("FMC Companion can't use an IPv6 address yet. Use the host's name or its IPv4 address.", f)
-    if (u.hostname.includes("_")) fail("FMC Companion can't use a host name with _ in it yet. Use another name for the host, or its IP address.", f)
-    if (u.hostname.length > 253 || !u.hostname.split(".").every(l => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(l)))
+    // an IPv6 address or a name with _ (some local names): only a companion with phone-only values keeps a token for one
+    const ipv6 = u.hostname.startsWith("[")
+    if (ipv6 && !fmc.phoneOnly) fail("Update FMC Companion to use an IPv6 address, or use the host's name or its IPv4 address.", f)
+    if (u.hostname.includes("_") && !fmc.phoneOnly) fail("Update FMC Companion to use a host name with _ in it, or use the host's IP address.", f)
+    if (!ipv6 && (u.hostname.length > 253 || !u.hostname.split(".").every(l => /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/.test(l))))
       fail("The address needs a host name, such as example.net.", f)
-    if (u.username || u.password) fail("Take the user name and password out of the address: it goes over Bluetooth.", f)
+    if (u.username || u.password) fail("Take the user name and password out of the address.", f)
     u.hash = ""
     return u.href
   }
@@ -112,6 +113,9 @@ window.settings = (() => {
   }
 
   const save = async () => {
+    // a key that starts with _ stays on this phone: an older companion would hand it to the watch
+    const phoneOnly = [...stored()].find(([key, fs]) => key.startsWith("_") && fs[0].value.trim())
+    if (phoneOnly && !fmc.phoneOnly) fail("Update FMC Companion first: this version would send settings meant for this phone to the watch.", phoneOnly[1][0])
     const values = [...stored()].map(([key, fs]) => {
       let v = read(fs)
       try { v = check[key]?.(v) ?? v } catch (e) { fail(e.message, fs[0]) }
@@ -269,7 +273,9 @@ window.settings = (() => {
     document.addEventListener("change", e => /checkbox|radio|color/.test(e.target.type) && feel("tick"))
     document.addEventListener("input", e => e.target.ariaInvalid && clear(e.target))
     // only where something can be typed that isn't for everyone
-    const text = secrets().length ? "The token stays here. The rest goes over Bluetooth."
+    // a field whose key starts with _ stays on the phone too (save, above)
+    const text = document.querySelector(NAMED.replace("[name]", "[name^=_]")) ? "Some of this stays on this phone. The rest goes over Bluetooth."
+      : secrets().length ? "The token stays here. The rest goes over Bluetooth."
       : document.querySelector("input:not([type]), [type=text], [type=url], textarea") && "Goes over Bluetooth, where others could read it."
     if (text) (button?.closest("details") ?? form()).append(Object.assign(document.createElement("p"), { textContent: text }))
     if (/^#[0-9a-f]{6}$/i.test(form().dataset.accent)) paint(form().dataset.accent)
