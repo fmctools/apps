@@ -111,6 +111,11 @@ watch's 12 or 24-hour setting, `None` on an older loader. SDK `docs/abi-1.4.md`,
 Motion: `Api::accelerometer(true)` on both watches, `Api::gyroscope(true)` on the Watch 3 Pro only, then `MOTION`
 events and `Api::motion()` (SDK `docs/abi-1.4.md`, "Motion"; the loader with motion, not yet in the simulator).
 
+Times of day: the watch has its own 12 or 24 hour setting (Nothing X syncs it from the phone), read with
+`Api::hour_format()` (SDK `docs/hour-format.md`) when the app opens and on `RESUME`. `crates/time-of-day` formats with
+it ("09:05" or "9:05 AM"; `hour` gives "9 AM" for a narrow label); `None` from an older loader keeps the app's own
+format. Don't add an app setting or a phone key for it.
+
 Watch faces: `crates/face-kit` composes a dial row by row (shapes, big digits, curved labels, the digit roll of figOS), each
 pixel written once, so a full redraw doesn't flicker. Its `bake-type` turns an open font into the app's digits and labels.
 Small text and icons: bake a `Strike` per size and draw it with `Row::text` (`apps/card/bake`); `Labels` are scaled and turned, for
