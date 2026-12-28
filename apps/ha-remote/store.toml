@@ -4,3 +4,5 @@ version = "0.5.1"
 author = "CMF Tech Community"
 screenshots = ["shots/watch.jpg"]
 
+# companion: left out until an FMC Companion for Android release has phone-only values; then its version here
+# and in store.md, "Requirements" (README.md, "store.toml"). iOS has no release number: the page checks fmc.phoneOnly.
