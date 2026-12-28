@@ -444,22 +444,34 @@
     store().then(() => settings.say("Saved."), e => settings.run(() => { throw e }))
   })
 
-  // Everything in the home the watch can show, read from Home Assistant once a visit.
+  // Everything in the home the watch can show, read from Home Assistant once a visit. Home Assistant renders a short
+  // list (id, name, color modes, fan step, the size of the entity's answer): a home's whole /api/states passes the
+  // 256 KB FMC Companion gives a settings page (417 KB in one real home of 854 entities, 60 KB as this list). The
+  // size counts the attributes as text, plus the state, the id and 260 bytes for the rest of the answer.
+  const PICKER = `{%- set ns = namespace(rows=[]) -%}
+{%- for s in states if s.domain in ${JSON.stringify(Object.keys(GROUPS))} -%}
+{%- set ns.rows = ns.rows + [{'i': s.entity_id, 'n': s.attributes.friendly_name | default(s.entity_id),
+  'm': s.attributes.supported_color_modes | default([]), 'p': s.attributes.percentage_step | default(0),
+  'z': (s.attributes | string | length) + (s.state | length) + (s.entity_id | length) + 260}] -%}
+{%- endfor -%}
+{{ ns.rows | tojson }}`
   const fetchStates = async () => {
     if (states) return states
     const base = addressField().value.replace(/\/*$/, "")
     if (!base) throw new Error("Save the address and the token first.")
-    const answer = await fmc.request("GET", base + "/api/states")
+    const answer = await fmc.request("POST", base + "/api/template", JSON.stringify({ template: PICKER })).catch(e => {
+      throw new Error(e.message == "denied" ? "Allow requests to your Home Assistant on the app's page."
+        : "Home Assistant's list of devices didn't arrive. Check the address and try again.")
+    })
     if (answer.status === 401) throw new Error("Home Assistant refused the token. Make a new one and save it.")
     if (answer.status !== 200) throw new Error("The list of devices came back with HTTP " + answer.status + ".")
     let all
     try { all = JSON.parse(answer.body) } catch { throw new Error("That address didn't answer like Home Assistant.") }
-    const known = all.filter(item => ID.test(item.entity_id) && GROUPS[domainOf(item.entity_id)])
-    states = known.map(item => {
-      const attributes = item.attributes ?? {}
-      return { id: item.entity_id, domain: domainOf(item.entity_id), name: attributes.friendly_name || item.entity_id,
-        size: bytes(JSON.stringify(item)), attributes }
-    })
+    if (!Array.isArray(all)) throw new Error("That address didn't answer like Home Assistant.")
+    states = all.filter(row => ID.test(row.i) && GROUPS[domainOf(row.i)]).map(row => ({
+      id: row.i, domain: domainOf(row.i), name: row.n || row.i, size: row.z,
+      attributes: { supported_color_modes: row.m, percentage_step: row.p } }))
+    if (!states.length) throw new Error("Home Assistant has no lights, switches, scenes or sensors for the watch.")
     states.sort((first, second) => first.name.localeCompare(second.name))
     return states
   }
