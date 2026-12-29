@@ -1,9 +1,10 @@
-"""Renders Liberation Sans (SIL OFL 1.1) into compact 4-bit antialiased glyph tables in ../src/fonts.rs.
+"""Renders Liberation Sans (SIL OFL 1.1, fonts/OFL.txt) into antialiased glyph tables in ../src/fonts.rs.
 
     python3 fonts/mkfont.py [/usr/share/fonts/truetype/liberation]
 
 The output is committed, so a build needs neither Python nor the font files.
-Liberation Sans is under the SIL Open Font License 1.1 (fonts/OFL.txt).
+Large sizes use 4-bit RLE runs (coverage << 4 | length - 1, never crossing a row) for smaller size and faster drawing;
+small text stays 4-bit packed, two pixels per byte.
 """
 import sys
 from pathlib import Path
@@ -13,13 +14,14 @@ SRC = Path(sys.argv[1] if len(sys.argv) > 1 else "/usr/share/fonts/truetype/libe
 OUT = Path(__file__).resolve().parent.parent / "src" / "fonts.rs"
 ASCII = "".join(chr(c) for c in range(32, 127))
 
-# Keep character sets compact so the watch image (icon + code + MODEL + fonts) stays well under 128 KiB.
+RLE = {"XL", "L"}
+
+# Keep character sets compact so the watch image stays comfortably under 128 KiB.
 # (Rust name, file, px, characters)
 FONTS = [
-    ("L", "LiberationSans-Bold.ttf", 46, "0123456789. minhoOfrtueAvdPlsMap"),
-    ("MB", "LiberationSans-Bold.ttf", 28, "0123456789. kmftihHWomearnglVTD·"),
+    ("XL", "LiberationSans-Bold.ttf", 74, "0123456789. "),
+    ("L", "LiberationSans-Bold.ttf", 34, "0123456789. kmftihnogOfrtueAvdPlsMapHWTVD·"),
     ("M", "LiberationSans-Regular.ttf", 23, ASCII + "…·°"),
-    ("S", "LiberationSans-Bold.ttf", 21, "0123456789 m"),
 ]
 
 
@@ -33,7 +35,22 @@ def dedupe(s):
     return "".join(out)
 
 
-def glyphs(file, px, chars):
+def encode_rle(px4, w, h):
+    out = bytearray()
+    for row in range(h):
+        base = row * w
+        col = 0
+        while col < w:
+            a = px4[base + col]
+            n = 1
+            while col + n < w and n < 16 and px4[base + n + col] == a:
+                n += 1
+            out.append((a << 4) | (n - 1))
+            col += n
+    return out
+
+
+def glyphs(file, px, chars, use_rle):
     chars = dedupe(chars)
     font = ImageFont.truetype(str(SRC / file), px)
     ascent, descent = font.getmetrics()
@@ -50,10 +67,20 @@ def glyphs(file, px, chars):
             x0, y0 = box[0] - px, box[1] - px * 2
             w, h = box[2] - box[0], box[3] - box[1]
             cropped = q.crop(box)
-            px4 = [v // 17 for v in (cropped.get_flattened_data() if hasattr(cropped, "get_flattened_data") else cropped.getdata())]
-            if len(px4) % 2:
-                px4.append(0)
-            data += bytes((px4[i] << 4) | px4[i + 1] for i in range(0, len(px4), 2))
+            px4 = [
+                v // 17
+                for v in (
+                    cropped.get_flattened_data()
+                    if hasattr(cropped, "get_flattened_data")
+                    else cropped.getdata()
+                )
+            ]
+            if use_rle:
+                data += encode_rle(px4, w, h)
+            else:
+                if len(px4) % 2:
+                    px4.append(0)
+                data += bytes((px4[i] << 4) | px4[i + 1] for i in range(0, len(px4), 2))
         rows.append((ch, adv, x0, y0, w, h, off))
     cap = font.getbbox("H", anchor="ls")[1]
     return ascent, descent, -cap, rows, data
@@ -71,14 +98,17 @@ out = [
 ]
 total = 0
 for name, file, px, chars in FONTS:
-    ascent, descent, cap, rows, data = glyphs(file, px, chars)
+    use_rle = name in RLE
+    ascent, descent, cap, rows, data = glyphs(file, px, chars, use_rle)
     total += len(data) + len(rows) * 12
-    print(f"{name}: {len(rows)} glyphs, {len(data)} B bitmap, cap={cap}")
-    out.append(f"/// {file[:-4]} at {px} px: {len(rows)} glyphs, {len(data)} B of 4-bit coverage.")
+    kind = "runs of 4-bit coverage" if use_rle else "packed 4-bit coverage"
+    print(f"{name}: {len(rows)} glyphs, {len(data)} B ({kind}), cap={cap}")
+    out.append(f"/// {file[:-4]} at {px} px: {len(rows)} glyphs, {len(data)} B of {kind}.")
     out.append(f"pub static {name}: Font = Font {{")
     out.append(f"    ascent: {ascent},")
     out.append(f"    descent: {descent},")
     out.append(f"    cap: {cap},")
+    out.append(f"    rle: {'true' if use_rle else 'false'},")
     out.append("    glyphs: &[")
     for ch, adv, x, y, w, h, off in rows:
         out.append(f"        Glyph {{ c: '{rust_char(ch)}', adv: {adv}, x: {x}, y: {y}, w: {w}, h: {h}, off: {off} }},")

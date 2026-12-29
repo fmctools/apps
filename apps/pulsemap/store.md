@@ -1,11 +1,10 @@
-A Google Maps Night Mode–inspired live street-map navigation view for CMF Watch, powered by the Vela `n1` BLE protocol (compatible with `v-maps` `N`/`G`/`O` nearby streets and `n1H`/`n1W` Home/Work shortcuts):
+A full-screen VelaNav-layout live street-map navigation view in Google Maps Night Mode style for CMF Watch, powered by the Vela `n1` BLE protocol (compatible with `v-maps` `N`/`G`/`O` nearby streets and dual `n1H`/`n1W` + `n1A`/`P` Home/Work shortcuts):
 
-- Full-bleed curved top maneuver header (emerald green, amber under 100 m, red off-route) with large, bold SDF vector turn arrows, larger distance/road text, true alpha drop shadow, and optional attached **Then** follow-up turn tab
-- True alpha-blended translucent blue heading beam over live streets and route lines, plus soft drop shadows around the enlarged white circular puck, compass FAB, speed limit sign, and bottom sheet
-- Google Maps night-mode slate streets with sealed Bézier bends, vivid blue 512-point route polyline with white forward guidance chevrons, and red teardrop destination pin
-- Flicker-free 8-row SRAM strip compositing (`Api::pixels`) with crown coalescing, 50 ms frame pacing, larger scale bracket, and clear 6-pip zoom indicator
-- Curved dark bottom ETA sheet with mint-green route-progress bar, grab handle, bold hero ETA · remaining distance, and live orientation caption
-- Clean dark Home / Work launcher with circular 4-color pin emblem, larger touch pills, and dedicated arrived screen
+- Full-screen 466×466 live night-mode map (no solid header or bottom walls blocking the route) with slate streets, vivid blue 512-point route polyline, white forward guidance chevrons, and seamless red teardrop destination pin
+- VelaNav-style giant turn display in Google Maps colors: vibrant circular emerald/amber/red turn badge with bold SDF arrows, `74 px` RLE Bold turn distance with dark halo, unit, and optional compact **Then** follow-up pill
+- Floating top ETA · remaining distance (mint-green `#6DD58C`), haloed street name, bottom-edge mint-green route-progress arc, rotating compass FAB with 6 zoom pips, and large speed limit sign
+- Fast, flicker-free rendering: once-per-frame pre-projected `ScreenCache`, 20-row SRAM strip compositing (`Api::pixels`, 24 blits/frame), `isqrt`-free alpha heading beam, crown coalescing, adaptive frame pacing, and visual-diff dirty checks
+- Clean dark Home / Work launcher with circular 4-color pin emblem, large touch pills with live status feedback, and dedicated arrived screen
 
 ## Requirements
 

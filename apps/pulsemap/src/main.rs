@@ -13,16 +13,17 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::map::{self, Effect, Model, ASK, HOME_CMD, P_HOME, P_WORK, START_FAILED, START_ON_PHONE, WORK_CMD};
-    use crate::view::{self, IdleNote, Strip, STRIP_H};
+    use crate::view::{self, IdleNote, ScreenCache, Strip, STRIP_H};
     use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
     use cmf_wp2_ui::SIZE;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
 
-    // Model (~8.5 KiB) and 8-row strip (7.5 KiB): MUST stay off the 8 KiB watch stack!
-    // Compositing into STRIP in SRAM and blitting with api.pixels() prevents live-framebuffer blanking/flicker.
+    // Model (~8.5 KiB), pre-projected ScreenCache (~4 KiB), and 20-row strip (~18.6 KiB):
+    // MUST stay off the 8 KiB watch stack!
     static mut MODEL: Model = Model::new();
+    static mut CACHE: ScreenCache = ScreenCache::new();
     static mut BUF: [u8; MSG_MAX] = [0u8; MSG_MAX];
     static mut STRIP: [u16; (SIZE as usize) * STRIP_H] = [0u16; (SIZE as usize) * STRIP_H];
 
@@ -30,10 +31,13 @@ mod device {
     const STALE_MS: u32 = 6000;
     const START_TIMEOUT_MS: u32 = 12_000;
     const NOTE_MS: u32 = 4000;
-    /// Minimum interval between full frame redraws so rapid crown spins coalesce into crisp frames.
-    const GAP_MS: u32 = 50;
+    /// Adaptive frame floor (exact VelaNav pattern): heavy frames slow smoothly instead of lagging input.
+    const FRAME_MS: u32 = 80;
 
-    fn redraw(api: &Api, m: &Model, live: bool, note: IdleNote, strip_px: &mut [u16]) {
+    fn redraw(api: &Api, m: &Model, cache: &mut ScreenCache, live: bool, note: IdleNote, strip_px: &mut [u16]) {
+        if live && m.has_state && m.state.active() && !m.state.arrived() {
+            view::prepare_frame(m, cache);
+        }
         let bg = view::bg_for(m, live);
         let mut y0 = 0i32;
         while y0 < SIZE {
@@ -41,7 +45,7 @@ mod device {
             let len = (h * SIZE) as usize;
             {
                 let mut strip = Strip::new(y0, h, strip_px, bg);
-                view::draw_band(&mut strip, m, live, note, y0, y0 + h);
+                view::draw_band(&mut strip, m, cache, live, note, y0, y0 + h);
             }
             let _ = api.pixels(&strip_px[..len], 0, y0 as i16, SIZE as u16, h as u16);
             y0 += h;
@@ -49,9 +53,28 @@ mod device {
         api.show();
     }
 
+    /// Checks whether a new `NavState` actually changes what appears on screen (avoids wasted redraws).
+    fn nav_visual_changed(a: &map::NavState, b: &map::NavState, mpp: i32) -> bool {
+        if (a.flags, a.maneuver, a.after, a.limit, a.progress) != (b.flags, b.maneuver, b.after, b.limit, b.progress) {
+            return true;
+        }
+        let round_d = |d: u16| if d < 100 { d } else { (d / 5) * 5 };
+        if round_d(a.dist_m) != round_d(b.dist_m)
+            || (a.remaining_s + 59) / 60 != (b.remaining_s + 59) / 60
+            || a.remaining_10m / 10 != b.remaining_10m / 10
+        {
+            return true;
+        }
+        let step = mpp.max(1);
+        let moved = (a.x.wrapping_sub(b.x)).abs().max((a.y.wrapping_sub(b.y)).abs()) >= step;
+        let turned = (a.course.wrapping_sub(b.course) as i16).abs() >= 364; // ~2 degrees
+        moved || turned
+    }
+
     fn main(api: &'static Api) -> i32 {
         // SAFETY: the watch app is single-threaded and these are the only mutable references.
         let m = unsafe { &mut *core::ptr::addr_of_mut!(MODEL) };
+        let cache = unsafe { &mut *core::ptr::addr_of_mut!(CACHE) };
         let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
         let strip_px = unsafe { &mut *core::ptr::addr_of_mut!(STRIP) };
 
@@ -62,11 +85,12 @@ mod device {
         let mut want = true;
         let mut screen_on = false;
         let mut dirty = false;
+        let mut frame_ms = FRAME_MS;
         let mut pending: Option<(bool, u32)> = None;
         let mut note = IdleNote::None;
         let mut note_at: Option<u32> = None;
 
-        redraw(api, m, false, note, strip_px);
+        redraw(api, m, cache, false, note, strip_px);
         let mut last_draw = api.now();
 
         loop {
@@ -112,7 +136,7 @@ mod device {
             }
 
             let wait = if dirty {
-                GAP_MS.saturating_sub(now.wrapping_sub(last_draw)).max(1)
+                frame_ms.saturating_sub(now.wrapping_sub(last_draw)).max(1)
             } else {
                 400
             };
@@ -151,8 +175,7 @@ mod device {
                                         r1 >= 0
                                     };
                                     if ok {
-                                        let t = api.now();
-                                        pending = Some((is_home, t));
+                                        pending = Some((is_home, api.now()));
                                         note = if is_home { IdleNote::StartingHome } else { IdleNote::StartingWork };
                                         note_at = None;
                                     } else {
@@ -192,9 +215,16 @@ mod device {
             }
 
             while let Some(msg) = api.recv(buf) {
+                let prev_state = m.state;
+                let was_has = m.has_state;
+                let is_state = msg.get(2) == Some(&b'S');
                 match m.apply(msg) {
                     Effect::Ignored => continue,
-                    Effect::Changed => dirty = true,
+                    Effect::Changed => {
+                        if !is_state || !was_has || !live || nav_visual_changed(&prev_state, &m.state, m.metres_per_px()) {
+                            dirty = true;
+                        }
+                    }
                     Effect::Resync => {
                         dirty = true;
                         asked = None;
@@ -223,8 +253,11 @@ mod device {
             }
 
             let now = api.now();
-            if dirty && now.wrapping_sub(last_draw) >= GAP_MS {
-                redraw(api, m, live, note, strip_px);
+            if dirty && now.wrapping_sub(last_draw) >= frame_ms {
+                let start = api.now();
+                redraw(api, m, cache, live, note, strip_px);
+                let took = api.now().wrapping_sub(start);
+                frame_ms = (took * 5 / 4).clamp(FRAME_MS, 400);
                 last_draw = api.now();
                 dirty = false;
             }
