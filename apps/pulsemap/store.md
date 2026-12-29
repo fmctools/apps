@@ -1,11 +1,11 @@
 A Google Maps Night Mode–inspired live street-map navigation view for CMF Watch, powered by the Vela `n1` BLE protocol (compatible with `v-maps` `N`/`G`/`O` nearby streets and `n1H`/`n1W` Home/Work shortcuts):
 
-- Full-bleed curved top maneuver header (emerald green, amber under 100 m, red off-route) with bolder SDF vector turn arrows, road name, true alpha drop shadow, and optional attached **Then** follow-up turn tab
-- True alpha-blended translucent blue heading beam over live streets and route lines, plus soft drop shadows around the white circular puck, compass FAB, speed limit sign, and bottom sheet
+- Full-bleed curved top maneuver header (emerald green, amber under 100 m, red off-route) with large, bold SDF vector turn arrows, larger distance/road text, true alpha drop shadow, and optional attached **Then** follow-up turn tab
+- True alpha-blended translucent blue heading beam over live streets and route lines, plus soft drop shadows around the enlarged white circular puck, compass FAB, speed limit sign, and bottom sheet
 - Google Maps night-mode slate streets with sealed Bézier bends, vivid blue 512-point route polyline with white forward guidance chevrons, and red teardrop destination pin
-- Flicker-free 8-row SRAM strip compositing (`Api::pixels`) with crown coalescing, 50 ms frame pacing, compact scale bracket, and 6-pip zoom indicator
+- Flicker-free 8-row SRAM strip compositing (`Api::pixels`) with crown coalescing, 50 ms frame pacing, larger scale bracket, and clear 6-pip zoom indicator
 - Curved dark bottom ETA sheet with mint-green route-progress bar, grab handle, bold hero ETA · remaining distance, and live orientation caption
-- Clean dark Home / Work launcher with circular 4-color pin emblem and dedicated arrived screen
+- Clean dark Home / Work launcher with circular 4-color pin emblem, larger touch pills, and dedicated arrived screen
 
 ## Requirements
 

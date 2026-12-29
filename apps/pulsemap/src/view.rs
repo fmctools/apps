@@ -51,13 +51,13 @@ const TXT_MUTED: Rgb = Rgb(154, 160, 166);    // #9AA0A6 muted label
 const LIMIT_RED: Rgb = Rgb(217, 48, 37);      // #D93025 speed limit ring
 const LIMIT_INK: Rgb = Rgb(32, 33, 36);       // #202124 speed limit digits
 
-const HEADER_H: i32 = 112;                    // curved top emerald maneuver header
-const SHEET_Y: i32 = 350;                     // curved bottom dark ETA sheet
+const HEADER_H: i32 = 136;                    // curved top emerald maneuver header
+const SHEET_Y: i32 = 330;                     // curved bottom dark ETA sheet
 
 // Idle launcher button geometry (shared with exact touch hit-testing)
-pub const IDLE_BTN_Y: i32 = 248;
-pub const IDLE_BTN_W: i32 = 152;
-pub const IDLE_BTN_H: i32 = 58;
+pub const IDLE_BTN_Y: i32 = 256;
+pub const IDLE_BTN_W: i32 = 172;
+pub const IDLE_BTN_H: i32 = 68;
 pub const HOME_BTN_X: i32 = C - IDLE_BTN_W - 8;
 pub const WORK_BTN_X: i32 = C + 8;
 
@@ -366,29 +366,29 @@ fn draw_aa_seg_band(sf: &mut impl Surface, a: (i32, i32), b: (i32, i32), w: i32,
 
 /// Stamps crisp white forward-direction chevrons along an active route segment (Google Maps guidance cue).
 fn draw_route_chevrons(sf: &mut impl Surface, a: (i32, i32), b: (i32, i32), by0: i32, by1: i32) {
-    if a.1.max(b.1) + 8 < by0 || a.1.min(b.1) - 8 >= by1 {
+    if a.1.max(b.1) + 10 < by0 || a.1.min(b.1) - 10 >= by1 {
         return;
     }
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = isqrt((dx * dx + dy * dy).max(0));
-    if len < 34 {
+    if len < 40 {
         return;
     }
     // Forward unit vector scaled by 256 and perpendicular
     let (fx, fy) = ((dx * 256) / len, (dy * 256) / len);
     let (nx, ny) = (-fy, fx);
-    let mut dist = 24;
-    while dist + 14 < len {
+    let mut dist = 28;
+    while dist + 16 < len {
         let cx = a.0 + (dx * dist) / len;
         let cy = a.1 + (dy * dist) / len;
-        if cy + 8 >= by0 && cy - 8 < by1 && cx > 40 && cx < SIZE - 40 && cy > HEADER_H + 8 && cy < SHEET_Y - 8 {
-            let tip = (cx + (fx * 3) / 256, cy + (fy * 3) / 256);
-            let wl = (cx - (fx * 2) / 256 + (nx * 3) / 256, cy - (fy * 2) / 256 + (ny * 3) / 256);
-            let wr = (cx - (fx * 2) / 256 - (nx * 3) / 256, cy - (fy * 2) / 256 - (ny * 3) / 256);
-            line(sf, wl.0, wl.1, tip.0, tip.1, 2, WHITE, ROUTE_CORE);
-            line(sf, wr.0, wr.1, tip.0, tip.1, 2, WHITE, ROUTE_CORE);
+        if cy + 10 >= by0 && cy - 10 < by1 && cx > 40 && cx < SIZE - 40 && cy > HEADER_H + 10 && cy < SHEET_Y - 10 {
+            let tip = (cx + (fx * 4) / 256, cy + (fy * 4) / 256);
+            let wl = (cx - (fx * 3) / 256 + (nx * 4) / 256, cy - (fy * 3) / 256 + (ny * 4) / 256);
+            let wr = (cx - (fx * 3) / 256 - (nx * 4) / 256, cy - (fy * 3) / 256 - (ny * 4) / 256);
+            line(sf, wl.0, wl.1, tip.0, tip.1, 3, WHITE, ROUTE_CORE);
+            line(sf, wr.0, wr.1, tip.0, tip.1, 3, WHITE, ROUTE_CORE);
         }
-        dist += 46;
+        dist += 54;
     }
 }
 
@@ -417,7 +417,7 @@ fn draw_puck(sf: &mut impl AlphaSurface, cx: i32, cy: i32, course: u16, heading_
     let fy = -c;
 
     // True alpha-blended circular sector heading beam (glows right over streets & blue route!)
-    const BEAM_R: i32 = 52;
+    const BEAM_R: i32 = 62;
     let ya = (cy - BEAM_R).max(by0);
     let yb = (cy + BEAM_R + 1).min(by1);
     let beam_c = BEAM_BLUE.rgb565();
@@ -429,16 +429,16 @@ fn draw_puck(sf: &mut impl AlphaSurface, cx: i32, cy: i32, course: u16, heading_
         let mut run_a = 0i32;
         for dx in -reach..=reach {
             let d2 = dx * dx + dy * dy;
-            if d2 < 17 * 17 || d2 > BEAM_R * BEAM_R {
+            if d2 < 21 * 21 || d2 > BEAM_R * BEAM_R {
                 continue;
             }
             let d = isqrt(d2).max(1);
             let dot = (dx * fx + dy * fy) / d;
-            if dot > 13400 {
-                let ang_k = ((dot - 13400) * ONE / (Q14 - 13400)).clamp(0, ONE);
-                let rad_k = (((BEAM_R - d) * ONE) / 32).clamp(0, ONE);
-                // Quantize alpha to 12 steps so adjacent pixels merge into fast runs
-                let a = (((ang_k * rad_k) / ONE) * 58 / 100) & !63;
+            if dot > 13500 {
+                let ang_k = ((dot - 13500) * ONE / (Q14 - 13500)).clamp(0, ONE);
+                let rad_k = (((BEAM_R - d) * ONE) / 38).clamp(0, ONE);
+                // Quantize alpha so adjacent pixels merge into fast runs
+                let a = (((ang_k * rad_k) / ONE) * 54 / 100) & !63;
                 if a > 0 {
                     let px = cx + dx;
                     if run_len > 0 && px == run_x + run_len && a == run_a {
@@ -459,72 +459,72 @@ fn draw_puck(sf: &mut impl AlphaSurface, cx: i32, cy: i32, course: u16, heading_
         }
     }
 
-    if cy + 25 < by0 || cy - 23 >= by1 {
+    if cy + 30 < by0 || cy - 28 >= by1 {
         return;
     }
 
     // Soft translucent drop shadow beneath white circular puck
-    blend_shadow_disc(sf, cx, cy + 3, 21, 520, by0, by1);
+    blend_shadow_disc(sf, cx, cy + 3, 25, 520, by0, by1);
 
     // Crisp white circular puck
-    disc(sf, cx, cy, 19, WHITE, BG_MAP);
+    disc(sf, cx, cy, 23, WHITE, BG_MAP);
 
     let rot_h = |px: i32, py: i32| -> (i32, i32) {
         let rx = (px * 2 * c + py * 2 * s) / Q14 as i32;
         let ry = (-px * 2 * s + py * 2 * c) / Q14 as i32;
         (cx * 2 + rx, cy * 2 - ry)
     };
-    let arrow = [rot_h(0, 12), rot_h(9, -8), rot_h(0, -3), rot_h(-9, -8)];
+    let arrow = [rot_h(0, 15), rot_h(11, -10), rot_h(0, -4), rot_h(-11, -10)];
     poly_half(sf, &arrow, WHITE.rgb565(), |_| PUCK_BLUE.rgb565());
 }
 
-/// Miniature turn arrow for the attached "Then" sub-pill under the emerald header.
+/// Bold miniature turn arrow for the attached "Then" sub-pill under the emerald header.
 fn draw_mini_arrow(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: Rgb, bg: Rgb) {
     match m {
         2 | 3 | 4 | 8 => {
-            line(sf, cx + 3, cy + 5, cx + 3, cy - 1, 2, fg, bg);
-            line(sf, cx + 3, cy - 1, cx - 4, cy - 1, 2, fg, bg);
-            line(sf, cx - 5, cy - 1, cx - 2, cy - 4, 2, fg, bg);
-            line(sf, cx - 5, cy - 1, cx - 2, cy + 2, 2, fg, bg);
+            line(sf, cx + 4, cy + 7, cx + 4, cy - 2, 3, fg, bg);
+            line(sf, cx + 4, cy - 2, cx - 5, cy - 2, 3, fg, bg);
+            line(sf, cx - 7, cy - 2, cx - 2, cy - 7, 3, fg, bg);
+            line(sf, cx - 7, cy - 2, cx - 2, cy + 3, 3, fg, bg);
         }
         5 | 6 | 7 | 9 => {
-            line(sf, cx - 3, cy + 5, cx - 3, cy - 1, 2, fg, bg);
-            line(sf, cx - 3, cy - 1, cx + 4, cy - 1, 2, fg, bg);
-            line(sf, cx + 5, cy - 1, cx + 2, cy - 4, 2, fg, bg);
-            line(sf, cx + 5, cy - 1, cx + 2, cy + 2, 2, fg, bg);
+            line(sf, cx - 4, cy + 7, cx - 4, cy - 2, 3, fg, bg);
+            line(sf, cx - 4, cy - 2, cx + 5, cy - 2, 3, fg, bg);
+            line(sf, cx + 7, cy - 2, cx + 2, cy - 7, 3, fg, bg);
+            line(sf, cx + 7, cy - 2, cx + 2, cy + 3, 3, fg, bg);
         }
         10 => {
-            line(sf, cx + 3, cy + 5, cx + 3, cy - 3, 2, fg, bg);
-            line(sf, cx + 3, cy - 3, cx - 3, cy - 3, 2, fg, bg);
-            line(sf, cx - 3, cy - 3, cx - 3, cy + 4, 2, fg, bg);
+            line(sf, cx + 4, cy + 7, cx + 4, cy - 4, 3, fg, bg);
+            line(sf, cx + 4, cy - 4, cx - 4, cy - 4, 3, fg, bg);
+            line(sf, cx - 4, cy - 4, cx - 4, cy + 6, 3, fg, bg);
         }
-        11 => ring(sf, cx, cy, 4, 6, fg, bg),
+        11 => ring(sf, cx, cy, 5, 8, fg, bg),
         _ => {
-            line(sf, cx, cy + 5, cx, cy - 4, 2, fg, bg);
-            line(sf, cx, cy - 5, cx - 4, cy - 1, 2, fg, bg);
-            line(sf, cx, cy - 5, cx + 4, cy - 1, 2, fg, bg);
+            line(sf, cx, cy + 7, cx, cy - 5, 3, fg, bg);
+            line(sf, cx, cy - 7, cx - 5, cy - 1, 3, fg, bg);
+            line(sf, cx, cy - 7, cx + 5, cy - 1, 3, fg, bg);
         }
     }
 }
 
 /// Crisp circular 4-color Maps pin emblem for the launcher screen matching `icon.svg`.
 fn draw_logo_mark(sf: &mut impl Surface, cx: i32, cy: i32, bg: Rgb) {
-    disc(sf, cx, cy, 35, Rgb(228, 234, 242), bg);
-    disc(sf, cx, cy, 33, WHITE, Rgb(228, 234, 242));
+    disc(sf, cx, cy, 42, Rgb(228, 234, 242), bg);
+    disc(sf, cx, cy, 40, WHITE, Rgb(228, 234, 242));
     // Colored teardrop quadrants (top-left red, left amber, top-right blue, lower green)
-    let r = 15;
-    let py = cy - 4;
-    let tip = cy + 22;
-    let tri = [((cx - r + 2) * 2, (py + 6) * 2), ((cx + r - 2) * 2, (py + 6) * 2), (cx * 2, tip * 2)];
+    let r = 18;
+    let py = cy - 5;
+    let tip = cy + 26;
+    let tri = [((cx - r + 2) * 2, (py + 7) * 2), ((cx + r - 2) * 2, (py + 7) * 2), (cx * 2, tip * 2)];
     poly_half(sf, &tri, WHITE.rgb565(), |_| NAV_GREEN.rgb565());
     // Draw colored circle segments row-by-row for zero seams
     let r2 = r * r;
     for dy in -r..=r {
         let hw = isqrt((r2 - dy * dy).max(0));
         for dx in -hw..=hw {
-            let col = if dy > 4 || dx > dy + 10 && dy > 0 {
+            let col = if dy > 6 || (dy > 0 && dx * 3 > dy + 14) {
                 NAV_GREEN
-            } else if dy < -1 && dx < 3 {
+            } else if dy < -2 && dx < 4 {
                 DEST_RED
             } else if dx < 0 {
                 PIN_AMBER
@@ -534,25 +534,25 @@ fn draw_logo_mark(sf: &mut impl Surface, cx: i32, cy: i32, bg: Rgb) {
             sf.rect(cx + dx, py + dy, 1, 1, col.rgb565());
         }
     }
-    disc(sf, cx, py, 7, WHITE, PUCK_BLUE);
-    let arrow = [(cx * 2, (py - 5) * 2), ((cx + 4) * 2, (py + 4) * 2), (cx * 2, (py + 2) * 2), ((cx - 4) * 2, (py + 4) * 2)];
+    disc(sf, cx, py, 8, WHITE, PUCK_BLUE);
+    let arrow = [(cx * 2, (py - 6) * 2), ((cx + 5) * 2, (py + 5) * 2), (cx * 2, (py + 2) * 2), ((cx - 5) * 2, (py + 5) * 2)];
     poly_half(sf, &arrow, WHITE.rgb565(), |_| PUCK_BLUE.rgb565());
 }
 
-/// Miniature house / briefcase icon inside the Home and Work buttons.
+/// House / briefcase icon inside the Home and Work buttons.
 fn draw_shortcut_icon(sf: &mut impl Surface, is_home: bool, ix: i32, cy: i32, fill: Rgb) {
     let f = fill.rgb565();
     let w = WHITE.rgb565();
     if is_home {
-        let pts = [(ix, cy - 11), (ix + 12, cy - 1), (ix + 8, cy - 1), (ix + 8, cy + 10), (ix - 8, cy + 10), (ix - 8, cy - 1), (ix - 12, cy - 1)];
+        let pts = [(ix, cy - 13), (ix + 14, cy - 1), (ix + 10, cy - 1), (ix + 10, cy + 12), (ix - 10, cy + 12), (ix - 10, cy - 1), (ix - 14, cy - 1)];
         let hp = pts.map(|(x, y)| (x * 2, y * 2));
         poly_half(sf, &hp, f, |_| w);
-        sf.rect(ix - 3, cy + 3, 6, 7, f);
+        sf.rect(ix - 3, cy + 4, 6, 8, f);
     } else {
-        rrect(sf, ix - 11, cy - 5, 22, 15, 3, WHITE, fill);
-        rrect(sf, ix - 5, cy - 10, 10, 6, 2, WHITE, fill);
-        sf.rect(ix - 3, cy - 8, 6, 3, f);
-        sf.rect(ix - 11, cy + 1, 22, 2, f);
+        rrect(sf, ix - 13, cy - 6, 26, 18, 3, WHITE, fill);
+        rrect(sf, ix - 6, cy - 12, 12, 7, 2, WHITE, fill);
+        sf.rect(ix - 3, cy - 9, 6, 3, f);
+        sf.rect(ix - 13, cy + 1, 26, 2, f);
     }
 }
 
@@ -612,11 +612,11 @@ fn draw_road_text(sf: &mut impl Surface, f: &Font, x: i32, y: i32, s: &str, max_
 
 /// Material dark circular compass FAB with soft shadow and rotating red/white needle.
 fn draw_compass(sf: &mut impl AlphaSurface, cx: i32, cy: i32, course: u16, heading_up: bool, by0: i32, by1: i32) {
-    const R: i32 = 24;
+    const R: i32 = 30;
     blend_shadow_disc(sf, cx, cy + 3, R + 2, 460, by0, by1);
     let edge = if heading_up { FAB_EDGE } else { ROUTE_CORE };
     disc(sf, cx, cy, R, edge, BG_MAP);
-    disc(sf, cx, cy, R - 1, FAB_BG, edge);
+    disc(sf, cx, cy, R - 2, FAB_BG, edge);
 
     let a = if heading_up { 0u16.wrapping_sub(course) } else { 0u16 };
     let (sa, ca) = (sin(a) as i32, cos(a) as i32);
@@ -625,11 +625,11 @@ fn draw_compass(sf: &mut impl AlphaSurface, cx: i32, cy: i32, course: u16, headi
         let ry = (-px * 2 * sa + py * 2 * ca) / Q14 as i32;
         (cx * 2 + rx, cy * 2 - ry)
     };
-    let n_tri = [rot_h(0, 14), rot_h(-5, 0), rot_h(5, 0)];
-    let s_tri = [rot_h(0, -14), rot_h(-5, 0), rot_h(5, 0)];
+    let n_tri = [rot_h(0, 18), rot_h(-6, 0), rot_h(6, 0)];
+    let s_tri = [rot_h(0, -18), rot_h(-6, 0), rot_h(6, 0)];
     poly_half(sf, &n_tri, FAB_BG.rgb565(), |_| DEST_RED.rgb565());
     poly_half(sf, &s_tri, FAB_BG.rgb565(), |_| TXT_MAIN.rgb565());
-    disc(sf, cx, cy, 2, FAB_BG, TXT_MAIN);
+    disc(sf, cx, cy, 3, FAB_BG, TXT_MAIN);
 }
 
 /// Crisp Google Maps–style speed limit sign with soft drop shadow.
@@ -637,42 +637,43 @@ fn draw_speed_limit(sf: &mut impl AlphaSurface, cx: i32, cy: i32, limit: u8, by0
     if limit == 0 {
         return;
     }
-    blend_shadow_disc(sf, cx, cy + 2, 22, 460, by0, by1);
-    disc(sf, cx, cy, 20, LIMIT_RED, BG_MAP);
-    disc(sf, cx, cy, 16, WHITE, LIMIT_RED);
+    blend_shadow_disc(sf, cx, cy + 3, 28, 460, by0, by1);
+    disc(sf, cx, cy, 26, LIMIT_RED, BG_MAP);
+    disc(sf, cx, cy, 21, WHITE, LIMIT_RED);
     let mut b = Buf::new();
     let _ = write!(b, "{}", limit);
     let s = b.as_str();
     S.draw(sf, cx - S.width(s) / 2, cy + S.cap / 2, s, LIMIT_INK.rgb565(), WHITE.rgb565());
 }
 
-/// Compact scale bracket pill + subtle 6-pip zoom level indicator bar.
+/// Compact scale bracket pill + clear 6-pip zoom level indicator bar.
 fn draw_scale_and_zoom(sf: &mut impl Surface, x: i32, cy: i32, mpp: i32, zoom: u8, by0: i32, by1: i32) {
-    if by0 < cy + 19 && by1 > cy - 19 {
-        let dist_m = mpp * 40;
-        let mut b = Buf::new();
-        let _ = write!(b, "{} m", dist_m);
-        let label = b.as_str();
-        let tw = S.width(label);
-        let w = (tw + 18).max(56);
-        let h = 34;
+    let dist_m = mpp * 40;
+    let mut b = Buf::new();
+    let _ = write!(b, "{} m", dist_m);
+    let label = b.as_str();
+    let tw = S.width(label);
+    let w = (tw + 22).max(76);
+    if by0 < cy + 22 && by1 > cy - 22 {
+        let h = 40;
         let y = cy - h / 2;
-        pill_aa(sf, x, y, w, h, 17, FAB_BG, FAB_EDGE, BG_MAP);
-        S.draw(sf, x + (w - tw) / 2, y + 17, label, TXT_MAIN.rgb565(), FAB_BG.rgb565());
-        let bar_w = w - 22;
-        let bx = x + 11;
-        let by = y + 24;
+        pill_aa(sf, x, y, w, h, 20, FAB_BG, FAB_EDGE, BG_MAP);
+        S.draw(sf, x + (w - tw) / 2, y + 21, label, TXT_MAIN.rgb565(), FAB_BG.rgb565());
+        let bar_w = w - 26;
+        let bx = x + 13;
+        let by = y + 30;
         sf.rect(bx, by, bar_w, 2, TXT_MUTED.rgb565());
-        sf.rect(bx, by - 3, 2, 4, TXT_MUTED.rgb565());
-        sf.rect(bx + bar_w - 2, by - 3, 2, 4, TXT_MUTED.rgb565());
+        sf.rect(bx, by - 4, 2, 5, TXT_MUTED.rgb565());
+        sf.rect(bx + bar_w - 2, by - 4, 2, 5, TXT_MUTED.rgb565());
     }
-    // 6 subtle zoom pips directly under the scale pill (active pip = vivid route blue)
-    let py = cy + 26;
-    if by0 <= py + 3 && by1 >= py - 3 {
+    // 6 clear zoom pips centred directly under the scale pill (active pip = vivid route blue)
+    let py = cy + 31;
+    if by0 <= py + 5 && by1 >= py - 5 {
         let active = (zoom.min(5)) as i32;
+        let start_x = x + (w - 5 * 12) / 2;
         for i in 0..6 {
-            let px = x + 10 + i * 8;
-            let (rad, col) = if i == active { (3, ROUTE_CORE) } else { (2, FAB_EDGE) };
+            let px = start_x + i * 12;
+            let (rad, col) = if i == active { (4, ROUTE_CORE) } else { (3, FAB_EDGE) };
             disc(sf, px, py, rad, col, BG_MAP);
         }
     }
@@ -689,48 +690,48 @@ pub fn bg_for(m: &Model, live: bool) -> Rgb {
 
 /// Draws the clean Google Maps–style dark launcher screen within band `[by0, by1)`.
 pub fn draw_idle_band(sf: &mut impl AlphaSurface, live: bool, by0: i32, by1: i32) {
-    if by0 < 174 && by1 > 94 {
-        draw_logo_mark(sf, C, 134, BG_IDLE);
+    if by0 < 164 && by1 > 74 {
+        draw_logo_mark(sf, C, 118, BG_IDLE);
     }
-    if by0 < 216 && by1 > 176 {
+    if by0 < 220 && by1 > 170 {
         let title = "PulseMap";
         L.draw(sf, C - L.width(title) / 2, 208, title, TXT_MAIN.rgb565(), BG_IDLE.rgb565());
     }
     if live {
-        if by0 < 242 && by1 > 214 {
-            M.centre(sf, C, 232, "Ready for route", 280, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
+        if by0 < 248 && by1 > 218 {
+            M.centre(sf, C, 240, "Ready for route", 300, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
         }
         if by0 < IDLE_BTN_Y + IDLE_BTN_H + 2 && by1 > IDLE_BTN_Y - 2 {
             // Home button (Google Blue pill)
-            pill_aa(sf, HOME_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 29, PUCK_BLUE, Rgb(94, 162, 255), BG_IDLE);
+            pill_aa(sf, HOME_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 34, PUCK_BLUE, Rgb(94, 162, 255), BG_IDLE);
             let h_lbl = "Home";
-            let hw = 24 + 10 + MB.width(h_lbl);
+            let hw = 28 + 10 + MB.width(h_lbl);
             let hx = HOME_BTN_X + (IDLE_BTN_W - hw) / 2;
-            draw_shortcut_icon(sf, true, hx + 12, IDLE_BTN_Y + IDLE_BTN_H / 2, PUCK_BLUE);
-            MB.draw(sf, hx + 34, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, h_lbl, WHITE.rgb565(), PUCK_BLUE.rgb565());
+            draw_shortcut_icon(sf, true, hx + 14, IDLE_BTN_Y + IDLE_BTN_H / 2, PUCK_BLUE);
+            MB.draw(sf, hx + 38, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, h_lbl, WHITE.rgb565(), PUCK_BLUE.rgb565());
 
             // Work button (Google Maps emerald green pill)
-            pill_aa(sf, WORK_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 29, NAV_GREEN, ETA_MINT, BG_IDLE);
+            pill_aa(sf, WORK_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 34, NAV_GREEN, ETA_MINT, BG_IDLE);
             let w_lbl = "Work";
-            let ww = 24 + 10 + MB.width(w_lbl);
+            let ww = 28 + 10 + MB.width(w_lbl);
             let wx = WORK_BTN_X + (IDLE_BTN_W - ww) / 2;
-            draw_shortcut_icon(sf, false, wx + 12, IDLE_BTN_Y + IDLE_BTN_H / 2, NAV_GREEN);
-            MB.draw(sf, wx + 34, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, w_lbl, WHITE.rgb565(), NAV_GREEN.rgb565());
+            draw_shortcut_icon(sf, false, wx + 14, IDLE_BTN_Y + IDLE_BTN_H / 2, NAV_GREEN);
+            MB.draw(sf, wx + 38, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, w_lbl, WHITE.rgb565(), NAV_GREEN.rgb565());
         }
-        if by0 < 362 && by1 > 330 {
-            M.centre(sf, C, 348, "Start nav in Vela", 260, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
+        if by0 < 380 && by1 > 346 {
+            M.centre(sf, C, 370, "Start nav in Vela", 300, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
         }
     } else {
-        let cw = 290;
-        let ch = 80;
+        let cw = 350;
+        let ch = 104;
         let cx0 = C - cw / 2;
-        let cy0 = 248;
+        let cy0 = 256;
         if by0 < cy0 + ch + 2 && by1 > cy0 - 2 {
-            pill_aa(sf, cx0, cy0, cw, ch, 26, BG_SHEET, SHEET_EDGE, BG_IDLE);
-            disc(sf, cx0 + 34, cy0 + 30, 8, Rgb(24, 58, 108), BG_SHEET);
-            disc(sf, cx0 + 34, cy0 + 30, 4, ROUTE_CORE, Rgb(24, 58, 108));
-            MB.draw(sf, cx0 + 54, cy0 + 36, "Waiting for Vela", TXT_MAIN.rgb565(), BG_SHEET.rgb565());
-            M.draw(sf, cx0 + 54, cy0 + 62, "Open Vela on phone", TXT_MUTED.rgb565(), BG_SHEET.rgb565());
+            pill_aa(sf, cx0, cy0, cw, ch, 30, BG_SHEET, SHEET_EDGE, BG_IDLE);
+            disc(sf, cx0 + 34, cy0 + 34, 10, Rgb(24, 58, 108), BG_SHEET);
+            disc(sf, cx0 + 34, cy0 + 34, 5, ROUTE_CORE, Rgb(24, 58, 108));
+            MB.draw(sf, cx0 + 56, cy0 + 42, "Waiting for Vela", TXT_MAIN.rgb565(), BG_SHEET.rgb565());
+            M.draw(sf, cx0 + 56, cy0 + 78, "Open Vela on phone", TXT_MUTED.rgb565(), BG_SHEET.rgb565());
         }
     }
     let _ = by0;
@@ -746,28 +747,28 @@ pub fn draw_idle(sf: &mut impl AlphaSurface, live: bool) {
 
 /// Draws the arrived screen with seamless red teardrop pin inside band `[by0, by1)`.
 fn draw_arrived_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) {
-    if by0 < 230 && by1 > 102 {
-        ring(sf, C, 166, 56, 57, Rgb(86, 36, 34), BG_IDLE);
-        disc(sf, C, 166, 46, Rgb(62, 26, 26), BG_IDLE);
-        draw_dest_pin(sf, C, 197, Rgb(62, 26, 26), 17);
+    if by0 < 232 && by1 > 88 {
+        ring(sf, C, 158, 66, 68, Rgb(86, 36, 34), BG_IDLE);
+        disc(sf, C, 158, 54, Rgb(62, 26, 26), BG_IDLE);
+        draw_dest_pin(sf, C, 194, Rgb(62, 26, 26), 20);
     }
-    if by0 < 276 && by1 > 236 {
+    if by0 < 284 && by1 > 236 {
         let title = "Arrived";
-        L.draw(sf, C - L.width(title) / 2, 268, title, TXT_MAIN.rgb565(), BG_IDLE.rgb565());
+        L.draw(sf, C - L.width(title) / 2, 274, title, TXT_MAIN.rgb565(), BG_IDLE.rgb565());
     }
-    if by0 < 318 && by1 > 282 {
+    if by0 < 328 && by1 > 286 {
         let road = m.road_str();
         let sub = if !road.is_empty() { road } else { "Destination reached" };
-        let (x0, x1) = geom::chord(286, 316, 22);
+        let (x0, x1) = geom::chord(290, 324, 22);
         if M.covers(sub) {
-            M.centre(sf, C, 306, sub, x1 - x0, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
+            M.centre(sf, C, 314, sub, x1 - x0, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
         } else {
-            cmf_wp2_ui::font::centre(sf, C, 292, sub, TXT_MUTED.rgb565());
+            cmf_wp2_ui::font::centre(sf, C, 298, sub, TXT_MUTED.rgb565());
         }
     }
-    if by0 < 394 && by1 > 346 {
-        pill_aa(sf, C - 68, 350, 136, 42, 21, NAV_GREEN, ETA_MINT, BG_IDLE);
-        M.centre(sf, C, 378, "Done", 112, WHITE.rgb565(), NAV_GREEN.rgb565());
+    if by0 < 404 && by1 > 340 {
+        pill_aa(sf, C - 86, 344, 172, 56, 28, NAV_GREEN, ETA_MINT, BG_IDLE);
+        MB.centre(sf, C, 381, "Done", 140, WHITE.rgb565(), NAV_GREEN.rgb565());
     }
 }
 
@@ -781,14 +782,14 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
     }
 
     let mpp = m.metres_per_px();
-    let puck_y = if m.heading_up { C + 28 } else { C };
+    let puck_y = if m.heading_up { C + 31 } else { C };
     let proj = Projector::new(s.course, mpp, m.heading_up, puck_y);
 
     // 1. Map layers (skipped inside header and bottom sheet bands)
     if by0 < SHEET_Y && by1 > HEADER_H {
         // 1a. Nearby streets from N/G/O with calm night-mode casing and sealed Bézier bends
         let rscale = m.roads_scale.max(1) as i32;
-        let road_w = if mpp <= 2 { 9 } else if mpp <= 5 { 7 } else { 4 };
+        let road_w = if mpp <= 2 { 10 } else if mpp <= 5 { 8 } else { 5 };
         let case_w = road_w + 3;
         let draw_casing = mpp <= 5;
         for pass in (if draw_casing { 0 } else { 1 })..2 {
@@ -844,7 +845,7 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
         if m.route_len >= 2 {
             if prog > 0 {
                 let mut curve = Curve::default();
-                let mut emit = |a: (i32, i32), b: (i32, i32)| draw_aa_seg_band(sf, a, b, 7, ROUTE_PASSED, BG_MAP, by0, by1);
+                let mut emit = |a: (i32, i32), b: (i32, i32)| draw_aa_seg_band(sf, a, b, 9, ROUTE_PASSED, BG_MAP, by0, by1);
                 for i in 0..=prog.min(m.route_len - 1) {
                     let p = m.route[i];
                     let pt = proj.project(
@@ -857,12 +858,12 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
                 let mut curve = Curve::default();
                 let jc = ROUTE_PASSED.rgb565();
                 let mut seal = |a: (i32, i32), b: (i32, i32)| {
-                    if a.1.max(b.1) + 5 < by0 || a.1.min(b.1) - 5 >= by1 {
+                    if a.1.max(b.1) + 6 < by0 || a.1.min(b.1) - 6 >= by1 {
                         return;
                     }
-                    if near_round(a, b, 9) {
-                        solid_cap_band(sf, a.0, a.1, 3, jc, by0, by1);
-                        solid_cap_band(sf, b.0, b.1, 3, jc, by0, by1);
+                    if near_round(a, b, 11) {
+                        solid_cap_band(sf, a.0, a.1, 4, jc, by0, by1);
+                        solid_cap_band(sf, b.0, b.1, 4, jc, by0, by1);
                     }
                 };
                 for i in 0..=prog.min(m.route_len - 1) {
@@ -879,9 +880,9 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
             let from = prog.saturating_sub(1);
             for pass in 0..2 {
                 let (thick, col, edge_bg) = if pass == 0 {
-                    (15, ROUTE_CASE, BG_MAP)
+                    (18, ROUTE_CASE, BG_MAP)
                 } else {
-                    (9, ROUTE_CORE, ROUTE_CASE)
+                    (11, ROUTE_CORE, ROUTE_CASE)
                 };
                 let mut curve = Curve::default();
                 let mut emit = |a: (i32, i32), b: (i32, i32)| draw_aa_seg_band(sf, a, b, thick, col, edge_bg, by0, by1);
@@ -937,26 +938,26 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
                 (last.x as i32 * scale).wrapping_sub(s.x),
                 (last.y as i32 * scale).wrapping_sub(s.y),
             );
-            if geom::inside(ep.0, ep.1) && ep.1 > HEADER_H + 10 && ep.1 < SHEET_Y - 4 && ep.1 + 6 >= by0 && ep.1 - 32 < by1 {
-                blend_shadow_disc(sf, ep.0, ep.1 + 1, 7, 420, by0, by1);
-                draw_dest_pin(sf, ep.0, ep.1, BG_MAP, 10);
+            if geom::inside(ep.0, ep.1) && ep.1 > HEADER_H + 10 && ep.1 < SHEET_Y - 4 && ep.1 + 9 >= by0 && ep.1 - 38 < by1 {
+                blend_shadow_disc(sf, ep.0, ep.1 + 1, 8, 420, by0, by1);
+                draw_dest_pin(sf, ep.0, ep.1, BG_MAP, 12);
             }
         }
 
         // 1c. True-alpha glowing blue forward beam + crisp white puck + solid blue arrow
-        if puck_y + 56 >= by0 && puck_y - 56 < by1 {
+        if puck_y + 66 >= by0 && puck_y - 66 < by1 {
             draw_puck(sf, C, puck_y, s.course, m.heading_up, by0, by1);
         }
 
         // 1d. Floating left speed limit badge + compact scale bracket + 6 zoom pips
-        if by0 < 216 && by1 > 168 {
-            draw_speed_limit(sf, 44, 192, s.limit, by0, by1);
+        if by0 < 222 && by1 > 160 {
+            draw_speed_limit(sf, 52, 190, s.limit, by0, by1);
         }
-        draw_scale_and_zoom(sf, 18, 244, mpp, m.zoom, by0, by1);
+        draw_scale_and_zoom(sf, 22, 248, mpp, m.zoom, by0, by1);
 
         // 1e. Floating right Material compass FAB with soft shadow
-        if by0 < 268 && by1 > 206 {
-            draw_compass(sf, SIZE - 42, 236, s.course, m.heading_up, by0, by1);
+        if by0 < 276 && by1 > 202 {
+            draw_compass(sf, SIZE - 52, 238, s.course, m.heading_up, by0, by1);
         }
     }
 
@@ -974,7 +975,7 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
         if yb > ya {
             sf.rect(0, ya, SIZE, yb - ya, hdr_bg.rgb565());
         }
-        sf.rect(0, HEADER_H - 2, SIZE, 2, hdr_dark.rgb565());
+        sf.rect(0, HEADER_H - 3, SIZE, 3, hdr_dark.rgb565());
         // True alpha-blended 7 px drop shadow directly over the live streets below
         let sh = SHADOW_BLK.rgb565();
         for i in 0..7 {
@@ -984,44 +985,44 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
             }
         }
 
-        // Bolder white turn arrow (stroke 6), strictly clear of top 30 px status bar
-        if by0 < 94 && by1 > 44 {
-            draw_maneuver(sf, s.maneuver, 118, 69, WHITE.rgb565(), hdr_bg.rgb565());
+        // Large bold white turn arrow (stroke 9), strictly clear of top 30 px status bar
+        if by0 < 118 && by1 > 54 {
+            draw_maneuver(sf, s.maneuver, 122, 86, WHITE.rgb565(), hdr_bg.rgb565());
         }
 
-        let tx = 148;
-        let max_w = 228;
+        let tx = 160;
+        let max_w = 248;
         if s.maneuver == 12 {
-            if by0 < 76 && by1 > 38 {
-                L.draw(sf, tx, 68, "Off route", WHITE.rgb565(), hdr_bg.rgb565());
+            if by0 < 92 && by1 > 48 {
+                L.draw(sf, tx, 84, "Off route", WHITE.rgb565(), hdr_bg.rgb565());
             }
-            if by0 < 102 && by1 > 74 {
-                M.draw_fitted(sf, tx, 94, "Rerouting…", max_w, NAV_GREEN_SUB.rgb565(), hdr_bg.rgb565());
+            if by0 < 128 && by1 > 94 {
+                M.draw_fitted(sf, tx, 118, "Rerouting…", max_w, NAV_GREEN_SUB.rgb565(), hdr_bg.rgb565());
             }
         } else {
-            if by0 < 76 && by1 > 38 {
+            if by0 < 92 && by1 > 48 {
                 let (dnum, dunit) = format_dist(s.dist_m as u32, s.imperial());
-                let after = L.draw(sf, tx, 68, dnum.as_str(), WHITE.rgb565(), hdr_bg.rgb565());
-                MB.draw(sf, after + 5, 68, dunit.as_str(), NAV_GREEN_SUB.rgb565(), hdr_bg.rgb565());
+                let after = L.draw(sf, tx, 84, dnum.as_str(), WHITE.rgb565(), hdr_bg.rgb565());
+                MB.draw(sf, after + 7, 84, dunit.as_str(), NAV_GREEN_SUB.rgb565(), hdr_bg.rgb565());
             }
-            if by0 < 102 && by1 > 74 {
+            if by0 < 128 && by1 > 94 {
                 let road = m.road_str();
                 let sub = if !road.is_empty() { road } else { maneuver_label(s.maneuver) };
-                draw_road_text(sf, &M, tx, 94, sub, max_w, NAV_GREEN_SUB, hdr_bg);
+                draw_road_text(sf, &M, tx, 118, sub, max_w, NAV_GREEN_SUB, hdr_bg);
             }
         }
     }
 
     // 2b. Attached "Then [arrow]" sub-tab when Vela sends a real immediate follow-up maneuver
     let show_then = s.maneuver != 12 && s.after != 0 && s.after != 13 && s.after_m > 0 && s.after_m <= 300;
-    if show_then && by0 < HEADER_H + 32 && by1 >= HEADER_H {
-        let tw = 100;
-        let th = 28;
+    if show_then && by0 < HEADER_H + 38 && by1 >= HEADER_H {
+        let tw = 132;
+        let th = 36;
         let tx0 = C - tw / 2;
-        rrect(sf, tx0, HEADER_H - 1, tw, th, 11, hdr_dark, BG_MAP);
-        sf.rect(tx0, HEADER_H - 1, tw, 10, hdr_dark.rgb565());
-        M.draw(sf, tx0 + 16, HEADER_H + 19, "Then", NAV_GREEN_SUB.rgb565(), hdr_dark.rgb565());
-        draw_mini_arrow(sf, s.after, tx0 + 78, HEADER_H + 13, WHITE, hdr_dark);
+        rrect(sf, tx0, HEADER_H - 1, tw, th, 14, hdr_dark, BG_MAP);
+        sf.rect(tx0, HEADER_H - 1, tw, 12, hdr_dark.rgb565());
+        MB.draw(sf, tx0 + 18, HEADER_H + 25, "Then", NAV_GREEN_SUB.rgb565(), hdr_dark.rgb565());
+        draw_mini_arrow(sf, s.after, tx0 + 104, HEADER_H + 17, WHITE, hdr_dark);
     }
 
     // 3. Full-bleed curved dark bottom ETA sheet + true alpha top drop shadow
@@ -1039,21 +1040,21 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
             sf.rect(0, ya, SIZE, yb - ya, BG_SHEET.rgb565());
         }
         sf.rect(0, SHEET_Y, SIZE, 1, SHEET_EDGE.rgb565());
-        let (px0, px1) = geom::chord(SHEET_Y, SHEET_Y + 4, 0);
+        let (px0, px1) = geom::chord(SHEET_Y, SHEET_Y + 5, 0);
         let span = px1 - px0;
         let fill_w = (span * m.progress_permille()) / 1000;
-        sf.rect(px0, SHEET_Y + 1, span, 3, TRACK_BAR.rgb565());
+        sf.rect(px0, SHEET_Y + 1, span, 4, TRACK_BAR.rgb565());
         if fill_w > 0 {
-            sf.rect(px0, SHEET_Y + 1, fill_w, 3, ETA_MINT.rgb565());
+            sf.rect(px0, SHEET_Y + 1, fill_w, 4, ETA_MINT.rgb565());
         }
 
         // Material sheet drag handle
-        if by0 < 370 && by1 > 360 {
-            rrect(sf, C - 18, 362, 36, 4, 2, SHEET_HANDLE, BG_SHEET);
+        if by0 < 352 && by1 > 342 {
+            rrect(sf, C - 22, 344, 44, 5, 2, SHEET_HANDLE, BG_SHEET);
         }
 
         // Hero ETA row: big bold mint-green ETA · crisp white remaining distance
-        if by0 < 410 && by1 > 368 {
+        if by0 < 404 && by1 > 356 {
             let eta = format_eta(s.remaining_s as u32);
             let (rnum, runit) = format_dist(s.remaining_10m as u32 * 10, s.imperial());
             let mut rem_full = Buf::new();
@@ -1061,17 +1062,18 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
 
             let sep = "·";
             let gap = 9;
-            let eta_f = if L.width(eta.as_str()) + MB.width(rem_full.as_str()) + 34 < 300 { &L } else { &MB };
+            let total_l = L.width(eta.as_str()) + gap + MB.width(sep) + gap + MB.width(rem_full.as_str());
+            let eta_f = if total_l <= 308 { &L } else { &MB };
             let total_w = eta_f.width(eta.as_str()) + gap + MB.width(sep) + gap + MB.width(rem_full.as_str());
             let mut x = C - total_w / 2;
-            let ty = 400;
+            let ty = 394;
             x = eta_f.draw(sf, x, ty, eta.as_str(), ETA_MINT.rgb565(), BG_SHEET.rgb565());
             x = MB.draw(sf, x + gap, ty, sep, TXT_MUTED.rgb565(), BG_SHEET.rgb565());
             MB.draw(sf, x + gap, ty, rem_full.as_str(), TXT_MAIN.rgb565(), BG_SHEET.rgb565());
         }
 
         // Subtle live status caption inside bottom bezel curve
-        if by0 < 436 && by1 > 408 {
+        if by0 < 436 && by1 > 404 {
             let sub = if s.maneuver == 12 {
                 "Off route"
             } else if (s.remaining_10m as u32) * 10 <= 200 {
@@ -1081,7 +1083,7 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
             } else {
                 "North up"
             };
-            M.centre(sf, C, 426, sub, 220, TXT_MUTED.rgb565(), BG_SHEET.rgb565());
+            M.centre(sf, C, 426, sub, 224, TXT_MUTED.rgb565(), BG_SHEET.rgb565());
         }
     }
 }

@@ -162,89 +162,89 @@ fn head(s: &mut Sign, tip: (i32, i32), back: (i32, i32), wing: i32) {
     s.tri([tip, (back.0 + nx, back.1 + ny), (back.0 - nx, back.1 - ny)]);
 }
 
-/// Draws crisp turn maneuver icon centred at `(cx, cy)` inside a circular badge.
+/// Draws crisp bold turn maneuver icon centred at `(cx, cy)` inside the top header.
 pub fn draw_maneuver(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: u16, bg: u16) {
-    let mut s = Sign::new(6);
+    let mut s = Sign::new(9);
     match m {
         // Left turn
         3 => {
-            s.seg((cx + 5, cy + 12), (cx + 5, cy - 1));
-            s.arc((cx + 1, cy - 1), 4, 0, -16384, 5);
-            s.seg((cx + 1, cy - 5), (cx - 7, cy - 5));
-            head(&mut s, (cx - 14, cy - 5), (cx - 5, cy - 5), 8);
+            s.seg((cx + 7, cy + 19), (cx + 7, cy - 2));
+            s.arc((cx + 1, cy - 2), 6, 0, -16384, 6);
+            s.seg((cx + 1, cy - 8), (cx - 10, cy - 8));
+            head(&mut s, (cx - 21, cy - 8), (cx - 7, cy - 8), 12);
         }
         // Slight left / Keep left
         2 | 8 => {
-            s.seg((cx + 5, cy + 13), (cx + 5, cy + 2));
-            s.seg((cx + 5, cy + 2), (cx - 5, cy - 8));
-            head(&mut s, (cx - 11, cy - 13), (cx - 4, cy - 6), 8);
+            s.seg((cx + 7, cy + 20), (cx + 7, cy + 3));
+            s.seg((cx + 7, cy + 3), (cx - 7, cy - 11));
+            head(&mut s, (cx - 16, cy - 19), (cx - 5, cy - 8), 12);
         }
         // Sharp left
         4 => {
-            s.seg((cx + 6, cy + 13), (cx + 6, cy - 5));
-            s.seg((cx + 6, cy - 5), (cx - 6, cy + 5));
-            head(&mut s, (cx - 12, cy + 10), (cx - 4, cy + 3), 8);
+            s.seg((cx + 9, cy + 20), (cx + 9, cy - 8));
+            s.seg((cx + 9, cy - 8), (cx - 9, cy + 8));
+            head(&mut s, (cx - 18, cy + 16), (cx - 6, cy + 5), 12);
         }
         // Right turn
         6 => {
-            s.seg((cx - 5, cy + 12), (cx - 5, cy - 1));
-            s.arc((cx - 1, cy - 1), 4, 32768, 16384, 5);
-            s.seg((cx - 1, cy - 5), (cx + 7, cy - 5));
-            head(&mut s, (cx + 14, cy - 5), (cx + 5, cy - 5), 8);
+            s.seg((cx - 7, cy + 19), (cx - 7, cy - 2));
+            s.arc((cx - 1, cy - 2), 6, 32768, 16384, 6);
+            s.seg((cx - 1, cy - 8), (cx + 10, cy - 8));
+            head(&mut s, (cx + 21, cy - 8), (cx + 7, cy - 8), 12);
         }
         // Slight right / Keep right
         5 | 9 => {
-            s.seg((cx - 5, cy + 13), (cx - 5, cy + 2));
-            s.seg((cx - 5, cy + 2), (cx + 5, cy - 8));
-            head(&mut s, (cx + 11, cy - 13), (cx + 4, cy - 6), 8);
+            s.seg((cx - 7, cy + 20), (cx - 7, cy + 3));
+            s.seg((cx - 7, cy + 3), (cx + 7, cy - 11));
+            head(&mut s, (cx + 16, cy - 19), (cx + 5, cy - 8), 12);
         }
         // Sharp right
         7 => {
-            s.seg((cx - 6, cy + 13), (cx - 6, cy - 5));
-            s.seg((cx - 6, cy - 5), (cx + 6, cy + 5));
-            head(&mut s, (cx + 12, cy + 10), (cx + 4, cy + 3), 8);
+            s.seg((cx - 9, cy + 20), (cx - 9, cy - 8));
+            s.seg((cx - 9, cy - 8), (cx + 9, cy + 8));
+            head(&mut s, (cx + 18, cy + 16), (cx + 6, cy + 5), 12);
         }
         // U-turn
         10 => {
-            s.seg((cx + 6, cy + 13), (cx + 6, cy - 4));
-            s.arc((cx, cy - 4), 6, 0, -32768, 10);
-            s.seg((cx - 6, cy - 4), (cx - 6, cy + 4));
-            head(&mut s, (cx - 6, cy + 12), (cx - 6, cy + 3), 8);
+            s.seg((cx + 9, cy + 20), (cx + 9, cy - 6));
+            s.arc((cx, cy - 6), 9, 0, -32768, 12);
+            s.seg((cx - 9, cy - 6), (cx - 9, cy + 6));
+            head(&mut s, (cx - 9, cy + 19), (cx - 9, cy + 4), 12);
         }
         // Roundabout
         11 => {
-            s.ring((cx, cy - 1), 7);
-            s.seg((cx, cy + 6), (cx, cy + 13));
-            s.seg((cx + 5, cy - 6), (cx + 9, cy - 10));
-            head(&mut s, (cx + 14, cy - 14), (cx + 7, cy - 8), 7);
+            s.ring((cx, cy - 2), 10);
+            s.seg((cx, cy + 8), (cx, cy + 20));
+            s.seg((cx + 7, cy - 9), (cx + 13, cy - 15));
+            head(&mut s, (cx + 20, cy - 21), (cx + 10, cy - 12), 10);
         }
         // Off route (warning triangle + exclamation)
         12 => {
-            s.seg((cx, cy - 12), (cx - 12, cy + 10));
-            s.seg((cx - 12, cy + 10), (cx + 12, cy + 10));
-            s.seg((cx + 12, cy + 10), (cx, cy - 12));
-            s.draw(sf, cx, cy, 17, fg, bg);
-            let mut inner = Sign::new(4);
-            inner.seg((cx, cy - 4), (cx, cy + 3));
-            inner.disc((cx, cy + 7), 2);
-            inner.draw(sf, cx, cy, 14, fg, bg);
+            s.seg((cx, cy - 18), (cx - 18, cy + 15));
+            s.seg((cx - 18, cy + 15), (cx + 18, cy + 15));
+            s.seg((cx + 18, cy + 15), (cx, cy - 18));
+            s.draw(sf, cx, cy, 26, fg, bg);
+            let mut inner = Sign::new(6);
+            inner.seg((cx, cy - 6), (cx, cy + 4));
+            inner.disc((cx, cy + 10), 3);
+            inner.draw(sf, cx, cy, 20, fg, bg);
             return;
         }
         // Arrived (flag / pin)
         13 => {
-            s.disc((cx, cy - 4), 8);
-            s.tri([(cx - 7, cy - 1), (cx + 7, cy - 1), (cx, cy + 13)]);
-            s.draw(sf, cx, cy, 17, fg, bg);
+            s.disc((cx, cy - 6), 12);
+            s.tri([(cx - 11, cy - 2), (cx + 11, cy - 2), (cx, cy + 20)]);
+            s.draw(sf, cx, cy, 26, fg, bg);
             let mut hole = Sign::new(1);
-            hole.disc((cx, cy - 4), 3);
-            hole.draw(sf, cx, cy, 6, bg, fg);
+            hole.disc((cx, cy - 6), 5);
+            hole.draw(sf, cx, cy, 9, bg, fg);
             return;
         }
         // Straight / continue
         _ => {
-            s.seg((cx, cy + 13), (cx, cy - 5));
-            head(&mut s, (cx, cy - 14), (cx, cy - 4), 9);
+            s.seg((cx, cy + 20), (cx, cy - 8));
+            head(&mut s, (cx, cy - 21), (cx, cy - 6), 13);
         }
     }
-    s.draw(sf, cx, cy, 18, fg, bg);
+    s.draw(sf, cx, cy, 28, fg, bg);
 }

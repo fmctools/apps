@@ -16,10 +16,10 @@ ASCII = "".join(chr(c) for c in range(32, 127))
 # Keep character sets compact so the watch image (icon + code + MODEL + fonts) stays well under 128 KiB.
 # (Rust name, file, px, characters)
 FONTS = [
-    ("L", "LiberationSans-Bold.ttf", 34, "0123456789. kmftinhArvedOulseMPapHWNco"),
-    ("MB", "LiberationSans-Bold.ttf", 22, "0123456789. kmftihrHNWomeapPulseVRdyngvO·-cAtL"),
-    ("M", "LiberationSans-Regular.ttf", 20, ASCII + "…·°"),
-    ("S", "LiberationSans-Bold.ttf", 15, "0123456789 mfkmihHNW·°"),
+    ("L", "LiberationSans-Bold.ttf", 46, "0123456789. minhoOfrtueAvdPlsMap"),
+    ("MB", "LiberationSans-Bold.ttf", 28, "0123456789. kmftihHWomearnglVTD·"),
+    ("M", "LiberationSans-Regular.ttf", 24, ASCII + "…·°"),
+    ("S", "LiberationSans-Bold.ttf", 21, "0123456789 m"),
 ]
 
 
