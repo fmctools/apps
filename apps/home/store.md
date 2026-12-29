@@ -1,12 +1,14 @@
 Your iPhone's Home on the watch. The app opens on your rooms, with how many lights and switches are on in each, and
-**Scenes** on top. In a room, every accessory shows its state under its name.
+**Scenes** on top. In a room, lights, switches, outlets, fans and blinds have a switch, and every other accessory
+shows its state under its name.
 
 - Tap a light, switch, outlet, fan or blind to turn it on or off.
-- Press and hold a light, fan or blind to set its brightness, speed or position with the crown or the slider.
+- Press and hold a light, fan or blind to set its brightness, speed or position with the crown or **-** and **+**,
+  and turn it on or off there too.
 - Tap a thermostat to set its temperature with the crown or **-** and **+**.
 - Tap a scene to run it.
-- Locks, garage doors, doors and windows, and scenes that lock or open one, ask first: **Unlock?**, **Open?**,
-  **Run?**.
+- Locks, garage doors, doors and windows, and scenes that lock or open one, ask first: **Unlock Front Door?**,
+  **Open Garage Door?**, **Run Good Night?**.
 
 Your iPhone makes every change and tells the watch how it went. A change is sent once. If Home doesn't answer, the
 watch says so and never sends it again on its own, so check before you try again.

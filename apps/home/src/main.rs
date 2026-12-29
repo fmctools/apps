@@ -1,17 +1,17 @@
 //! home: the iPhone's Home on the watch, from FMC Companion (`home.rooms`, `home.controls`, `home.scenes`,
-//! `home.set`, `home.scene`).
+//! `home.set`, `home.scene`). The screens are cmf-look's components (`screen.rs`).
 //!
 //! - The rooms (`screen::rooms_view`): "Scenes", then each room with how many of its lights and switches are on.
-//! - A room (`screen::room_view`): its accessories, each with its state. A tap switches a light, switch, outlet,
-//!   fan or blind; a press and hold opens its level (brightness, speed, position), a tap on a thermostat its
-//!   target. A lock, garage door, door or window asks first (`screen::confirm_view`).
-//! - A level (`screen::level_view`): the crown or the slider sets it; it is sent once the crown rests.
+//! - A room (`screen::room_view`): its accessories, each with its switch or its state. A tap switches a light,
+//!   switch, outlet, fan or blind; a press and hold opens its level (brightness, speed, position), a tap on a
+//!   thermostat its target. A lock, garage door, door or window asks first (`screen::confirm_view`).
+//! - A level (`screen::level_view`): the crown or - and + set it; it is sent once they rest.
 //! - The scenes: a tap runs one; one that locks or opens something asks first.
 //!
 //! The phone does every change and says how it went. A change is sent once: when the phone doesn't answer, or Home
 //! doesn't, the watch says the outcome is unknown and never sends it again by itself. When iOS keeps FMC Companion
 //! from changing Home in the background, the phone shows a notification that does it when tapped, and the watch
-//! says so. BUTTON (the right swipe, `own_back`) goes one screen back, and from the rooms out.
+//! says so. BUTTON (the right swipe, `own_back`) closes a notice, else goes one screen back, and from the rooms out.
 #![cfg_attr(target_os = "none", no_std, no_main)]
 
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
@@ -22,23 +22,22 @@ mod screen;
 #[cfg(not(target_os = "none"))]
 fn main() {}
 
+// - and + of the level, the confirm's X and check, the notice's alert and the check of a scene that ran
+cmf_look::glyph_slots!(6);
+
 #[cfg(target_os = "none")]
 mod device {
     use crate::model::{self, BLOB_MAX, Got, Model, Notice, Target};
-    use crate::screen::{self, ConfirmView, LevelView, RoomView, RoomsView, ScenesView};
-    use cmf_wp2_app::lv::{Batch, Lv, Obj, ROOT};
+    use crate::screen::{self, ConfirmView, Digits, LevelView, RoomView, RoomsView, ScenesView};
+    use cmf_look::{self as look, Batch, Live, Lv, LvError, Obj, ROOT, Taps};
     use cmf_wp2_app::{Api, BUTTON, CROWN, LV, MESSAGE, MSG_MAX, PAUSE, RESUME};
     use companion_rpc::{HomeControl, home};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
 
-    const PRESSED_LONG: i16 = 5;
-    const CLICKED: i16 = 7;
-    const RELEASED: i16 = 8;
-    const VALUE_CHANGED: i16 = 28;
-    /// A press and hold opens the level; the CLICKED that ends the same press must not switch it too.
-    const LONG_GRACE_MS: u32 = 900;
+    /// `Event.y` of LVGL's `LONG_PRESSED`.
+    const LONG_PRESSED: i16 = 5;
     /// The crown sets the level at once on screen and sends it once it has rested this long.
     const SETTLE_MS: u32 = 600;
     /// The buzz of a scene that ran: one short pulse.
@@ -47,6 +46,7 @@ mod device {
     static mut STORE: [u8; BLOB_MAX] = [0; BLOB_MAX];
     // ~5 KB of rooms, scenes and controls, kept off the 8 KiB stack
     static mut MODEL: Model = Model::new();
+    static mut DIGITS: Digits = Digits::new();
 
     #[derive(Clone, Copy)]
     enum View {
@@ -63,13 +63,16 @@ mod device {
         b: Batch,
         model: &'static mut Model,
         view: View,
-        toast: Obj,
+        /// The level screen's number, while it shows.
+        live: Option<Live>,
+        accent: i32,
+        taps: Taps,
+        notice: Obj,
         shown_notice: Option<(Notice, u32)>,
         /// What the rooms or scenes screen was built from: rebuilt (and scrolled back up) only when it changes.
         shown_key: u32,
         /// The level on screen while the crown or a finger moves it, and when it last moved.
         level: Option<(i16, u32)>,
-        long_at: Option<u32>,
         buzz_off: Option<u32>,
     }
 
@@ -106,47 +109,56 @@ mod device {
             }
         }
 
-        /// Leaves the screen (and its toast) and builds the next one with `build`, then the toast over it.
-        fn go(&mut self, build: impl FnOnce(&mut Batch, &mut screen::Flush, &Model) -> Result<View, cmf_wp2_app::lv::LvError>) {
+        /// Leaves the screen (and its notice) and builds the next one with `build`, then the notice over it.
+        fn go(&mut self, build: impl FnOnce(&mut Batch, &mut screen::Flush, &Model, i32) -> Result<View, LvError>) {
             let lv = self.lv;
             let mut flush = |b: &mut Batch| b.submit(&lv);
-            let (old, toast) = (self.root(), self.toast);
-            let r = screen::leave(&mut self.b, toast)
+            let (old, notice, accent) = (self.root(), self.notice, self.accent);
+            let r = screen::leave(&mut self.b, notice)
                 .and_then(|_| screen::leave(&mut self.b, old))
-                .and_then(|_| build(&mut self.b, &mut flush, self.model))
+                .and_then(|_| build(&mut self.b, &mut flush, self.model, accent))
                 .and_then(|v| self.b.submit(&lv).map(|_| v));
-            self.toast = ROOT;
+            self.notice = ROOT;
+            self.live = None;
             if let Ok(v) = r {
                 self.view = v;
             }
+            self.taps.screen_changed(self.api.now());
             self.shown_key = key(self.model);
             self.shown_notice = None;
-            self.toast();
+            self.notice();
         }
 
-        /// The toast, when the notice changed.
-        fn toast(&mut self) {
+        /// The notice over the screen, when it changed.
+        fn notice(&mut self) {
             if self.shown_notice == self.model.notice {
                 return;
             }
             let lv = self.lv;
-            let old = self.toast;
-            let r = screen::leave(&mut self.b, old).and_then(|_| screen::toast(&mut self.b, self.model));
-            self.toast = ROOT;
+            let old = self.notice;
+            let r = screen::leave(&mut self.b, old).and_then(|_| screen::notice(&mut self.b, self.model));
+            self.notice = ROOT;
             if let Ok(t) = r.and_then(|t| self.b.submit(&lv).map(|_| t)) {
-                self.toast = t;
+                self.notice = t;
             }
             self.shown_notice = self.model.notice;
+        }
+
+        /// A tap or BUTTON closes the notice before its time.
+        fn close_notice(&mut self) {
+            self.model.notice = None;
+            self.notice();
+            self.taps.screen_changed(self.api.now());
         }
 
         fn rooms(&mut self) {
             self.model.show(None, self.api.now());
             self.level = None;
-            self.go(|b, f, m| screen::rooms_view(b, f, m).map(View::Rooms));
+            self.go(|b, f, m, a| screen::rooms_view(b, f, m, a).map(View::Rooms));
         }
 
         fn scenes(&mut self) {
-            self.go(|b, f, m| screen::scenes_view(b, f, m).map(View::Scenes));
+            self.go(|b, f, m, _| screen::scenes_view(b, f, m).map(View::Scenes));
         }
 
         fn room(&mut self, room: u16) {
@@ -161,7 +173,7 @@ mod device {
                 Some(i) => model::room_name(self.model, i),
                 None => model::Line::new(),
             };
-            self.go(|b, f, m| screen::room_view(b, f, m, name.as_str()).map(|v| View::Room(v, room)));
+            self.go(|b, f, m, a| screen::room_view(b, f, m, name.as_str(), a).map(|v| View::Room(v, room)));
         }
 
         fn back_to_room(&mut self) {
@@ -175,11 +187,37 @@ mod device {
             let Some(i) = self.model.controls[..self.model.controls_n].iter().position(|c| c.id == id) else { return };
             let value = self.model.controls[i].level;
             self.level = None;
-            self.go(|b, f, m| screen::level_view(b, f, m, i, value).map(View::Level));
+            self.live = None;
+            // SAFETY: one level screen at a time, and the last one's Live is gone
+            let px = unsafe { &mut *core::ptr::addr_of_mut!(DIGITS) };
+            let mut live = None;
+            self.go(|b, f, m, a| {
+                screen::level_view(b, f, m, i, value, a, px).map(|(v, l)| {
+                    live = Some(l);
+                    View::Level(v)
+                })
+            });
+            if matches!(self.view, View::Level(v) if v.id == id) {
+                self.live = live;
+            }
         }
 
         fn confirm(&mut self, target: Target, i: usize) {
-            self.go(|b, f, m| screen::confirm_view(b, f, m, target, i).map(View::Confirm));
+            self.go(|b, f, m, a| screen::confirm_view(b, f, m, target, i, a).map(View::Confirm));
+        }
+
+        /// The screen again from scratch: the accent changed.
+        fn rebuild(&mut self) {
+            match self.view {
+                View::Rooms(_) => self.rooms(),
+                View::Room(_, room) => self.room_screen(room),
+                View::Scenes(_) => self.scenes(),
+                View::Level(v) => self.level_screen(v.id),
+                View::Confirm(v) => match v.target {
+                    Target::Scene { .. } => self.scenes(),
+                    _ => self.back_to_room(),
+                },
+            }
         }
 
         /// The screen again after an answer: in place where it can, so the scroll stays.
@@ -203,11 +241,13 @@ mod device {
                         self.level = None; // the answer came: the control's own value from here
                     }
                     let value = self.level.map_or(self.model.control(v.id).map_or(0, |c| c.level), |(x, _)| x);
-                    let _ = screen::level_update(&mut self.b, &v, self.model, value).and_then(|_| self.b.submit(&self.lv));
+                    if let Some(live) = &mut self.live {
+                        let _ = screen::level_update(&mut self.b, &v, live, self.model, value).and_then(|_| self.b.submit(&self.lv));
+                    }
                 }
                 _ => {}
             }
-            self.toast();
+            self.notice();
         }
 
         fn save(&mut self) {
@@ -283,10 +323,18 @@ mod device {
             self.write(Target::Power { id: c.id, on: !c.on(), secure: false });
         }
 
-        /// The crown or the slider moved the level to `value`.
+        /// The crown or - and + moved the level to `value`.
         fn preview(&mut self, value: i16) {
             self.level = Some((value, self.api.now()));
             self.redraw();
+        }
+
+        /// `delta` detents of the crown, or steps of - and +, from the level on screen.
+        fn step(&mut self, id: u16, delta: i16) {
+            if let Some(c) = self.model.control(id).copied() {
+                let from = self.level.map_or(c.level, |(x, _)| x);
+                self.preview(model::crown_level(self.model, &c, from, delta));
+            }
         }
 
         /// The level rested: send it, and show it until the phone's answer (`0` as the time: not moving).
@@ -302,15 +350,96 @@ mod device {
                 self.level = None;
             }
         }
+
+        /// Leaves the level or the confirm for the screen it came from.
+        fn back(&mut self) -> bool {
+            match self.view {
+                View::Level(_) => {
+                    self.settle();
+                    self.back_to_room();
+                }
+                View::Confirm(v) => match v.target {
+                    Target::Scene { .. } => self.scenes(),
+                    _ => self.back_to_room(),
+                },
+                View::Room(..) | View::Scenes(_) => self.rooms(),
+                View::Rooms(_) => return false,
+            }
+            true
+        }
+
+        /// A tap on `o`.
+        fn tap(&mut self, o: Obj) {
+            if self.notice != ROOT && o == self.notice {
+                return self.close_notice();
+            }
+            match self.view {
+                View::Rooms(v) => {
+                    if v.scenes != ROOT && o == v.scenes {
+                        self.scenes();
+                    } else if let Some(k) = v.rows[..v.n].iter().position(|&r| r == o) {
+                        let room = self.model.rooms[k].room;
+                        self.room(room);
+                    }
+                }
+                View::Room(v, _) => {
+                    if let Some(k) = v.rows[..v.n].iter().position(|&r| r == o) {
+                        self.tap_control(k);
+                    }
+                }
+                View::Scenes(v) => {
+                    if let Some(k) = v.rows[..v.n].iter().position(|&r| r == o) {
+                        let s = self.model.scenes[k];
+                        if s.secure() {
+                            self.confirm(Target::Scene { id: s.id, secure: true }, k);
+                        } else {
+                            self.write(Target::Scene { id: s.id, secure: false });
+                        }
+                    }
+                }
+                View::Level(v) => {
+                    if v.power != ROOT && o == v.power {
+                        if let Some(c) = self.model.control(v.id).copied() {
+                            self.write(Target::Power { id: c.id, on: !c.on(), secure: false });
+                        }
+                    } else if o == v.minus.obj || o == v.plus.obj {
+                        // a tap is two detents for a percent (10 %), one step for a thermostat
+                        let thermostat = self.model.control(v.id).is_some_and(|c| c.kind == home::THERMOSTAT);
+                        let n = if thermostat { 1 } else { 2 };
+                        self.step(v.id, if o == v.plus.obj { n } else { -n });
+                    }
+                }
+                View::Confirm(v) => {
+                    if o == v.yes {
+                        self.write(v.target);
+                        self.back();
+                    } else if o == v.cancel {
+                        self.back();
+                    }
+                }
+            }
+        }
+
+        /// The crown is the list's, or the level's.
+        fn knob(&mut self) {
+            let o = match self.view {
+                View::Rooms(v) => v.root,
+                View::Room(v, _) => v.root,
+                View::Scenes(v) => v.root,
+                View::Level(v) => v.root,
+                View::Confirm(_) => return,
+            };
+            let _ = self.b.knob(o).and_then(|_| self.b.submit(&self.lv));
+        }
     }
 
     fn main(api: &'static Api) -> i32 {
         let Some(lv) = api.lv() else { return -95 }; // loader older than ABI 1.2
         let Some(mut b) = Batch::new() else { return -1 };
-        if screen::fonts(&mut b).and_then(|_| b.submit(&lv)).is_err() {
+        if look::font(&mut b).and_then(|_| b.submit(&lv)).is_err() {
             return 1;
         }
-        if screen::theme(&mut b).and_then(|_| b.submit(&lv)).is_err() {
+        if look::theme(&mut b).and_then(|_| b.submit(&lv)).is_err() {
             return 2;
         }
         let model = unsafe { &mut *core::ptr::addr_of_mut!(MODEL) };
@@ -327,11 +456,13 @@ mod device {
             b,
             model,
             view: placeholder,
-            toast: ROOT,
+            live: None,
+            accent: look::accent(api),
+            taps: Taps::new(),
+            notice: ROOT,
             shown_notice: None,
             shown_key: 0,
             level: None,
-            long_at: None,
             buzz_off: None,
         };
         api.own_back(true); // the right swipe goes one screen back, not out (no-op before ABI 1.3)
@@ -365,19 +496,16 @@ mod device {
             }
             let Some(e) = e else { continue };
             match e.kind {
-                BUTTON => match app.view {
-                    View::Level(_) => {
-                        app.settle();
-                        app.back_to_room();
+                BUTTON => {
+                    app.taps.cancel();
+                    if app.notice != ROOT {
+                        app.close_notice();
+                    } else if !app.back() {
+                        break;
                     }
-                    View::Confirm(v) => match v.target {
-                        Target::Scene { .. } => app.scenes(),
-                        _ => app.back_to_room(),
-                    },
-                    View::Room(..) | View::Scenes(_) => app.rooms(),
-                    View::Rooms(_) => break,
-                },
+                }
                 PAUSE => {
+                    app.taps.cancel();
                     app.settle();
                     app.stop_buzz();
                     paused = true;
@@ -385,86 +513,40 @@ mod device {
                 RESUME => {
                     paused = false;
                     app.model.ask_now(api.now());
-                    app.redraw();
+                    let accent = look::accent(api);
+                    if accent != app.accent {
+                        // the old accent's glyphs give their slots to the new one's
+                        look::glyph::release_color(app.accent as u16);
+                        app.accent = accent;
+                        app.rebuild();
+                    } else {
+                        app.redraw();
+                    }
                 }
                 MESSAGE => {
                     while let Some(m) = api.recv(&mut msg) {
                         app.message(m);
                     }
                 }
-                CROWN if !paused => {
-                    if let View::Level(v) = app.view {
-                        if let Some(c) = app.model.control(v.id).copied() {
-                            let from = app.level.map_or(c.level, |(x, _)| x);
-                            app.preview(model::crown_level(app.model, &c, from, e.delta));
+                CROWN if !paused => match app.view {
+                    View::Level(v) => app.step(v.id, e.delta),
+                    // the loader had the crown as the app opened
+                    _ => app.knob(),
+                },
+                LV if !paused && e.y == LONG_PRESSED => {
+                    app.taps.cancel(); // the lift that ends the hold is no tap
+                    if let View::Room(v, _) = app.view {
+                        if let Some(k) = v.rows[..v.n].iter().position(|r| r.0 == e.x as u16) {
+                            let c = app.model.controls[k];
+                            if app.notice == ROOT && model::has_level(&c) {
+                                app.level_screen(c.id);
+                            }
                         }
                     }
                 }
                 LV if !paused => {
-                    let h = e.x as u16;
-                    match (app.view, e.y) {
-                        (View::Rooms(v), CLICKED) => {
-                            if v.scenes != ROOT && h == v.scenes.0 {
-                                app.scenes();
-                            } else if let Some(k) = v.rows[..v.n].iter().position(|r| r.0 == h) {
-                                let room = app.model.rooms[k].room;
-                                app.room(room);
-                            }
-                        }
-                        (View::Room(v, _), PRESSED_LONG) => {
-                            if let Some(k) = v.rows[..v.n].iter().position(|r| r.0 == h) {
-                                let c = app.model.controls[k];
-                                if model::has_level(&c) {
-                                    app.long_at = Some(now);
-                                    app.level_screen(c.id);
-                                }
-                            }
-                        }
-                        (View::Room(v, _), CLICKED) => {
-                            if let Some(k) = v.rows[..v.n].iter().position(|r| r.0 == h) {
-                                app.tap_control(k);
-                            }
-                        }
-                        (View::Scenes(v), CLICKED) => {
-                            if let Some(k) = v.rows[..v.n].iter().position(|r| r.0 == h) {
-                                let s = app.model.scenes[k];
-                                if s.secure() {
-                                    app.confirm(Target::Scene { id: s.id, secure: true }, k);
-                                } else {
-                                    app.write(Target::Scene { id: s.id, secure: false });
-                                }
-                            }
-                        }
-                        (View::Level(v), CLICKED) if h == v.power.0 => {
-                            // the CLICKED that ends the press and hold that opened this screen
-                            if app.long_at.take().is_some_and(|t| now.wrapping_sub(t) < LONG_GRACE_MS) {
-                                continue;
-                            }
-                            if let Some(c) = app.model.control(v.id).copied() {
-                                app.write(Target::Power { id: c.id, on: !c.on(), secure: false });
-                            }
-                        }
-                        (View::Level(v), CLICKED) if v.minus != ROOT && (h == v.minus.0 || h == v.plus.0) => {
-                            if let Some(c) = app.model.control(v.id).copied() {
-                                let from = app.level.map_or(c.level, |(x, _)| x);
-                                let step = if h == v.plus.0 { 1 } else { -1 };
-                                app.preview(model::crown_level(app.model, &c, from, step));
-                            }
-                        }
-                        (View::Level(v), VALUE_CHANGED) if h == v.slider.0 => app.preview(e.delta),
-                        (View::Level(v), RELEASED) if h == v.slider.0 => app.settle(),
-                        (View::Confirm(v), CLICKED) if h == v.yes.0 => {
-                            app.write(v.target);
-                            match v.target {
-                                Target::Scene { .. } => app.scenes(),
-                                _ => app.back_to_room(),
-                            }
-                        }
-                        (View::Confirm(v), CLICKED) if h == v.cancel.0 => match v.target {
-                            Target::Scene { .. } => app.scenes(),
-                            _ => app.back_to_room(),
-                        },
-                        _ => {}
+                    if let Some(o) = app.taps.event(&e, now) {
+                        app.tap(o);
                     }
                 }
                 _ => {}

@@ -230,6 +230,14 @@ impl Model {
         self.write.and_then(|w| w.target.control())
     }
 
+    /// The power a write on its way asks of control `id`: its switch shows that until the answer.
+    pub fn power_target(&self, id: u16) -> Option<bool> {
+        match self.write?.target {
+            Target::Power { id: c, on, .. } if c == id => Some(on),
+            _ => None,
+        }
+    }
+
     pub fn control(&self, id: u16) -> Option<&HomeControl> {
         self.controls[..self.controls_n].iter().find(|c| c.id == id)
     }
@@ -620,15 +628,16 @@ impl Model {
 // ---------------------------------------------------------------------------------------------------------------
 // text
 
-/// A short line for the screen, built with `write!`.
+/// A short line for the screen, built with `write!`: at most 120 bytes, under the loader's 128 B of text, cut
+/// at a character so it stays valid UTF-8.
 pub struct Line {
-    buf: [u8; 72],
+    buf: [u8; 120],
     len: usize,
 }
 
 impl Line {
     pub const fn new() -> Line {
-        Line { buf: [0; 72], len: 0 }
+        Line { buf: [0; 120], len: 0 }
     }
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(&self.buf[..self.len]).unwrap_or("")
@@ -637,8 +646,9 @@ impl Line {
 
 impl core::fmt::Write for Line {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let n = s.len().min(self.buf.len() - self.len);
-        self.buf[self.len..self.len + n].copy_from_slice(&s.as_bytes()[..n]);
+        let s = rpc::utf8_cut(s.as_bytes(), self.buf.len() - self.len);
+        let n = s.len();
+        self.buf[self.len..self.len + n].copy_from_slice(s.as_bytes());
         self.len += n;
         Ok(())
     }
@@ -703,7 +713,7 @@ pub fn scene_name(m: &Model, i: usize) -> Line {
 }
 
 /// A temperature in 0.1 °C as the phone shows it, a plain number: "21.5" or "71". The watch's fonts have no
-/// degree sign (it draws as a blank), so the level screen draws a ring after the number instead.
+/// degree sign (it draws as a blank).
 pub fn temp(tenths_c: i16, fahrenheit: bool, out: &mut Line) {
     let t = tenths_c as i32;
     if fahrenheit {
@@ -806,13 +816,37 @@ pub fn secure_action(c: &HomeControl) -> (&'static str, &'static str) {
     }
 }
 
-/// The level screen's value: "80%", "21.5" (the screen draws the degree ring).
+/// The level screen's number, in the stock dot digits (which have no percent or degree sign): "80", "21.5".
 pub fn level_text(m: &Model, c: &HomeControl, value: i16, out: &mut Line) {
     if c.kind == home::THERMOSTAT {
         temp(value, m.head.fahrenheit, out);
     } else {
-        let _ = write!(out, "{value}%");
+        let _ = write!(out, "{value}");
     }
+}
+
+/// What the level screen's number is, under the control's name: "Brightness, percent".
+pub fn level_caption(c: &HomeControl) -> &'static str {
+    match c.kind {
+        home::THERMOSTAT => "Target temperature",
+        home::FAN => "Speed, percent",
+        home::LIGHT => "Brightness, percent",
+        _ => "Open, percent",
+    }
+}
+
+/// The confirm's question: "Unlock Front Door?", or for a scene that locks or opens something, "Run Good Night?
+/// It locks, unlocks or opens something".
+pub fn confirm_text(m: &Model, target: Target, i: usize) -> Line {
+    let mut l = Line::new();
+    let _ = match target {
+        Target::Scene { .. } => write!(l, "Run {}? It locks, unlocks or opens something", scene_name(m, i).as_str()),
+        _ => {
+            let (_, verb) = secure_action(&m.controls[i]);
+            write!(l, "{verb} {}?", control_name(m, i).as_str())
+        }
+    };
+    l
 }
 
 /// The level one crown detent away from `value`: 5 % for brightness, speed and position; one step of the

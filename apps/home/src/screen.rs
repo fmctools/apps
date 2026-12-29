@@ -1,162 +1,60 @@
-//! The screens, in the stock look (`cmf_wp2_app::stock`):
-//! - the rooms: "Scenes", then each room of the Home with how many of its lights and switches are on;
-//! - a room: a row card per control, its state under its name, a switch on the right for lights, switches,
-//!   outlets, fans and blinds;
-//! - the scenes: a row per scene;
-//! - a level: a light's brightness, a fan's speed, a blind's position or a thermostat's target, big, set with the
-//!   crown or the slider, and On/Off under it;
-//! - the confirm before a lock, a garage door, a door, a window or a scene that touches one.
+//! The screens, from cmf-look's components (docs/components.md):
+//! - the rooms: a list, "Scenes" first, then each room of the Home with how many of its lights and switches are on;
+//! - a room: a card per control. Lights, switches, outlets, fans and blinds have a switch; the rest say their state
+//!   under their name;
+//! - the scenes: a card per scene;
+//! - a level: a light's brightness, a fan's speed, a blind's position or a thermostat's target in the stock dot
+//!   digits, set with the crown or the - and + buttons, and Turn on / Turn off over them;
+//! - the stock confirm before a lock, a garage door, a door, a window or a scene that touches one;
+//! - a notice about the last change, over the screen in the stock empty state, until a tap or its time is up.
 //!
-//! Each screen is one root under `ROOT`, built hidden over as many batches as it needs and shown in the last one;
-//! leaving it deletes the root and everything in it. A notice about the last change sits over the screen, at the
-//! bottom, in a toast of its own.
+//! Each screen is one root under `ROOT`, built over as many batches as it needs; leaving it deletes the root and
+//! everything in it.
 
-use crate::model::{self, CONTROLS_MAX, Model, ROOMS_MAX, SCENES_MAX, Status, Target};
-use cmf_wp2_app::lv::*;
-use cmf_wp2_app::stock::{self, ACCENT, BLACK, CIRCLE, GREY, LETTER_BG, ROW_BG, ROW_PRESSED, SCREEN, WHITE};
+use crate::model::{self, CONTROLS_MAX, Model, Notice, ROOMS_MAX, SCENES_MAX, Status, Target};
+use cmf_look::{self as look, Align, Batch, Button, Fill, Glyph, GREY, Live, LvError, Obj, ROOT, Switch, WHITE, dots};
+use cmf_wp2_app::lv::{BUF, Ev, Flag};
 use companion_rpc::{HomeControl, home};
 
-/// Font slots: the system font is 0.
-pub const F24: u8 = 1;
-pub const F48: u8 = 2;
-/// Needs attention: iOS red, #FF3B30.
-pub const RED: i32 = 0xF9C6;
+/// The level's number in dots: four characters ("21.5", "100").
+pub const DIGITS_W: i32 = look::pick_w(4, dots::PITCH);
+pub type Digits = dots::Pixels<{ look::pick_px(4, dots::PITCH) }>;
 
-const ROW_1: i32 = 72;
-const ROW_2: i32 = 100;
-const TEXT_X: i16 = 64;
-const MSG_W: i32 = 340;
-const SWITCH_W: i32 = 64;
-const SWITCH_H: i32 = 36;
-const KNOB: i32 = 28;
-const SLIDER_W: i32 = 300;
+/// Where the level screen's lines sit: what the number is, under the caption; the thermostat's state or Turn on /
+/// Turn off, between the number and the - and + pair.
+const ABOUT_Y: i16 = 112;
+const STATE_Y: i16 = 252;
+const POWER_Y: i16 = 246;
 
-// bytes one row can take: flush first when fewer are left
-const GROUP: usize = 700;
+// bytes one card can take: flush first when fewer are left
+const GROUP: usize = 600;
 
 pub type Flush<'a> = dyn FnMut(&mut Batch) -> Result<(), LvError> + 'a;
 
-fn room(b: &mut Batch, flush: &mut Flush) -> Result<(), LvError> {
+fn space(b: &mut Batch, flush: &mut Flush) -> Result<(), LvError> {
     if b.bytes().len() + GROUP > BUF { flush(b) } else { Ok(()) }
 }
 
-/// The fonts, in a batch of their own.
-pub fn fonts(b: &mut Batch) -> Result<(), LvError> {
-    stock::font(b)?;
-    b.font(F24, StockFont::F24M)?;
-    b.font(F48, StockFont::F48M)
-}
-
-/// Black behind everything, the system font and white text: first, once.
-pub fn theme(b: &mut Batch) -> Result<(), LvError> {
-    stock::theme(b)?;
-    b.style(ROOT, Prop::BgColor, 0, BLACK)
-}
-
-fn root(b: &mut Batch, scroll: bool) -> Result<Obj, LvError> {
-    let r = b.create(Class::Obj, ROOT)?;
-    b.size(r, SCREEN, SCREEN)?;
-    for p in [Prop::PadTop, Prop::PadLeft, Prop::PadRight, Prop::BorderWidth, Prop::BgOpa, Prop::Radius] {
-        b.style(r, p, 0, 0)?;
-    }
-    b.style(r, Prop::TextAlign, 0, 2)?; // LV_TEXT_ALIGN_CENTER, inherited by every label
-    b.flags(r, &[Flag::Hidden], &[Flag::Scrollable])?;
-    if !scroll {
-        b.knob(r)?; // not scrollable: the crown sends CROWN events
-    }
-    Ok(r)
-}
-
-fn label(b: &mut Batch, parent: Obj, text: &str, w: i32, x: i16, y: i32) -> Result<Obj, LvError> {
-    let l = b.create(Class::Label, parent)?;
-    b.size(l, w, CONTENT)?;
-    b.text(l, text)?;
-    b.align(l, Align::TopMid, x, y as i16)?;
-    Ok(l)
-}
-
-fn small(b: &mut Batch, l: Obj, color: i32) -> Result<(), LvError> {
-    b.style(l, Prop::TextFont, 0, F24 as i32)?;
-    b.style(l, Prop::TextColor, 0, color)
-}
-
-fn title(b: &mut Batch, r: Obj, text: &str) -> Result<Obj, LvError> {
-    let t = label(b, r, text, stock::ROW_W - 80, 0, stock::TITLE_Y)?;
-    b.long_mode(t, LongMode::Dot)?;
-    b.size(t, stock::ROW_W - 80, 40)?;
-    b.style(t, Prop::TextColor, 0, ACCENT)?;
-    Ok(t)
-}
-
-/// The crown scrolls it; then it shows.
-fn finish(b: &mut Batch, r: Obj) -> Result<(), LvError> {
-    b.flags(r, &[Flag::Scrollable], &[])?;
-    b.style(r, Prop::PadBottom, 0, SCREEN / 2)?; // the last row can scroll up to the middle
-    b.scroll_bar(r)?;
-    b.knob(r)?;
-    b.flags(r, &[], &[Flag::Hidden])
-}
-
-/// A tappable row card at `y`.
-fn row(b: &mut Batch, r: Obj, h: i32, y: i32, hold: bool) -> Result<Obj, LvError> {
-    let c = stock::card(b, r, h)?;
-    b.align(c, Align::TopMid, 0, y as i16)?;
-    if hold {
-        b.events(c, &[Ev::Clicked, Ev::LongPressed])?;
-    } else {
-        b.events(c, &[Ev::Clicked])?;
-    }
-    b.style(c, Prop::BgColor, stock::PRESSED, ROW_PRESSED)?;
-    Ok(c)
-}
-
-/// One line ending in "...".
-fn row_text(b: &mut Batch, c: Obj, text: &str, w: i32) -> Result<Obj, LvError> {
-    let t = b.create(Class::Label, c)?;
-    b.size(t, w, 40)?;
-    b.long_mode(t, LongMode::Dot)?;
-    b.style(t, Prop::TextAlign, 0, 1)?; // LV_TEXT_ALIGN_LEFT: the root centres
-    b.text(t, text)?;
-    Ok(t)
-}
-
-/// A round dot in a row card, left: lit (accent) or not.
-fn dot(b: &mut Batch, card: Obj, color: i32) -> Result<Obj, LvError> {
-    let d = b.create(Class::Obj, card)?;
-    b.flags(d, &[], &[Flag::Clickable, Flag::Scrollable])?; // a press goes to the card
-    b.size(d, 18, 18)?;
-    b.style(d, Prop::Radius, 0, CIRCLE)?;
-    b.style(d, Prop::BorderWidth, 0, 0)?;
-    b.style(d, Prop::BgColor, 0, color)?;
-    b.style(d, Prop::BgOpa, 0, 255)?;
-    b.align(d, Align::LeftMid, 30, 0)?;
-    Ok(d)
-}
-
-fn message(b: &mut Batch, r: Obj, text: &str, y: i32) -> Result<Obj, LvError> {
-    let l = label(b, r, text, MSG_W, 0, y)?;
-    b.long_mode(l, LongMode::Wrap)?;
-    b.style(l, Prop::TextColor, 0, GREY)?;
-    Ok(l)
-}
-
-/// Under the list: the values are from earlier.
-fn note_line(b: &mut Batch, r: Obj, m: &Model, y: i32) -> Result<(), LvError> {
-    if let Some(t) = model::live_note(m) {
-        let l = label(b, r, t, MSG_W, 0, y + 8)?;
-        small(b, l, GREY)?;
-        b.long_mode(l, LongMode::Wrap)?;
+/// Over the list: what keeps it from being fresh, where it can't be missed.
+fn alert(b: &mut Batch, list: Obj, m: &Model) -> Result<(), LvError> {
+    if let Some(t) = model::note(m) {
+        let l = look::note(b, list, t)?;
+        look::ink(b, l, WHITE)?;
     }
     Ok(())
 }
 
-/// Over the list: what keeps it from being fresh, where it can't be missed. Where the rows start.
-fn alert(b: &mut Batch, r: Obj, m: &Model, y: i32) -> Result<i32, LvError> {
-    let Some(t) = model::note(m) else { return Ok(y) };
-    let l = label(b, r, t, MSG_W, 0, y)?;
-    small(b, l, WHITE)?;
-    b.long_mode(l, LongMode::Wrap)?;
-    Ok(y + 76)
+/// Under the list: the values are from earlier.
+fn live_note(b: &mut Batch, list: Obj, m: &Model) -> Result<(), LvError> {
+    if let Some(t) = model::live_note(m) {
+        look::note(b, list, t)?;
+    }
+    Ok(())
+}
+
+/// A name the phone keeps to itself ("Room 3", "Light 2") is grey.
+fn name_ink(hidden: bool) -> i32 {
+    if hidden { GREY } else { WHITE }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -172,50 +70,41 @@ pub struct RoomsView {
     pub n: usize,
 }
 
-pub fn rooms_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<RoomsView, LvError> {
-    room(b, flush)?;
-    let r = root(b, true)?;
-    title(b, r, "Home")?;
-    let mut v = RoomsView { root: r, scenes: ROOT, rows: [ROOT; ROOMS_MAX], n: 0 };
-    let mut y = stock::TOP;
+pub fn rooms_view(b: &mut Batch, flush: &mut Flush, m: &Model, accent: i32) -> Result<RoomsView, LvError> {
+    space(b, flush)?;
+    let (list, _) = look::titled_list(b, "Home", look::accent_text(accent))?;
+    let mut v = RoomsView { root: list, scenes: ROOT, rows: [ROOT; ROOMS_MAX], n: 0 };
     if m.rooms_n == 0 && m.scenes_n == 0 {
-        message(b, r, model::empty_text(m), y + 40)?;
-        return finish(b, r).map(|_| v);
+        look::note(b, list, model::empty_text(m))?;
+        return Ok(v);
     }
-    y = alert(b, r, m, y)?;
+    alert(b, list, m)?;
     if m.scenes_n > 0 {
-        let c = row(b, r, ROW_1, y, false)?;
-        dot(b, c, ACCENT)?;
-        let t = row_text(b, c, "Scenes", stock::ROW_W - TEXT_X as i32 - 110)?;
-        b.align(t, Align::LeftMid, TEXT_X, 0)?;
-        v.scenes = c;
-        y += ROW_1 + stock::ROW_GAP;
+        let mut n = model::Line::new();
+        let _ = core::fmt::Write::write_fmt(&mut n, format_args!("{}", m.scenes_n));
+        let _ = core::fmt::Write::write_str(&mut n, if m.scenes_n == 1 { " scene" } else { " scenes" });
+        v.scenes = look::value_row(b, list, "Scenes", n.as_str())?.0;
     }
     for i in 0..m.rooms_n {
-        room(b, flush)?;
+        space(b, flush)?;
         let rm = &m.rooms[i];
-        let c = row(b, r, ROW_1, y, false)?;
-        v.rows[i] = c;
-        dot(b, c, if rm.on > 0 { ACCENT } else { LETTER_BG })?;
         let name = model::room_name(m, i);
-        let t = row_text(b, c, name.as_str(), stock::ROW_W - TEXT_X as i32 - 110)?;
-        if rm.name.is_empty() {
-            b.style(t, Prop::TextColor, 0, GREY)?;
-        }
-        b.align(t, Align::LeftMid, TEXT_X, 0)?;
-        if rm.on > 0 {
+        let (card, label) = if rm.on > 0 {
             let mut n = model::Line::new();
             let _ = core::fmt::Write::write_fmt(&mut n, format_args!("{} on", rm.on));
-            let d = b.create(Class::Label, c)?;
-            small(b, d, GREY)?;
-            b.text(d, n.as_str())?;
-            b.align(d, Align::RightMid, -36, 0)?;
+            let (c, l, _) = look::value_row(b, list, name.as_str(), n.as_str())?;
+            (c, l)
+        } else {
+            look::row(b, list, name.as_str())?
+        };
+        if rm.name.is_empty() {
+            look::ink(b, label, GREY)?;
         }
-        y += ROW_1 + stock::ROW_GAP;
+        v.rows[i] = card;
     }
     v.n = m.rooms_n;
-    note_line(b, r, m, y)?;
-    finish(b, r)?;
+    space(b, flush)?;
+    live_note(b, list, m)?;
     Ok(v)
 }
 
@@ -223,29 +112,35 @@ pub fn rooms_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<RoomsVi
 // a room
 
 #[derive(Clone, Copy, Debug)]
+enum Part {
+    /// A light, switch, outlet, fan or blind: its switch, and its name (grey while it doesn't answer).
+    Switch { name: Obj, switch: Switch },
+    /// The rest: its state under its name.
+    Value(Obj),
+}
+
+#[derive(Clone, Copy, Debug)]
 pub struct RoomView {
     pub root: Obj,
     pub rows: [Obj; CONTROLS_MAX],
-    dots: [Obj; CONTROLS_MAX],
-    details: [Obj; CONTROLS_MAX],
-    pills: [Obj; CONTROLS_MAX],
-    knobs: [Obj; CONTROLS_MAX],
+    parts: [Option<Part>; CONTROLS_MAX],
     /// The control of each row, to tell a change of values from a change of rows.
     pub ids: [u16; CONTROLS_MAX],
     kinds: [u8; CONTROLS_MAX],
     pub n: usize,
     /// What the screen showed: rebuilt when these change.
     shape: (bool, Status, u32),
+    accent: i32,
 }
 
-/// The switch on a row: lights, switches, outlets, fans, blinds. Secure ones are changed through the confirm.
-fn has_pill(c: &HomeControl) -> bool {
+/// A switch on the row: lights, switches, outlets, fans, blinds. Secure ones are changed through the confirm.
+fn has_switch(c: &HomeControl) -> bool {
     c.has(HomeControl::SWITCHABLE) && !c.has(HomeControl::SECURE)
 }
 
-fn detail_color(c: &HomeControl) -> i32 {
+fn detail_color(c: &HomeControl, accent: i32) -> i32 {
     if c.has(HomeControl::ATTENTION) || (c.kind == home::LOCK && c.state == 2) {
-        RED
+        look::accent_text(accent)
     } else if c.has(HomeControl::UNREACHABLE) {
         GREY
     } else if model::active(c) {
@@ -266,23 +161,19 @@ fn shape(m: &Model) -> (bool, Status, u32) {
     (m.controls_fetched, m.status, h)
 }
 
-pub fn room_view(b: &mut Batch, flush: &mut Flush, m: &Model, name: &str) -> Result<RoomView, LvError> {
-    room(b, flush)?;
-    let r = root(b, true)?;
-    title(b, r, name)?;
+pub fn room_view(b: &mut Batch, flush: &mut Flush, m: &Model, name: &str, accent: i32) -> Result<RoomView, LvError> {
+    space(b, flush)?;
+    let (list, _) = look::titled_list(b, name, WHITE)?;
     let mut v = RoomView {
-        root: r,
+        root: list,
         rows: [ROOT; CONTROLS_MAX],
-        dots: [ROOT; CONTROLS_MAX],
-        details: [ROOT; CONTROLS_MAX],
-        pills: [ROOT; CONTROLS_MAX],
-        knobs: [ROOT; CONTROLS_MAX],
+        parts: [None; CONTROLS_MAX],
         ids: [0; CONTROLS_MAX],
         kinds: [0; CONTROLS_MAX],
         n: 0,
         shape: shape(m),
+        accent,
     };
-    let mut y = stock::TOP;
     if m.controls_n == 0 {
         let text = if m.controls_fetched && m.status == Status::Ok {
             "Nothing to show in this room"
@@ -291,79 +182,59 @@ pub fn room_view(b: &mut Batch, flush: &mut Flush, m: &Model, name: &str) -> Res
         } else {
             model::empty_text(m)
         };
-        message(b, r, text, y + 40)?;
-        return finish(b, r).map(|_| v);
+        look::note(b, list, text)?;
+        return Ok(v);
     }
-    y = alert(b, r, m, y)?;
+    alert(b, list, m)?;
     for i in 0..m.controls_n {
-        room(b, flush)?;
+        space(b, flush)?;
         let c = &m.controls[i];
-        let card = row(b, r, ROW_2, y, true)?;
+        let name = model::control_name(m, i);
+        let (card, part) = if has_switch(c) {
+            let (card, label, switch) = look::switch_row(b, list, name.as_str(), c.on())?;
+            (card, Part::Switch { name: label, switch })
+        } else {
+            let (card, label, value) = look::value_row(b, list, name.as_str(), "")?;
+            look::ink(b, label, name_ink(c.name.is_empty()))?;
+            (card, Part::Value(value))
+        };
+        if c.has(HomeControl::LEVEL) && !c.has(HomeControl::SECURE) {
+            // a press and hold opens its level
+            b.events(card, &[Ev::Pressed, Ev::Clicked, Ev::LongPressed])?;
+        }
         v.rows[i] = card;
+        v.parts[i] = Some(part);
         v.ids[i] = c.id;
         v.kinds[i] = c.kind;
-        v.dots[i] = dot(b, card, LETTER_BG)?;
-        let pill = has_pill(c);
-        let name = model::control_name(m, i);
-        let t = row_text(b, card, name.as_str(), stock::ROW_W - TEXT_X as i32 - if pill { 120 } else { 44 })?;
-        if c.name.is_empty() {
-            b.style(t, Prop::TextColor, 0, GREY)?;
-        }
-        b.align(t, Align::TopLeft, TEXT_X, 12)?;
-        let d = b.create(Class::Label, card)?;
-        b.size(d, stock::ROW_W - TEXT_X as i32 - if pill { 120 } else { 44 }, 32)?;
-        b.long_mode(d, LongMode::Dot)?;
-        b.style(d, Prop::TextAlign, 0, 1)?;
-        small(b, d, GREY)?;
-        b.align(d, Align::TopLeft, TEXT_X, 56)?;
-        v.details[i] = d;
-        if pill {
-            let p = b.create(Class::Obj, card)?;
-            b.size(p, SWITCH_W, SWITCH_H)?;
-            b.align(p, Align::RightMid, -stock::PAD_R as i16, 0)?;
-            b.style(p, Prop::Radius, 0, CIRCLE)?;
-            b.style(p, Prop::BorderWidth, 0, 0)?;
-            b.style(p, Prop::BgOpa, 0, 255)?;
-            b.flags(p, &[], &[Flag::Clickable, Flag::Scrollable])?;
-            let k = b.create(Class::Obj, p)?;
-            b.size(k, KNOB, KNOB)?;
-            b.style(k, Prop::Radius, 0, CIRCLE)?;
-            b.style(k, Prop::BgColor, 0, WHITE)?;
-            b.style(k, Prop::BgOpa, 0, 255)?;
-            b.style(k, Prop::BorderWidth, 0, 0)?;
-            b.flags(k, &[], &[Flag::Clickable, Flag::Scrollable])?;
-            v.pills[i] = p;
-            v.knobs[i] = k;
-        }
         values(b, &v, m, i)?;
-        y += ROW_2 + stock::ROW_GAP;
     }
     v.n = m.controls_n;
-    note_line(b, r, m, y)?;
-    finish(b, r)?;
+    space(b, flush)?;
+    live_note(b, list, m)?;
     Ok(v)
 }
 
-/// Row `i`'s values: the dot, the line under the name, the switch.
+/// Row `i`'s values: its switch, or the line under its name.
 fn values(b: &mut Batch, v: &RoomView, m: &Model, i: usize) -> Result<(), LvError> {
     let c = &m.controls[i];
-    let mut d = model::Line::new();
-    if m.writing() == Some(c.id) {
-        d = model::Line::new();
-        let _ = core::fmt::Write::write_str(&mut d, "Sending...");
-    } else {
-        model::detail(m, c, &mut d);
+    let away = c.has(HomeControl::UNREACHABLE);
+    match v.parts[i] {
+        Some(Part::Switch { name, switch }) => {
+            look::set_switch(b, switch, !away && m.power_target(c.id).unwrap_or(c.on()))?;
+            look::ink(b, name, name_ink(c.name.is_empty() || away))
+        }
+        Some(Part::Value(value)) => {
+            let mut d = model::Line::new();
+            if m.writing() == Some(c.id) {
+                let _ = core::fmt::Write::write_str(&mut d, "Sending...");
+            } else {
+                model::detail(m, c, &mut d);
+            }
+            b.text(value, d.as_str())?;
+            look::ink(b, value, detail_color(c, v.accent))
+        }
+        None => Ok(()),
     }
-    let lit = model::active(c) && !c.has(HomeControl::UNREACHABLE);
-    b.style(v.dots[i], Prop::BgColor, 0, if lit { ACCENT } else { LETTER_BG })?;
-    b.text(v.details[i], d.as_str())?;
-    b.style(v.details[i], Prop::TextColor, 0, detail_color(c))?;
-    if v.pills[i] != ROOT {
-        let on = c.on() && !c.has(HomeControl::UNREACHABLE);
-        b.style(v.pills[i], Prop::BgColor, 0, if on { ACCENT } else { LETTER_BG })?;
-        b.align(v.knobs[i], if on { Align::RightMid } else { Align::LeftMid }, if on { -4 } else { 4 }, 0)?;
-    }
-    Ok(())
 }
 
 /// The room's new values in place (the scroll stays where it is); `false` when its rows changed and the screen
@@ -374,12 +245,12 @@ pub fn room_update(b: &mut Batch, flush: &mut Flush, v: &RoomView, m: &Model) ->
     }
     for i in 0..v.n {
         let c = &m.controls[i];
-        if v.ids[i] != c.id || v.kinds[i] != c.kind || (v.pills[i] != ROOT) != has_pill(c) {
+        if v.ids[i] != c.id || v.kinds[i] != c.kind || matches!(v.parts[i], Some(Part::Switch { .. })) != has_switch(c) {
             return Ok(false);
         }
     }
     for i in 0..v.n {
-        room(b, flush)?;
+        space(b, flush)?;
         values(b, v, m, i)?;
     }
     Ok(true)
@@ -396,42 +267,30 @@ pub struct ScenesView {
 }
 
 pub fn scenes_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<ScenesView, LvError> {
-    room(b, flush)?;
-    let r = root(b, true)?;
-    title(b, r, "Scenes")?;
-    let mut v = ScenesView { root: r, rows: [ROOT; SCENES_MAX], n: 0 };
-    let mut y = stock::TOP;
+    space(b, flush)?;
+    let (list, _) = look::titled_list(b, "Scenes", WHITE)?;
+    let mut v = ScenesView { root: list, rows: [ROOT; SCENES_MAX], n: 0 };
     if m.scenes_n == 0 {
-        message(b, r, if m.status == Status::Ok { "No scenes in Home" } else { model::empty_text(m) }, y + 40)?;
-        return finish(b, r).map(|_| v);
+        look::note(b, list, if m.status == Status::Ok { "No scenes in Home" } else { model::empty_text(m) })?;
+        return Ok(v);
     }
-    y = alert(b, r, m, y)?;
+    alert(b, list, m)?;
     for i in 0..m.scenes_n {
-        room(b, flush)?;
+        space(b, flush)?;
         let s = &m.scenes[i];
-        let h = if s.secure() { ROW_2 } else { ROW_1 };
-        let c = row(b, r, h, y, false)?;
-        v.rows[i] = c;
-        dot(b, c, ACCENT)?;
         let name = model::scene_name(m, i);
-        let t = row_text(b, c, name.as_str(), stock::ROW_W - TEXT_X as i32 - 44)?;
-        if s.name.is_empty() {
-            b.style(t, Prop::TextColor, 0, GREY)?;
-        }
-        if s.secure() {
-            b.align(t, Align::TopLeft, TEXT_X, 12)?;
-            let d = b.create(Class::Label, c)?;
-            small(b, d, GREY)?;
-            b.text(d, "Locks or opens something")?;
-            b.align(d, Align::TopLeft, TEXT_X, 56)?;
+        let (card, label) = if s.secure() {
+            let (c, l, _) = look::value_row(b, list, name.as_str(), "Locks or opens something")?;
+            (c, l)
         } else {
-            b.align(t, Align::LeftMid, TEXT_X, 0)?;
-        }
-        y += h + stock::ROW_GAP;
+            look::row(b, list, name.as_str())?
+        };
+        look::ink(b, label, name_ink(s.name.is_empty()))?;
+        v.rows[i] = card;
     }
     v.n = m.scenes_n;
-    note_line(b, r, m, y)?;
-    finish(b, r)?;
+    space(b, flush)?;
+    live_note(b, list, m)?;
     Ok(v)
 }
 
@@ -442,120 +301,73 @@ pub fn scenes_view(b: &mut Batch, flush: &mut Flush, m: &Model) -> Result<Scenes
 pub struct LevelView {
     pub root: Obj,
     pub id: u16,
-    value: Obj,
-    /// The slider for a percent; `ROOT` for a thermostat.
-    pub slider: Obj,
-    sub: Obj,
-    /// On / Off; `ROOT` when it can't be switched.
+    /// Turn on / Turn off and its label; `ROOT` when it can't be switched.
     pub power: Obj,
     power_text: Obj,
-    /// A thermostat's - and +, for a finger as the crown does; `ROOT` for the rest.
-    pub minus: Obj,
-    pub plus: Obj,
+    /// The thermostat's state, or "Sending..." where there is no Turn on / Turn off.
+    state: Obj,
+    /// A step down and up, for a finger as the crown does.
+    pub minus: Button,
+    pub plus: Button,
+    accent: i32,
 }
 
-fn button(b: &mut Batch, r: Obj, text: &str, bg: i32, x: i16, y: i32, w: i32) -> Result<(Obj, Obj), LvError> {
-    let btn = b.create(Class::Btn, r)?;
-    b.size(btn, w, 84)?;
-    b.style(btn, Prop::Radius, 0, CIRCLE)?;
-    b.style(btn, Prop::BorderWidth, 0, 0)?;
-    b.style(btn, Prop::BgColor, 0, bg)?;
-    b.style(btn, Prop::BgOpa, 0, 255)?;
-    b.style(btn, Prop::BgColor, stock::PRESSED, ROW_PRESSED)?;
-    b.align(btn, Align::TopMid, x, y as i16)?;
-    b.events(btn, &[Ev::Clicked])?;
-    let l = b.create(Class::Label, btn)?;
-    b.style(l, Prop::TextColor, 0, WHITE)?;
-    b.text(l, text)?;
-    b.align(l, Align::Center, 0, 0)?;
-    Ok((btn, l))
-}
-
-/// The level screen of control `i` at `value` (the crown's, or the control's own).
-pub fn level_view(b: &mut Batch, flush: &mut Flush, m: &Model, i: usize, value: i16) -> Result<LevelView, LvError> {
-    room(b, flush)?;
+/// The level screen of control `i` at `value` (the crown's, or the control's own). Its number lives in `live`,
+/// which the app keeps while the screen shows; `px` is the dots' pixels, one screen's at a time.
+pub fn level_view(
+    b: &mut Batch,
+    flush: &mut Flush,
+    m: &Model,
+    i: usize,
+    value: i16,
+    accent: i32,
+    px: &'static mut Digits,
+) -> Result<(LevelView, Live), LvError> {
+    space(b, flush)?;
     let c = m.controls[i];
-    let r = root(b, false)?;
     let name = model::control_name(m, i);
-    title(b, r, name.as_str())?;
-    let v_label = if c.kind == home::THERMOSTAT {
-        // no degree sign in the fonts: a ring after the number, in a row moved right by half the ring
-        let row = b.create(Class::Obj, r)?;
-        b.size(row, CONTENT, CONTENT)?;
-        for p in [Prop::PadTop, Prop::PadBottom, Prop::PadLeft, Prop::PadRight, Prop::BorderWidth, Prop::BgOpa] {
-            b.style(row, p, 0, 0)?;
-        }
-        b.flags(row, &[], &[Flag::Clickable, Flag::Scrollable])?;
-        b.flex(row, Flow::Row, FlexAlign::Start, FlexAlign::Start, FlexAlign::Start)?;
-        b.style(row, Prop::PadColumn, 0, 4)?;
-        b.align(row, Align::TopMid, 9, 128)?;
-        let l = b.create(Class::Label, row)?;
-        b.style(l, Prop::TextFont, 0, F48 as i32)?;
-        let ring = b.create(Class::Obj, row)?;
-        b.size(ring, 14, 14)?;
-        b.style(ring, Prop::Radius, 0, CIRCLE)?;
-        b.style(ring, Prop::BgOpa, 0, 0)?;
-        b.style(ring, Prop::BorderWidth, 0, 3)?;
-        b.style(ring, Prop::BorderColor, 0, WHITE)?;
-        b.style(ring, Prop::TranslateY, 0, 8)?;
-        b.flags(ring, &[], &[Flag::Clickable, Flag::Scrollable])?;
-        l
+    let live = Live::new(b, name.as_str(), &mut px.0, DIGITS_W)?;
+    let about = look::hint(b, live.layer, model::level_caption(&c))?;
+    b.align(about, Align::TopMid, 0, ABOUT_Y)?;
+    space(b, flush)?;
+    let (power, power_text, state) = if c.has(HomeControl::SWITCHABLE) {
+        let (p, t) = look::footer_button(b, live.layer, "", false)?;
+        b.align(p, Align::TopMid, 0, POWER_Y)?;
+        (p, t, ROOT)
     } else {
-        let l = label(b, r, "", 300, 0, 128)?;
-        b.style(l, Prop::TextFont, 0, F48 as i32)?;
-        l
+        let s = look::hint(b, live.layer, "")?;
+        b.align(s, Align::TopMid, 0, STATE_Y)?;
+        (ROOT, ROOT, s)
     };
-    let mut v = LevelView {
-        root: r,
-        id: c.id,
-        value: v_label,
-        slider: ROOT,
-        sub: ROOT,
-        power: ROOT,
-        power_text: ROOT,
-        minus: ROOT,
-        plus: ROOT,
-    };
-    room(b, flush)?;
-    if c.kind == home::THERMOSTAT {
-        v.sub = label(b, r, "", MSG_W, 0, 210)?;
-        small(b, v.sub, GREY)?;
-        v.minus = button(b, r, "-", ROW_BG, -80, 290, 130)?.0;
-        v.plus = button(b, r, "+", ROW_BG, 80, 290, 130)?.0;
-    } else {
-        let s = b.create(Class::Slider, r)?;
-        b.size(s, SLIDER_W, 28)?;
-        b.align(s, Align::TopMid, 0, 222)?;
-        b.range(s, c.min as i32, c.max.max(c.min + 1) as i32)?;
-        stock::slider(b, s)?;
-        b.events(s, &[Ev::ValueChanged, Ev::Released])?;
-        v.slider = s;
-    }
-    if c.has(HomeControl::SWITCHABLE) {
-        let (p, t) = button(b, r, "", ROW_BG, 0, 300, 220)?;
-        (v.power, v.power_text) = (p, t);
-    }
-    level_update(b, &v, m, value)?;
-    b.flags(r, &[], &[Flag::Hidden])?;
-    Ok(v)
+    space(b, flush)?;
+    let minus = look::round(b, live.layer, look::ROUND_LEFT, Fill::Grey, Glyph::Minus)?;
+    let plus = look::round(b, live.layer, look::ROUND_RIGHT, Fill::Grey, Glyph::Plus)?;
+    b.knob(live.layer)?; // the crown sends CROWN events: it sets the level
+    let v = LevelView { root: live.layer, id: c.id, power, power_text, state, minus, plus, accent };
+    let mut live = live;
+    level_update(b, &v, &mut live, m, value)?;
+    Ok((v, live))
 }
 
-/// The value shown, and On/Off and the thermostat's line from the control as the phone last said.
-pub fn level_update(b: &mut Batch, v: &LevelView, m: &Model, value: i16) -> Result<(), LvError> {
+/// The number shown, and Turn on / Turn off and the thermostat's line from the control as the phone last said.
+pub fn level_update(b: &mut Batch, v: &LevelView, live: &mut Live, m: &Model, value: i16) -> Result<(), LvError> {
     let Some(c) = m.control(v.id) else { return Ok(()) };
     let mut t = model::Line::new();
     model::level_text(m, c, value, &mut t);
-    b.text(v.value, t.as_str())?;
-    let lit = model::active(c);
-    b.style(v.value, Prop::TextColor, 0, if lit || c.kind == home::THERMOSTAT { WHITE } else { GREY })?;
-    if v.slider != ROOT {
-        b.value(v.slider, value as i32, false)?;
+    let lit = model::active(c) || c.kind == home::THERMOSTAT;
+    live.show(b, t.as_str(), if lit { WHITE } else { GREY })?;
+    let sending = m.writing() == Some(c.id);
+    if v.power != ROOT {
+        let text = if sending { "Sending..." } else if c.on() { "Turn off" } else { "Turn on" };
+        b.text(v.power_text, text)?;
+        // off, turning it on is the screen's main action
+        look::set_action(b, v.power, v.power_text, (!c.on() && !sending).then_some(v.accent))?;
     }
-    if v.sub != ROOT {
+    if v.state != ROOT {
         let mut s = model::Line::new();
-        if m.writing() == Some(c.id) {
+        if sending {
             let _ = core::fmt::Write::write_str(&mut s, "Sending...");
-        } else {
+        } else if c.kind == home::THERMOSTAT {
             let _ = core::fmt::Write::write_str(&mut s, match c.state {
                 1 => "Heating, now ",
                 2 => "Cooling, now ",
@@ -563,11 +375,7 @@ pub fn level_update(b: &mut Batch, v: &LevelView, m: &Model, value: i16) -> Resu
             });
             model::temp(c.now, m.head.fahrenheit, &mut s);
         }
-        b.text(v.sub, s.as_str())?;
-    }
-    if v.power != ROOT {
-        b.text(v.power_text, if c.on() { "Turn Off" } else { "Turn On" })?;
-        b.style(v.power, Prop::BgColor, 0, if c.on() { ROW_BG } else { ACCENT })?;
+        b.text(v.state, s.as_str())?;
     }
     Ok(())
 }
@@ -583,67 +391,33 @@ pub struct ConfirmView {
     pub target: Target,
 }
 
-/// "Unlock?" for control `i`, or "Run?" for scene `i`.
-pub fn confirm_view(b: &mut Batch, flush: &mut Flush, m: &Model, target: Target, i: usize) -> Result<ConfirmView, LvError> {
-    room(b, flush)?;
-    let r = root(b, true)?;
-    let (q, yes, name, sub) = match target {
-        Target::Scene { .. } => ("Run?", "Run", model::scene_name(m, i), "It locks, unlocks or opens something"),
-        _ => {
-            let (q, a) = model::secure_action(&m.controls[i]);
-            (q, a, model::control_name(m, i), "")
-        }
-    };
-    title(b, r, q)?;
-    let t = label(b, r, name.as_str(), MSG_W, 0, 120)?;
-    b.long_mode(t, LongMode::Wrap)?;
-    if let Target::Scene { .. } = target {
-        let d = label(b, r, sub, MSG_W, 0, 220)?;
-        small(b, d, GREY)?;
-        b.long_mode(d, LongMode::Wrap)?;
-    } else {
-        let mut d = model::Line::new();
-        model::detail(m, &m.controls[i], &mut d);
-        let l = label(b, r, d.as_str(), MSG_W, 0, 220)?;
-        small(b, l, detail_color(&m.controls[i]))?;
-    }
-    room(b, flush)?;
-    let (cancel, _) = button(b, r, "Cancel", ROW_BG, -92, 286, 170)?;
-    let (yes, _) = button(b, r, yes, ACCENT, 92, 286, 170)?;
-    b.flags(r, &[], &[Flag::Hidden])?;
-    Ok(ConfirmView { root: r, yes, cancel, target })
+/// "Unlock Front Door?" for control `i`, or "Run Good Night?" for scene `i`, in the stock confirm.
+pub fn confirm_view(b: &mut Batch, flush: &mut Flush, m: &Model, target: Target, i: usize, accent: i32)
+    -> Result<ConfirmView, LvError> {
+    space(b, flush)?;
+    let c = look::confirm(b, model::confirm_text(m, target, i).as_str(), accent)?;
+    Ok(ConfirmView { root: c.root, yes: c.yes.obj, cancel: c.no.obj, target })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// the toast
+// the notice
 
-/// The notice over the screen, at the bottom; `ROOT` when there is none. Built after the screen, so it sits on top.
-pub fn toast(b: &mut Batch, m: &Model) -> Result<Obj, LvError> {
+/// The notice over the screen, in the stock empty state: a check when a scene ran, else the alert. A tap on it
+/// closes it. `ROOT` when there is none. Built after the screen, so it sits on top.
+pub fn notice(b: &mut Batch, m: &Model) -> Result<Obj, LvError> {
     let Some((n, _)) = m.notice else { return Ok(ROOT) };
-    let t = b.create(Class::Obj, ROOT)?;
-    b.size(t, 380, CONTENT)?;
-    b.style(t, Prop::Radius, 0, 32)?;
-    b.style(t, Prop::BorderWidth, 0, 0)?;
-    b.style(t, Prop::BgColor, 0, LETTER_BG)?;
-    b.style(t, Prop::BgOpa, 0, 255)?;
-    for p in [Prop::PadTop, Prop::PadBottom] {
-        b.style(t, p, 0, 14)?;
-    }
-    for p in [Prop::PadLeft, Prop::PadRight] {
-        b.style(t, p, 0, 24)?;
-    }
-    b.flags(t, &[], &[Flag::Clickable, Flag::Scrollable])?;
-    b.align(t, Align::BottomMid, 0, -44)?;
-    let l = b.create(Class::Label, t)?;
-    b.size(l, pct(100), CONTENT)?;
-    b.long_mode(l, LongMode::Wrap)?;
-    b.style(l, Prop::TextAlign, 0, 2)?;
-    small(b, l, WHITE)?;
-    b.text(l, model::notice_text(m, n).as_str())?;
-    Ok(t)
+    let layer = look::layer(b)?;
+    // takes every tap, so nothing under it gets one
+    b.flags(layer, &[Flag::Clickable], &[])?;
+    look::tappable(b, layer)?;
+    let g = if matches!(n, Notice::SceneRan(_)) { Glyph::Confirm } else { Glyph::Alert };
+    let (circle, _) = look::empty(b, layer, g, model::notice_text(m, n).as_str())?;
+    // a tap on the circle is a tap on the notice too: it would take the press and keep it
+    b.flags(circle, &[], &[Flag::Clickable])?;
+    Ok(layer)
 }
 
-/// Deletes a screen or a toast.
+/// Deletes a screen or a notice.
 pub fn leave(b: &mut Batch, root: Obj) -> Result<(), LvError> {
     if root != ROOT { b.del(root) } else { Ok(()) }
 }
@@ -652,16 +426,21 @@ pub fn leave(b: &mut Batch, root: Obj) -> Result<(), LvError> {
 mod tests {
     extern crate std;
     use super::*;
-    use crate::model::{BLOB_MAX, Notice};
+    use crate::model::BLOB_MAX;
     use companion_rpc::{HomeRoom, HomeScene, Text};
     use std::boxed::Box;
     use std::vec::Vec;
     use wp2_core::lvcmd::{self, Table};
 
-    const FONTS: u8 = 0b111;
+    const FONTS: u8 = 0b1111;
+    const ACCENT: i32 = look::ACCENT;
 
     fn batch() -> Batch {
         Batch::with_buf(Box::leak(Box::new([0; BUF])))
+    }
+
+    fn px() -> &'static mut Digits {
+        Box::leak(Box::new(Digits::new()))
     }
 
     /// Runs `build` with a flush that validates each batch against the loader's table and applies it; returns
@@ -721,7 +500,7 @@ mod tests {
     #[test]
     fn fonts_validate_on_their_own() {
         let mut b = batch();
-        fonts(&mut b).unwrap();
+        look::font(&mut b).unwrap();
         assert_eq!(lvcmd::validate(b.bytes(), &Table::new(), 0), Ok(()));
     }
 
@@ -732,17 +511,17 @@ mod tests {
         let mut t = Table::new();
         let mut b = batch();
         let (rooms, sizes) = run(&mut t, &mut b, |b, f| {
-            theme(b)?;
-            rooms_view(b, f, &m)
+            look::theme(b)?;
+            rooms_view(b, f, &m, ACCENT)
         });
         std::println!("rooms: {sizes:?}");
         assert!(sizes.iter().all(|&s| s <= BUF));
         assert_eq!(rooms.n, ROOMS_MAX);
         assert_ne!(rooms.scenes, ROOT);
-        let (toast1, _) = run(&mut t, &mut b, |b, _| toast(b, &m));
-        assert_ne!(toast1, ROOT);
-        let (_, _) = run(&mut t, &mut b, |b, _| leave(b, toast1).and_then(|_| leave(b, rooms.root)));
-        let (room, sizes) = run(&mut t, &mut b, |b, f| room_view(b, f, &m, "Living Room"));
+        let (cover, _) = run(&mut t, &mut b, |b, _| notice(b, &m));
+        assert_ne!(cover, ROOT);
+        let (_, _) = run(&mut t, &mut b, |b, _| leave(b, cover).and_then(|_| leave(b, rooms.root)));
+        let (room, sizes) = run(&mut t, &mut b, |b, f| room_view(b, f, &m, "Living Room", ACCENT));
         std::println!("room: {sizes:?}");
         assert!(sizes.iter().all(|&s| s <= BUF));
         assert_eq!(room.n, CONTROLS_MAX);
@@ -760,10 +539,10 @@ mod tests {
         assert!(!ok);
         let (_, _) = run(&mut t, &mut b, |b, _| leave(b, room.root));
         for i in 0..16 {
-            let (lv, _) = run(&mut t, &mut b, |b, f| level_view(b, f, &m, i, m.controls[i].level));
-            let (_, _) = run(&mut t, &mut b, |b, _| level_update(b, &lv, &m, 40).and_then(|_| leave(b, lv.root)));
+            let ((lv, mut live), _) = run(&mut t, &mut b, |b, f| level_view(b, f, &m, i, m.controls[i].level, ACCENT, px()));
+            let (_, _) = run(&mut t, &mut b, |b, _| level_update(b, &lv, &mut live, &m, 40).and_then(|_| leave(b, lv.root)));
             let (c, _) = run(&mut t, &mut b, |b, f| {
-                confirm_view(b, f, &m, Target::Power { id: m.controls[i].id, on: true, secure: true }, i)
+                confirm_view(b, f, &m, Target::Power { id: m.controls[i].id, on: true, secure: true }, i, ACCENT)
             });
             assert_ne!(c.yes, c.cancel);
             let (_, _) = run(&mut t, &mut b, |b, _| leave(b, c.root));
@@ -772,12 +551,48 @@ mod tests {
         std::println!("scenes: {sizes:?}");
         assert_eq!(s.n, SCENES_MAX);
         let (_, _) = run(&mut t, &mut b, |b, _| leave(b, s.root));
-        let (c, _) = run(&mut t, &mut b, |b, f| confirm_view(b, f, &m, Target::Scene { id: 100, secure: true }, 0));
+        let (c, _) = run(&mut t, &mut b, |b, f| confirm_view(b, f, &m, Target::Scene { id: 100, secure: true }, 0, ACCENT));
         let (_, _) = run(&mut t, &mut b, |b, _| leave(b, c.root));
+        // a scene that ran: the check, a glyph of its own
+        m.notice = Some((Notice::SceneRan(Some(0)), 0));
+        let (cover, _) = run(&mut t, &mut b, |b, _| notice(b, &m));
+        let (_, _) = run(&mut t, &mut b, |b, _| leave(b, cover));
         // everything freed: the rooms come back on the same handles
-        let (again, _) = run(&mut t, &mut b, |b, f| rooms_view(b, f, &m));
+        let (again, _) = run(&mut t, &mut b, |b, f| rooms_view(b, f, &m, ACCENT));
         assert_eq!((again.root, again.rows), (rooms.root, rooms.rows));
         let _ = BLOB_MAX;
+    }
+
+    #[test]
+    fn a_switch_shows_the_power_on_its_way() {
+        let mut m = full();
+        let i = (0..CONTROLS_MAX).find(|&i| has_switch(&m.controls[i]) && !m.controls[i].on()).unwrap();
+        let id = m.controls[i].id;
+        assert_eq!(m.power_target(id), None);
+        assert!(m.start(Target::Power { id, on: true, secure: false }, 0));
+        assert_eq!(m.power_target(id), Some(true));
+        assert_eq!(m.power_target(id + 1), None);
+        m.controls_n = i + 1;
+        let mut t = Table::new();
+        let mut b = batch();
+        let (v, _) = run(&mut t, &mut b, |b, f| room_view(b, f, &m, "Room", ACCENT));
+        assert!(matches!(v.parts[i], Some(Part::Switch { .. })));
+    }
+
+    #[test]
+    fn confirm_questions() {
+        let m = full();
+        // the first lock: locked, its name kept on the phone
+        let lock = (0..CONTROLS_MAX).find(|&i| m.controls[i].kind == home::LOCK).unwrap();
+        assert_eq!(model::confirm_text(&m, Target::Power { id: 0, on: false, secure: true }, lock).as_str(),
+            "Unlock Lock 1?");
+        assert_eq!(model::confirm_text(&m, Target::Scene { id: 100, secure: true }, 1).as_str(),
+            "Run Scene 2? It locks, unlocks or opens something");
+        // the longest name and the scene's sentence stay under the loader's 128 B of text
+        let mut long = full();
+        long.scenes[0].name = Text::new("Ж".repeat(32).as_bytes());
+        let q = model::confirm_text(&long, Target::Scene { id: 100, secure: true }, 0);
+        assert!(q.as_str().len() <= 120 && q.as_str().ends_with("something"));
     }
 
     #[test]
@@ -790,9 +605,9 @@ mod tests {
         let mut b = batch();
         for s in [Status::Waiting, Status::Ask, Status::Denied, Status::Unavailable, Status::OpenPhone, Status::Ok] {
             m.status = s;
-            let (v, _) = run(&mut t, &mut b, |b, f| rooms_view(b, f, &m));
+            let (v, _) = run(&mut t, &mut b, |b, f| rooms_view(b, f, &m, ACCENT));
             let (_, _) = run(&mut t, &mut b, |b, _| leave(b, v.root));
-            let (v, _) = run(&mut t, &mut b, |b, f| room_view(b, f, &m, "Room 1"));
+            let (v, _) = run(&mut t, &mut b, |b, f| room_view(b, f, &m, "Room 1", ACCENT));
             let (_, _) = run(&mut t, &mut b, |b, _| leave(b, v.root));
         }
     }
