@@ -20,10 +20,13 @@ half an hour of still readings to know your resting rate, a few hours of wearing
 Your heart rate never leaves the watch and is never logged. The app keeps only your resting rate, your last level
 (how far above it you were, not a heart rate) and your last mood, in its own storage on the watch.
 
-## Set it as the watch face
+## Set it up
 
-Open **Apps** on the watch, press and hold **Mood Ring** and pick **Watch face**. On a watch whose App Loader has no
-**Watch face** row, pick **Add page** instead: Mood Ring then sits one swipe from the face.
+On the Watch Pro 2, open **Apps**, press and hold **Mood Ring** and pick **Watch face**.
+
+On the Watch 3 Pro, Mood Ring runs as a page next to the face, because the App Loader there has no **Watch face** row
+yet. Press and hold **Mood Ring** in **Apps** and pick **Add page**; it then sits one swipe from the face and shows the
+time itself.
 
 ## Requirements
 
