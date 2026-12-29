@@ -28,8 +28,8 @@ again". The page reads them once, and Save stores them the new way and deletes `
 
 ## Phone-only values
 
-What this needs from FMC Companion: its `miniapp-rpc.md`, "Phone-only values", on the companion's nightly branch
-`phone-only-values` and not in a companion release yet (`docs/companion.md` in this repository, "Phone-only values"):
+What this needs from FMC Companion: its `miniapp-rpc.md`, "Phone-only values", from the companion's pull request
+"Phone-only values" and not in a companion release yet (`docs/companion.md` in this repository, "Phone-only values"):
 
 - A storage key that starts with `_` is for the phone: the settings page reads and writes it, the watch can't.
 - In a request, `$_key$` is filled in on the phone: at the start of the URL with the whole address, percent-encoded

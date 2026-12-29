@@ -118,7 +118,7 @@ A refused call throws an Error whose message is `invalid`, `token` (a token give
   fields of the JSON, as `{"state":"on","attributes.brightness":128}`, so the rest of the reply stays on the phone
   too (`#keep=` with nothing after it: no body). This needs a companion with `fmc.phoneOnly`; on an older one the
   watch app's requests answer `BAD_REQUEST`, and the kit refuses to save a phone-only field. `companion-rpc`'s
-  `url_ok` takes such a URL. FMC Companion's miniapp-rpc.md, "Phone-only values" (nightly companion, not yet in a
+  `url_ok` takes such a URL. FMC Companion's miniapp-rpc.md, "Phone-only values" (a companion pull request, not yet in a
   release); `apps/ha-remote` keeps its address and entity ids this way.
 - **The user still has to allow the host.** After `setHeader` it's on the app's page with a switch; tell them to go back
   and turn it on.
