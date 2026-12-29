@@ -745,6 +745,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pure-pixel"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "companion-rpc",
+ "face-kit",
+]
+
+[[package]]
 name = "race-pace"
 version = "0.1.0"
 dependencies = [
@@ -880,6 +890,16 @@ version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
  "cmf-wp2-ui",
+]
+
+[[package]]
+name = "signal-pilot"
+version = "0.1.0"
+dependencies = [
+ "cmf-look",
+ "cmf-wp2-app 0.1.0",
+ "companion-rpc",
+ "wp2-core",
 ]
 
 [[package]]

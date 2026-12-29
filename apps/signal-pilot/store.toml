@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Signal Pilot"
+summary = "Your Signal notifications on the watch: sender, message and age, read from FMC Companion"
+version = "0.1.0"
+author = "Dominik"
+screenshots = ["shots/list.png", "shots/allow.png"]
