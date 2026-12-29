@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Game Day"
+summary = "Your NFL team's next game, a live score with a buzz when they score, and the record, next to the watch face"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/next-game.png", "shots/touchdown.png", "shots/page.png"]
