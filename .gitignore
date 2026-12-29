@@ -2,3 +2,4 @@
 /.sdk/
 /runs/
 .DS_Store
+/settings-ui/node_modules/

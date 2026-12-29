@@ -1,0 +1,6 @@
+name = "Ring Rush"
+summary = "Race across three orbits, escape gravity wells and dodge a boss attack every minute."
+author = "arunk140"
+version = "0.5.4"
+custom_ui = "game"
+screenshots = ["shots/ready.png", "shots/play.png", "shots/gravity.png", "shots/flare.png", "shots/over.png", "shots/career.png", "shots/badge.png", "shots/hangar.png"]

@@ -1,0 +1,18 @@
+[package]
+name = "home-assistant"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+cmf-look.workspace = true
+cmf-wp2-ui.workspace = true
+companion-rpc.workspace = true
+
+[dev-dependencies]
+wp2-core.workspace = true
+
+[[bin]]
+name = "home-assistant"
+bench = false

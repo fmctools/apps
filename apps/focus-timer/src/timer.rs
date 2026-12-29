@@ -29,6 +29,11 @@ pub struct Focus {
     ends_at: u32,
 }
 
+/// The saved blob: `"FT"`, version 2, the length in seconds (u16), when the running session ends in `now` ms (u32) and
+/// whether one runs. Version 1 stops after the length.
+pub const BLOB: usize = 10;
+const MAGIC: [u8; 2] = *b"FT";
+
 fn clamp_s(s: i64) -> u32 {
     s.clamp(MIN_S as i64, MAX_S as i64) as u32
 }
@@ -36,6 +41,33 @@ fn clamp_s(s: i64) -> u32 {
 impl Focus {
     pub fn new(total_s: u32) -> Self {
         Self { total_s: clamp_s(total_s as i64), phase: Phase::Idle, ends_at: 0 }
+    }
+
+    pub fn save(&self) -> [u8; BLOB] {
+        let ([a, b], [e0, e1, e2, e3]) = ((self.total_s as u16).to_le_bytes(), self.ends_at.to_le_bytes());
+        [MAGIC[0], MAGIC[1], 2, a, b, e0, e1, e2, e3, u8::from(self.phase == Phase::Running)]
+    }
+
+    /// A saved blob at `now`. A session that still runs goes on; one that ran out while the app was closed is over.
+    pub fn load(blob: &[u8], now: u32) -> Self {
+        let (total, run) = match *blob {
+            [m0, m1, 1, a, b] if [m0, m1] == MAGIC => ([a, b], None),
+            [m0, m1, 2, a, b, e0, e1, e2, e3, on] if [m0, m1] == MAGIC => ([a, b], (on == 1).then_some([e0, e1, e2, e3])),
+            _ => return Self::new(DEFAULT_S),
+        };
+        let mut f = Self::new(u16::from_le_bytes(total).into());
+        if let Some(end) = run.map(u32::from_le_bytes) {
+            if (1..=f.total_s as i32 * 1000).contains(&(end.wrapping_sub(now) as i32)) {
+                (f.ends_at, f.phase) = (end, Phase::Running);
+            }
+        }
+        f
+    }
+
+    /// The running session in ms, its length and what is left: for the watch's alarm and the chip on its face.
+    pub fn run_ms(&self, now: u32) -> Option<(u32, u32)> {
+        let left = (self.ends_at.wrapping_sub(now) as i32).max(1) as u32;
+        (self.phase == Phase::Running).then_some((left.max(self.total_s * 1000), left))
     }
 
     /// Crown detent: `minutes` may be negative. Only while idle or done. Returns whether the length changed.
@@ -131,7 +163,7 @@ impl Focus {
 }
 
 /// The pulse pattern after a finished session: on, gap, on, gap, on, then off.
-/// Times are `api.now()` milliseconds, compared with the same signed-wrap rule as [`Focus`].
+/// Times are `api.now()` milliseconds (not the session's clock: the watch may set that while it buzzes), compared with the same signed-wrap rule as [`Focus`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Buzz {
     next_at: u32,
@@ -150,6 +182,11 @@ impl Buzz {
 
     pub fn stop(&mut self) {
         self.active = false;
+    }
+
+    /// Ms until `poll` has something to do, `None` when the pattern is over.
+    pub fn wait(&self, now: u32) -> Option<u32> {
+        self.active.then(|| (self.next_at.wrapping_sub(now) as i32).max(0) as u32)
     }
 
     /// The duty to apply now, or `None` when nothing is due. `Some(0)` switches the motor off.
@@ -194,6 +231,27 @@ mod tests {
         }
         assert_eq!(f.total_s, MAX_S);
         assert!(!f.adjust(1)); // already at the top
+    }
+
+    #[test]
+    fn a_session_goes_on_with_the_app_closed() {
+        let mut f = Focus::new(600);
+        assert_eq!(f.run_ms(0), None);
+        f.start(1000);
+        assert_eq!(f.run_ms(61_000), Some((600_000, 540_000)));
+        let blob = f.save();
+        let g = Focus::load(&blob, 61_000);
+        assert_eq!((g.phase, g.total_s, g.remaining_s(61_000)), (Phase::Running, 600, 540));
+        let over = Focus::load(&blob, 601_000);
+        assert_eq!((over.phase, over.total_s), (Phase::Idle, 600));
+        // a restart of the watch: its clock is far behind
+        f.start(90_000_000);
+        assert_eq!(Focus::load(&f.save(), 5_000).phase, Phase::Idle);
+        f.pause(90_060_000);
+        assert_eq!(Focus::load(&f.save(), 90_060_000).phase, Phase::Idle);
+        // what version 0.1.0 saved, and no blob
+        assert_eq!(Focus::load(&[b'F', b'T', 1, 0x2C, 1], 0).total_s, 300);
+        assert_eq!(Focus::load(&[], 0).total_s, DEFAULT_S);
     }
 
     #[test]
@@ -267,6 +325,18 @@ mod tests {
         assert_eq!(b.poll(1500), Some(0)); // final off, not active any more
         assert!(!b.active);
         assert_eq!(b.poll(2000), None);
+    }
+
+    #[test]
+    fn waiting_as_told_plays_every_pulse() {
+        let (mut b, mut now, mut on) = (Buzz::default(), 5, 0);
+        assert_eq!(b.wait(now), None);
+        b.start(now);
+        while let Some(ms) = b.wait(now) {
+            now += ms;
+            on += u8::from(b.poll(now) == Some(BUZZ_DUTY));
+        }
+        assert_eq!((on, now), (PULSES, 5 + 2 * u32::from(PULSES) * PULSE_MS));
     }
 
     #[test]

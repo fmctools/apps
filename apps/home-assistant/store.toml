@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Home Assistant"
+summary = "Pick your devices on your phone: lights with brightness, air conditioners, switches, blinds, scenes and sensors"
+version = "0.2.0"
+author = "Egor Kolesnikov"
+screenshots = ["shots/list.png", "shots/climate.png", "shots/brightness.png", "shots/sensors.png"]

@@ -58,8 +58,9 @@ Worked examples: `sdk/examples/hello` (both, smallest), `sdk/examples/herdr-agen
   system font's family), not the 16 px cell font.
 
 A settings page on the phone (what can't be typed on the watch) has components too: `make settings APP=<name>`, then
-only the fields, from `docs/settings.md`. No styles, no load/save code of its own; its keys and limits match the
-app's parser.
+only the fields, as the kit's web components (`<fmc-section>`, `<fmc-field>`, `<fmc-rows>`…) from `docs/settings.md`, not
+raw `<label><input>` markup. No styles, no load/save code of its own; its keys and limits match
+the app's parser. A component is missing: AGENTS.md, "Settings pages".
 
 The look is always the stock one. Text has to fit the round 466×466 panel (`app-guide.md` section 2, Screen table) and
 stay clear of the loader's status bar at the top.

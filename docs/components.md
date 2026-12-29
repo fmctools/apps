@@ -50,6 +50,7 @@ A batch holds 2048 bytes. A row takes 200 to 500, so submit after every four or 
 | Component | What it is | Use it for |
 |---|---|---|
 | `titled_list(b, text, color)` | a list the crown scrolls, with the round scroll bar and a title | almost every screen. The title is `accent` on the first screen, `WHITE` on a sub-page |
+| `titled_list_and_title(b, text, color)`, `ink(b, title, color)` | a `titled_list` that also returns its title, and the call that recolors it | a screen whose accent changes while it shows (Accent) |
 | `list(b)` | the same without a title | a screen whose first card says what it is |
 | `layer(b)` | an empty black screen; place its children with `b.align` | a picker, a countdown, a ring |
 | `Live` | a caption over a big number the crown changes | a score, a counter |
@@ -72,6 +73,10 @@ A batch holds 2048 bytes. A row takes 200 to 500, so submit after every four or 
 | `slider_row(b, list, name, text, (min, max, value), accent)` | a name, a value and a slider | a value set by feel: volume, brightness |
 | `action_row(b, list, name, accent)`, `set_action` | a card filled with the accent | the screen's main action. One per screen |
 | `delete_row(b, list, name, value, accent)` | a name in the accent | delete, reset. Its tap opens `confirm` |
+| `round_action(b, parent, name, accent)` | circular text action | subscribe to press and release on the same button |
+| `recording_face(b, button, label, accent)` | microphone on the enlarged button | replaces the label once without losing the hold gesture |
+| `footer_button(b, parent, name, paired)` | compact single or paired pill | anchor final actions below scrolling content |
+| `hint(b, parent, text)` | short caption in the note font | secondary instructions |
 | `button_row(b, list, name)` | a lower card, its name centred | Back, Cancel or More, as the last row |
 | `fact(b, list, name, value)` | two lines, no card | something to read |
 | `note(b, list, text)` | grey text over several lines | an explanation, up to 128 bytes |
@@ -111,6 +116,12 @@ Buttons take `Fill::Accent(accent)` for the main action and `Fill::Grey` for the
 - The crown scrolls the list that was made last. After closing a layer, give it back with `b.knob(list)`.
 - A `CROWN` event while a list is up means that the App Loader took the crown as the app opened. Answer it with
   `b.knob(list)`, as the template does, or the crown won't scroll the first screen.
+
+## In a canvas app
+
+A game, a face or a drawing can't show LVGL, so `cmf-look` draws the same things in pixels with the feature `canvas`:
+`canvas::{pill, round, confirm, empty, caption, page_dots}` and the system font's family in `text::{F32, F24}`, with
+soft edges. `apps/wallet` is built from them: no stock widget draws a barcode.
 
 ## Colors and text
 

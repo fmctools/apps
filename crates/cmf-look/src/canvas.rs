@@ -1,10 +1,12 @@
 //! The same look drawn in pixels, for canvas apps (`cmf-wp2-ui`, feature `canvas`). An app can't show LVGL and the
 //! framebuffer in one run (the first LVGL batch hides the framebuffer, SDK `docs/app-guide.md`, "LVGL or
 //! `cmf-wp2-ui`?"), so a canvas app draws these: the kit's pieces at the kit's sizes and colors, with its glyphs and
-//! dot digits, on a `Surface`. Text is `cmf_wp2_ui::font`, the system font's family. A glyph or a dot digit is drawn
+//! dot digits, on a `Surface`. Text is [`crate::text`], the system font's family at the kit's sizes. A glyph or a dot digit is drawn
 //! through one scratch buffer of its size, so an app pays only for the kind it uses.
 
+use crate::text::{F24, F32, Face};
 use crate::{self as kit, Glyph, dots, glyph};
+use cmf_wp2_app::stock;
 use cmf_wp2_ui::color::Rgb;
 use cmf_wp2_ui::{C, Surface, draw, font};
 
@@ -124,7 +126,8 @@ pub fn text_pill(s: &mut impl Surface, accent: Option<i32>, text: &str) {
     let (fill, ink) = colors(accent);
     let x = C - 2 - kit::PILL_W / 2;
     draw::rrect(s, x, kit::PILL_TOP, kit::PILL_W, kit::PILL_H, kit::PILL_H / 2, rgb(fill), rgb(kit::BLACK));
-    font::centre(s, C - 2, kit::PILL_TOP + (kit::PILL_H - font::HEIGHT) / 2, text, ink as u16);
+    let w = kit::PILL_W - kit::PILL_H / 2;
+    F32.centre(s, C - 2, kit::PILL_TOP + (kit::PILL_H - F32.height) / 2, w, text, ink, fill);
 }
 
 /// Whether a tap at (x, y) is on the pill.
@@ -147,42 +150,62 @@ pub fn on_round(x: i32, y: i32, dx: i16) -> bool {
     ex * ex + ey * ey <= (kit::ROUND / 2 + 1) * (kit::ROUND / 2 + 1)
 }
 
-/// Lines of `text` centred on `cx`, wrapped at `w` px, the middle of the block at `mid`, `pitch` apart.
-pub fn lines(s: &mut impl Surface, mid: i32, text: &str, w: i32, pitch: i32, c: i32) {
-    let mut out = [""; 4];
-    let n = font::wrap(text, w, &mut out) as i32;
-    let top = mid - (n * pitch - (pitch - font::HEIGHT)) / 2;
-    for (i, l) in out.iter().take(n as usize).enumerate() {
-        font::centre(s, C, top + i as i32 * pitch, l, c as u16);
+/// Lines of `text` in `face`, centred, wrapped at `w` px, from `top` and `pitch` apart, in `ink` on black; returns the
+/// y under them.
+pub fn lines(s: &mut impl Surface, face: &'static Face, top: i32, text: &str, w: i32, pitch: i32, ink: i32) -> i32 {
+    let mut y = top;
+    for l in face.lines(text, w) {
+        face.centre(s, C, y, w, l, ink, kit::BLACK);
+        y += pitch;
     }
+    y
 }
 
 /// A grey line under the time saying what the screen is about.
 pub fn caption(s: &mut impl Surface, text: &str) {
-    font::centre(s, C, CAPTION_Y, text, kit::GREY as u16);
+    F32.centre(s, C, 56, CAPTION_W, text, kit::GREY, kit::BLACK);
 }
 
-/// The caption's text top: the middle of the kit's caption line (56 .. 96).
-pub const CAPTION_Y: i32 = 76 - font::HEIGHT / 2;
+/// The round screen's width at the caption's top.
+const CAPTION_W: i32 = 300;
 
-/// The stock empty state: a grey circle with a glyph, a white line under it.
-pub fn empty(s: &mut impl Surface, g: Glyph, text: &str) {
+/// The stock empty state: a grey circle with a glyph, a white line under it, and in grey what to do about it.
+pub fn empty(s: &mut impl Surface, g: Glyph, text: &str, note: &str) {
     let (cx, cy) = (C - 2, kit::EMPTY_TOP + kit::ROUND / 2);
     draw::disc(s, cx, cy, kit::ROUND / 2, rgb(kit::RAISED), rgb(kit::BLACK));
     glyph_at(s, cx, cy, g, kit::RAISED, kit::ICON);
-    lines(s, kit::EMPTY_LABEL, text, kit::ASK_W, LINE, kit::WHITE);
+    let end = lines(s, &F32, kit::EMPTY_LABEL - F32.height / 2, text, kit::ASK_W, F32.height, kit::WHITE);
+    lines(s, &F24, end + 6, note, NOTE_W, F24.height, kit::GREY);
 }
+
+/// Two lines of a note end above the round screen's bottom at this width.
+const NOTE_W: i32 = 280;
 
 /// The stock confirm screen: the question, a grey X on the left, the accent check on the right.
 pub fn confirm(s: &mut impl Surface, question: &str, accent: i32) {
     s.rect(0, 0, cmf_wp2_ui::SIZE, cmf_wp2_ui::SIZE, 0);
-    lines(s, kit::ASK_MID, question, kit::ASK_W, LINE, kit::WHITE);
+    let n = F32.lines(question, kit::ASK_W).count() as i32;
+    let top = kit::ASK_MID - (n * kit::ASK_PITCH - (kit::ASK_PITCH - F32.height)) / 2;
+    lines(s, &F32, top, question, kit::ASK_W, kit::ASK_PITCH, kit::WHITE);
     round(s, kit::ROUND_LEFT, None, Glyph::Cancel);
     round(s, kit::ROUND_RIGHT, Some(accent), Glyph::Confirm);
 }
 
-/// Line pitch of text in these screens.
-pub const LINE: i32 = 28;
+/// The stock pager's page dots at the right edge: a pill in `on` for page `at` of `n`, dots in `off` for the others,
+/// over a page of color `ground`. One page has none.
+pub fn page_dots(s: &mut impl Surface, at: usize, n: usize, on: i32, off: i32, ground: i32) {
+    if n < 2 {
+        return;
+    }
+    let step = stock::DOT + stock::DOT_GAP;
+    let mut y = C - ((n as i32 - 1) * step + stock::DOT_ON) / 2;
+    let x = kit::SCREEN + i32::from(stock::DOT_X) - stock::DOT;
+    for i in 0..n {
+        let (h, color) = if i == at { (stock::DOT_ON, on) } else { (stock::DOT, off) };
+        draw::rrect(s, x, y, stock::DOT, h, stock::DOT / 2, rgb(color), rgb(ground));
+        y += h + stock::DOT_GAP;
+    }
+}
 
 /// `text` in the stock dot digits at `pitch`, in `color`, centred, its top at `y`.
 pub fn readout(s: &mut impl Surface, y: i32, text: &str, pitch: i32, color: i32) {
@@ -271,7 +294,8 @@ mod tests {
             round(s, kit::ROUND_RIGHT, Some(accent), Glyph::Confirm);
         });
         on_screen("confirm", |s| confirm(s, "Erase every card from the watch?", accent));
-        on_screen("empty", |s| empty(s, Glyph::Plus, "No cards yet"));
+        on_screen("empty", |s| empty(s, Glyph::Plus, "No cards yet", "Add them in FMC Companion on your phone"));
+        on_screen("dots", |s| page_dots(s, 1, 9, kit::WHITE, stock::LETTER_BG, kit::BLACK));
         on_screen("caption", |s| caption(s, "Wallet"));
         let big = on_screen("readout", |s| readout(s, 160, "12:34", dots::PITCH, accent));
         assert!(big.iter().any(|&c| c == accent as u16), "the readout draws in its color");

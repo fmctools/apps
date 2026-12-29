@@ -21,9 +21,7 @@ installable app") is their manual; nothing below about the `Api` table, LVGL or 
   and the speaker (`audio_*`, "Audio") need the loader of 2026-11-21; the mic (`mic_*`) and the stock emoji
   (`emoji_read`) loader 6; `-22` on an older one. The simulator models files, audio and mic.
 - `.sdk/wp2-apps/docs/storage-inspection.md`: read-only device storage metadata and bounded scans; requires a loader with storage service v1. Probe with `Storage::open`, not the ABI minor. Installed icons use `Batch::installed_app_icon` with `IconSize`. The desktop simulator has no LVGL; verify icon rendering in QEMU. Optional `Storage::volume(partition_index)` reports a verified mounted volume; probe for support and keep partition reservations as the older-loader fallback. `/NAND2:` recording capacity is separate from app storage. This needs the loader containing the mounted-volume query, not a firmware/stub update.
-- `docs/settings.md`: the components of a settings page on the phone. Start one with `make settings APP=<name>`; never
-  write its styles or its load/save code yourself, and never edit the part between the `kit` comments (CI checks). A
-  missing component goes into the kit, `templates/settings.html`. Pages from before the kit keep what they have.
+- `docs/settings.md`: the components of a settings page on the phone (below, "Settings pages").
 - `docs/components.md`: the native components every app is built from (below, "UI"). `docs/ui-style.md` has the
   numbers behind them, for adding one; the SDK's `.sdk/wp2-apps/docs/ui-style.md` is an earlier copy of it.
 - `apps/storage` (the reference look, LVGL), `apps/ui-gallery` (stock LVGL widgets), `apps/vibration-lab` (the
@@ -56,6 +54,40 @@ the app (~10 KiB, any loader, in the simulator too), measured in pixels. The 16 
 `cmf_wp2_ui::text` is for pixel-art looks only. From loader 7 a status bar (the time, GPS bars) sits centred at
 y = 4, about 72 px wide, over every app: keep titles clear of the top ~30 px (`abi-1.4.md`, "Status bar").
 
+## Settings pages
+
+What can't be typed on the watch goes on a page on the phone, `apps/<name>/settings.html` or `figos/<id>/settings.html`.
+Start it with `make settings APP=<name>` and build it from the kit's web components; `docs/settings.md` has the
+attributes and what each one stores. The same markup looks like iOS on an iPhone and like Material 3 on Android; the kit
+tells them apart, a page never does.
+
+| Element | For |
+|---|---|
+| `fmc-section` | a card: `heading`, `note`, the fields inside |
+| `fmc-field` | one line: text, `type="url"`, `password` (a secret), `number`, `time`, `range`, `color` |
+| `fmc-switch`, `fmc-menu`, `fmc-choice`, `fmc-list` | on/off, one of many, one of a few, one item a line |
+| `fmc-colors` | a color out of a few, or any other |
+| `fmc-search` | a search with filters over a long list |
+| `fmc-rows`, `fmc-sheet` | a list the user edits and drags into an order, and the sheet that edits one |
+
+- Around them it's plain HTML: `<form>`, `<button>Save</button>`, `<details>`. `name` is the storage key the watch reads.
+  Close every element with its own tag (`<fmc-field …></fmc-field>`).
+- **Few words.** A label of one to three words, and no `note` when the label, a placeholder, a counter or the error already
+  says it. A note is one short line about what to do (60 characters, CI checks). How the app works goes in `store.md`.
+- No Save on a page where each field stands alone (switches, menus, colors): every change is then stored at once. Keep it for
+  what's typed or checked together. Deleting gives an Undo, not a question (`docs/settings.md`, "Your own script").
+- The app's accent: `<form data-accent="#D97757">`, the main color of its `icon.svg`. Without it, the companion's yellow.
+- `make settings` opens the demo: the page as iOS and Android, light and dark, next to every component and example screens
+  (`settings-ui/demo/`, to copy from). `scripts/settings dev [name]` also follows every edit. Look at all four.
+- No styles and no load/save code of the page's own, and no edits between the `kit` comments: CI refuses them.
+- **To change the kit or add a component**, edit its source in `settings-ui/src/` (Svelte 5; `settings.js` loads, checks
+  and saves, `kit.css` is the look on iOS, `android.css` what differs on Android), add it to `templates/settings-gallery.html`, `settings-ui/test.js` and
+  `docs/settings.md`, then run `scripts/settings kit` (needs Node 22.12+). It builds, copies the kit into every page that
+  has one and tests it. Commit all of that; never edit the kit in `templates/settings.html`, it's the built one.
+- Every app's page is built from the components; copy from them (`docs/settings.md`, "Your own script", says which shows
+  what). The kit still takes raw markup (`<section>`, `<label><input>`) from older branches; don't write it.
+- A merge puts a page on people's phones at once, with no release: open every page the change touched first.
+
 ## Platform notes
 
 The current SDK also provides `Api::touch_moves`, `TOUCH_MOVE`, `Api::status_bar` and `Api::swipe_back`; probe their return values on older loaders (see `docs/abi-1.4.md`). `accent::Accent::open` probes the optional face-accent service; keep an app palette fallback (see `docs/accent-color.md`). To draw in the user's accent, call `accent::accent_or_stock(api)` once per screen or on `RESUME`: it answers the watch-wide accent setting (Follow face, one of eight colors, or a custom one; loader of 2026-12-18) and falls back to `stock::ACCENT` on any older loader. `Accent::get`/`set`/`set_rgb` read and change the setting (picker apps only; `set_rgb` needs a loader newer than 2026-12-18), `accent::on_accent(rgb)` picks black or white text on an accent fill. WP3 loaders now provide GPS, heart rate and phone media; `Class::Music` remains unsupported there. LVGL bitmap assets can opt into RGB565+alpha using `Batch::set_image_alpha`; use the standard bitmap generator (see `docs/bitmap-assets.md`). These SDK additions do not install a new loader or change firmware.
@@ -69,6 +101,12 @@ nothing to show without one watch's calls declares it: `app_features!(flags, cmf
 tag an app that merely loses a feature. SDK `docs/abi-1.4.md`, "Watch models". On the Watch 3 Pro every installed
 app also gets its own row at the top of the stock app list (stub 21), and the watch takes 24 apps instead of 16
 (stub 26 with its loader; the Watch Pro 2 from stub 29). Neither needs app code.
+
+Alarms and notifications (Watch Pro 2 only; `-95` on the Watch 3 Pro, `-22` on a loader before 2026-12-22): `Api::alarm(ms)`
+is the app's one alarm. It wakes the watch, opens the app if it doesn't run and gives it `ALARM`. From stub 45 a reboot keeps
+it; before, set it again when the app opens. `ALARM` with `x` = 1 says that the watch rang over another app already: set the
+next alarm, don't ring again. `Api::notify(title, text)` shows a notification on the watch. `Api::hour_format()` is the
+watch's 12 or 24-hour setting, `None` on an older loader. SDK `docs/abi-1.4.md`, "Alarms"; its example `timer`.
 
 Motion: `Api::accelerometer(true)` on both watches, `Api::gyroscope(true)` on the Watch 3 Pro only, then `MOTION`
 events and `Api::motion()` (SDK `docs/abi-1.4.md`, "Motion"; the loader with motion, not yet in the simulator).
@@ -94,7 +132,7 @@ One package can offer several of these; ask which the owner wants before buildin
 | Watch face | `app_features!(FACE)`: the app replaces the stock face. It runs as a page does, in the clock view: `api.on_page()` is `true`, no `BUTTON` (the crown press stays the watch's), swipe to the cards = `PAUSE`, back = `RESUME`; every way home lands on it. It shows the time itself, so call `api.status_bar(false)`. With the watch's AOD setting on, screen-off keeps the panel lit and sends `AOD` (`delta` 1): draw a dim, time-only frame (few lit pixels), then redraw about once a minute; `AOD` with `delta` 0 = awake, full face again. AOD off: the screen just goes dark. One face app at a time; deleting it (or a missing package, or a loader that doesn't load) gives the stock face back. `app-guide.md`, "Watch face"; example `face-clock` in the SDK, `apps/horizon`, `apps/stagger` here | FMC or Cinder stub 27 + loader 2026-12-21-ca1811a |
 | Crown double press | nothing in the app: the user picks any installed app in the stock Settings → "Double press", and two crown presses within 400 ms start it as a widget tap does. Deleting the app clears the pick | stub 25 and a loader with the picker (2026-12-21-ca1811a has both) |
 | Phone or Mac link | `send`/`recv`, `MESSAGE`: section "Apps that talk to a phone" below | 2026-11-13 for K |
-| Phone services | calendar, reminders, location, weather, HTTP, notifications, media, a notification on the phone, storage, background jobs, from FMC Companion over `R1` messages (`crates/companion-rpc`): "FMC Companion" below | 2026-11-13 for K |
+| Phone services | calendar, reminders, location, weather, HTTP, speech, documents, notifications, media, a notification on the phone, storage, background jobs, from FMC Companion over `R1` messages (`crates/companion-rpc`): "FMC Companion" below | 2026-11-13 for K |
 
 The user adds a widget or a page on the watch: long press on the app's row in Apps → "Add widget" / "Add page".
 A face the same way: long press → "Watch face" (the row then says "Is the watch face"; the same row gives the stock
@@ -126,7 +164,8 @@ make new NAME=my-app     # copy of templates/native-app; a game: TEMPLATE=apps/v
 make test APP=my-app     # host unit tests
 make sim APP=my-app      # simulator window: canvas apps only
 make build APP=my-app    # target/my-app.wp2app
-make settings APP=my-app # its settings page on the phone, in the browser; made if missing
+make settings APP=my-app # its settings page as iOS and Android show it, in the browser; made if missing
+scripts/settings kit     # after a change in settings-ui/: build the kit, copy it into the pages, test it
 make check               # store.toml / store.md
 ```
 
@@ -215,17 +254,19 @@ again when the spec changes). `make test` runs it. Worked examples: `apps/calend
 | `weather` | `0x30` | `weather` | both | now, the next hours (up to 24: temperature, code, precipitation chance, night) and up to 7 days. Hours need a companion of 2026-11-20 or later: an older one answers `BAD_REQUEST` (Android) or without the hourly record (iOS), so ask again with `hours` 0 and show no hours |
 | `http.get` | `0x40` | `http:<host>` | both | status, length, body (≤ 2048 B) of an `https://` GET |
 | `http.request` | `0x41` | `http:<host>` | both | any method with a body (multi-part), the same reply |
+| `audio.transcribe` | `0x42` | `transcription` | both | stream 8 kHz mono IMA ADPCM and poll for UTF-8 text |
 | `notifications` | `0x50` | `notifications` | Android | the notifications shown now (≤ 10) |
 | `notify` | `0x51` | `notify` | both | posts a notification on the phone (1 per 10 s), optionally "find my phone" |
 | `storage.get/put/delete` | `0x60`-`0x62` | none | both | the app's own key/value store on the phone, 64 KiB |
 | `phone.battery` | `0x70` | none | both | level and plugged |
 | `media.now_playing`, `media.control` | `0x80`, `0x81` | `media` | Android | the playing track; play/pause/next/previous |
 | `job.set`, `job.delete` | `0x90`, `0x91` | the job's request's | both | the phone runs a request every N min while the app is closed and `PUSH`es the result into its widget or start blob (stub 8, below) |
+| `documents.list/read/create/write/append/delete` | `0xA0`–`0xA5` | `documents` | both | revision-checked text files in the app's chosen folder |
 
-A method the phone's OS can't do answers `UNAVAILABLE` and `caps` never lists it: reminders on Android, notifications
-and media on iOS. Both companions implement every method. Only `calendar.events` is tried on a real watch; `reminders` and
-`reminders.complete` ran in the emulator against a fake phone (`apps/reminders`), the rest have no watch app, so expect
-to find the first bugs.
+Check `caps` on the connected phone. Older Companion versions may lack speech or documents.
+Use [`SpeechSession` and the document helpers](docs/companion.md#speech-and-documents) independently.
+Cloud consent, endpoint selection and credentials belong to Companion. Never request `hosted` from a watch app.
+A method unavailable on the OS is absent from `caps` and returns `UNAVAILABLE`.
 
 How it works and what it can't do:
 

@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Notes"
+summary = "Say a note to the watch, read it as text: notes by voice, on figOS"
+version = "0.1.0"
+author = "Egor Kolesnikov"
+screenshots = ["shots/list.png", "shots/listening.png", "shots/note.png", "shots/settings.png"]

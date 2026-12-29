@@ -19,7 +19,7 @@ fn main() {}
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
     use crate::detect::Detector;
-    use crate::flow::{BUZZ_MS, Do, Flow, Stage};
+    use crate::flow::{BUZZ_MS, Do, Flow, Guard, Stage};
     use crate::phone::{Kind, Phone};
     use crate::view;
     use cmf_wp2_app::{Api, BUTTON, MOTION, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
@@ -69,6 +69,7 @@ mod device {
         let phone = unsafe { &mut *core::ptr::addr_of_mut!(PHONE) };
         let mut det = Detector::new();
         let mut flow = Flow::default();
+        let mut guard = Guard::default();
         let mut motor = Motor::new(api);
         let mut last_batch: Option<u32> = None;
         let mut buzzed = 0u32;
@@ -87,6 +88,7 @@ mod device {
                 act(d, phone, now);
                 dirty = true;
             }
+            guard.seen(flow.stage, now);
             let asking = matches!(flow.stage, Stage::Ask { .. });
             if asking && !paused && now.wrapping_sub(buzzed) >= BUZZ_MS && !motor.player.busy() {
                 motor.play(ALERT);
@@ -124,9 +126,18 @@ mod device {
                         phone.cancel(now); // a test in progress
                         buzzed = now.wrapping_sub(BUZZ_MS);
                         dirty = true;
+                        guard.seen(flow.stage, now);
                     }
                 }
                 TOUCH_DOWN if !paused => {
+                    let (timer, counts) = flow.touch(&mut guard, now);
+                    if let Some(d) = timer {
+                        act(d, phone, now);
+                        dirty = true;
+                    }
+                    if !counts {
+                        continue;
+                    }
                     let on = view::on_button(i32::from(e.x), i32::from(e.y));
                     match flow.stage {
                         Stage::Watch if on => flow.test(now),
@@ -147,6 +158,7 @@ mod device {
                     if flow.stage == Stage::Watch {
                         buzzed = 0;
                     }
+                    guard.seen(flow.stage, now);
                     dirty = true;
                 }
                 BUTTON => {
@@ -159,6 +171,7 @@ mod device {
                     if let Some(d) = flow.ok() {
                         act(d, phone, now);
                     }
+                    guard.seen(flow.stage, now);
                     motor.off();
                     dirty = true;
                 }

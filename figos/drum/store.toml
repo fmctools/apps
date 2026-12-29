@@ -1,0 +1,5 @@
+name = "Rolling Drum"
+summary = "Vertical rolling-minute watch face with red hairline for figOS"
+version = "0.1.0"
+author = "kavin"
+screenshots = ["shots/main.png"]

@@ -67,6 +67,13 @@ impl Model {
         })
     }
 
+    /// The running rest in ms: how long it is and what is left of it at `now`, for the watch's alarm and the chip on its
+    /// face. The crown can stretch a rest past its length.
+    pub fn rest_ms(&self, now: u32) -> Option<(u32, u32)> {
+        let left = (self.ends?.wrapping_sub(now) as i32).max(1) as u32;
+        Some((left.max(u32::from(self.rest) * 1000), left))
+    }
+
     /// Ms until the shown seconds change, for the event wait; `None` when not resting.
     pub fn wait(&self, now: u32) -> Option<u32> {
         let end = self.ends?;
@@ -82,6 +89,11 @@ impl Model {
         } else {
             false
         }
+    }
+
+    /// The watch's alarm says the rest is over: it stops, whatever `now` says. `false`: no rest ran.
+    pub fn alarm(&mut self) -> bool {
+        self.ends.take().is_some()
     }
 
     pub fn press(&mut self, now: u32) -> Press {
@@ -146,7 +158,7 @@ impl Model {
 
     /// A saved blob at `now`; out-of-range values are brought into range, anything else leaves the defaults. The set
     /// count comes back within `WORKOUT_MS` of its last change, and a rest only while it still runs: one that ran out
-    /// while the app was closed is over, with no buzz.
+    /// while the app was closed is over; the watch's alarm has opened the app for it by then, if the firmware has alarms.
     pub fn load(&mut self, blob: &[u8], now: u32) {
         let (settings, workout) = match (blob.strip_prefix(MAGIC.as_slice()), blob.strip_prefix(OLD_MAGIC.as_slice())) {
             (Some(b), _) if b.len() == BLOB_MAX - 2 => (&b[..5], Some(&b[5..])),
@@ -160,7 +172,7 @@ impl Model {
         let Some(&[sets, resting, e0, e1, e2, e3, t0, t1, t2, t3]) = workout else { return };
         let touched = u32::from_le_bytes([t0, t1, t2, t3]);
         let age = now.wrapping_sub(touched) as i32;
-        // a restart of the watch starts its clock over, which shows as a negative or long age
+        // negative: the watch's clock was set back
         if !(0..WORKOUT_MS as i32).contains(&age) {
             return;
         }
@@ -193,6 +205,20 @@ mod tests {
         assert!(!m.resting());
         assert!(!m.finished(91_001), "the buzz comes once");
         assert_eq!(m.wait(91_001), None);
+    }
+
+    #[test]
+    fn what_the_alarm_and_the_chip_get() {
+        let mut m = Model::new();
+        assert_eq!(m.rest_ms(0), None);
+        m.press(1000);
+        assert_eq!(m.rest_ms(1000), Some((90_000, 90_000)));
+        assert_eq!(m.rest_ms(31_000), Some((90_000, 60_000)));
+        m.pick(Field::Rest);
+        m.turn(4, 31_000); // a minute more
+        assert_eq!(m.rest_ms(31_000), Some((120_000, 120_000)));
+        assert_eq!(m.rest_ms(500_000).map(|r| r.1), Some(1), "0 would drop the alarm");
+        assert!(m.alarm() && !m.resting() && !m.alarm());
     }
 
     #[test]

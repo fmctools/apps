@@ -1,0 +1,69 @@
+<!doctype html><meta charset="utf-8">
+<!-- The demo of settings pages: `make settings` copies it to target/settings with the pages, scripts/settings writes pages.js -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings pages</title>
+<style>
+  :root { color-scheme: light dark; font: 15px system-ui; --line: light-dark(#0002, #fff3) }
+  body { margin: 0; background: light-dark(#dcdce2, #26262a) }
+  #bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; padding: 10px 20px; border-bottom: 1px solid var(--line); background: light-dark(#fff, #18181b) }
+  #bar label { display: flex; gap: 8px; align-items: center }
+  select, button { font: inherit }
+  #phones { display: flex; flex-wrap: wrap; gap: 24px; justify-content: center; padding: 24px }
+  figure { margin: 0 }
+  figcaption { margin-bottom: 8px; text-align: center }
+  iframe { display: block; border: 8px solid #000; border-radius: 44px; box-sizing: content-box; background: #fff }
+  .dark { background: #000; border-color: #48484c }
+  .android { border-radius: 28px }
+</style>
+<form id="bar">
+  <label>Screen <select name="page"></select></label>
+  <label>Phone <select name="os"><option value="">Both</option><option value="ios">iOS</option><option value="android">Android</option></select></label>
+  <label>Theme <select name="theme"><option value="">Both</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <label>Accent <input type="color" name="accent" value="#ffc700"></label>
+  <button type="button" id="own">The page's own accent</button>
+</form>
+<main id="phones"></main>
+<script>
+  const SIZE = { ios: [393, 760], android: [412, 760] }, NAME = { ios: "iOS", android: "Android", light: "light", dark: "dark" }
+  // what is chosen stays in the address, so a reload keeps it
+  const chosen = new URLSearchParams(location.hash.slice(1))
+  let stamp
+
+  const draw = () => {
+    history.replaceState(null, "", "#" + chosen)
+    for (const name of ["page", "os", "theme"]) bar.elements[name].value = chosen.get(name) ?? ""
+    if (chosen.get("accent")) bar.elements.accent.value = chosen.get("accent")
+    own.disabled = !chosen.get("accent")
+    phones.replaceChildren(...["ios", "android"].filter(o => (chosen.get("os") || o) == o).flatMap(os =>
+      ["light", "dark"].filter(t => (chosen.get("theme") || t) == t).map(theme => {
+        const figure = document.createElement("figure"), caption = document.createElement("figcaption"), frame = document.createElement("iframe")
+        const ask = new URLSearchParams({ os, theme, v: stamp })
+        if (chosen.get("accent")) ask.set("accent", chosen.get("accent"))
+        caption.textContent = frame.title = `${NAME[os]}, ${NAME[theme]}`;
+        [frame.width, frame.height] = SIZE[os]
+        frame.className = `${os} ${theme}`
+        frame.src = `${chosen.get("page")}.html?${ask}`
+        figure.append(caption, frame)
+        return figure
+      })))
+  }
+  bar.onchange = e => { chosen.set(e.target.name, e.target.value); draw() }
+  bar.onsubmit = e => e.preventDefault()
+  own.onclick = () => { chosen.delete("accent"); draw() }
+
+  // pages.js calls it. It's read again every second: a file:// page can't fetch, but a script it can load.
+  window.show = (pages, first, now) => {
+    if (now == stamp) return
+    stamp = now
+    bar.elements.page.replaceChildren(...pages.map(p => new Option(p.replace("-", ": "), p)))
+    if (!pages.includes(chosen.get("page"))) chosen.set("page", first)
+    draw()
+  }
+  const read = () => {
+    const s = document.createElement("script")
+    s.src = `pages.js?${Date.now()}`
+    s.onload = s.onerror = () => { s.remove(); setTimeout(read, 1000) }
+    document.head.append(s)
+  }
+  read()
+</script>

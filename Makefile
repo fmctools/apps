@@ -4,13 +4,13 @@
 
 # The SDK and its tooling. To move to a newer one: change the commit here, `make sdk`, build and test every app,
 # open a PR. Packages built against it change, but a store update still needs each app's version raised.
-WP2_APPS_REV := 60139f0dfa34cb2a31b48eeec892d63dcd7edece
+WP2_APPS_REV := 422dbcbe628c6f53e154354366f3907a0fdeba85
 WP2_APPS_GIT := https://github.com/cmf-tech-community/cmf-watch-sdk
 SDK := .sdk/wp2-apps
 
 # figOS apps (figos/<id>/): built with figOS's tools/wasm (figos_app.h, build.sh, get-wasi-sdk.sh) at this commit of
 # its main branch. Moving it is a PR of its own, as for the SDK.
-FIGOS_REV := cfa8cd73f13d7a3e60902712d712f9d59cc51373
+FIGOS_REV := cdefd6439d45640093eafbb10b5b0b8f4931888a
 FIGOS_GIT := https://github.com/fmctools/figOS
 FIGOS := .sdk/figos
 
@@ -127,7 +127,7 @@ ifneq ($(and $(APP),$(wildcard figos/$(APP)/store.toml)),)
 	$(MAKE) --no-print-directory build APP=$(APP)
 	@# and its test.c, if it has one: the app's C on this computer, with a fake figOS
 	if [ -f figos/$(APP)/test.c ]; then cc -std=gnu11 -Wall -Werror -g -fsanitize=address,undefined -I$(FIGOS)/tools/wasm \
-		figos/$(APP)/test.c -o target/figos/$(APP)-test && target/figos/$(APP)-test; fi
+		figos/$(APP)/test.c -o target/figos/$(APP)-test -lm && target/figos/$(APP)-test; fi
 else
 	cd apps && cargo test --target $(HOST) $(if $(APP),-p $(APP))
 endif

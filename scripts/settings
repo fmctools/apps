@@ -2,52 +2,39 @@
 """Settings pages (docs/settings.md): apps/<name>/settings.html or figos/<id>/settings.html, one file each, with the
 kit of templates/settings.html copied into it: a page can load nothing, so it has to carry the kit.
 
-  scripts/settings open [NAME]    a page in the browser with a pretend phone behind it: NAME's (a new one is made from
-                                  the template), or every component without NAME. Writes the kit into all pages first
+  scripts/settings open [NAME]    the demo in the browser: pages as iOS and Android show them, light and dark, with a
+                                  pretend phone behind. It starts on NAME's page (a new one is made from the
+                                  template), or on every component without NAME. Writes the kit into all pages first
+  scripts/settings dev [NAME]     the same, and again after every change to a page or the kit (needs Node)
   scripts/settings check [BASE]   fail when a page's kit isn't the template's, or a page new since BASE has none or
                                   has styles of its own
+  scripts/settings kit            build the kit from settings-ui/ (needs Node), write it into all pages and test it
+  scripts/settings test           try every component in a headless Chrome (CHROME: its path)
 """
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import html
+import json
+import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = ROOT / "templates/settings.html"
 GALLERY = ROOT / "templates/settings-gallery.html"
+UI = ROOT / "settings-ui"
+OUT = ROOT / "target/settings"
+CHROMES = ("google-chrome", "chromium", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 KIT = re.compile(r"<!-- kit:.*?<!-- /kit -->\n", re.S)
 OWN_STYLE = re.compile(r"<style|<link|\bstyle\s*=|\.style\b|\.cssText\b", re.I)
+NOTE = re.compile(r'\bnote="([^"]{61,})"')
+ACCENT = re.compile(r"""<form\b[^>]*\bdata-accent=["']?([^"'\s>]*)""")
 
 # What FMC Companion puts ahead of a page (its settingsDocument), with a pretend `fmc` that refuses what a phone does.
-PHONE = """<!doctype html><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>:root { color-scheme: light dark; font: 17px system-ui }</style>
-<script>{
-  const kept = {}, heads = {}
-  const no = why => { throw new Error(why) }
-  const key = k => /^[A-Za-z0-9._-]{1,16}$/.test(k) ? k : no("invalid")
-  const host = h => /^[a-z0-9.-]{1,253}$/.test(h) ? h : no("invalid")
-  window.fmc = Object.freeze({
-    get: async k => kept[key(k)] ?? null,
-    set: async (k, v) => {
-      key(k); v = String(v ?? "")
-      if (!v) { delete kept[k]; return null }
-      if (/^\\s*bearer /i.test(v) || /^\\s*eyJ[\\w-]*\\.[\\w-]+\\.[\\w-]+\\s*$/.test(v)) no("token")
-      if (new TextEncoder().encode(v).length > 512 || /[^\\P{Cc}\\n]/u.test(v)) no("invalid")
-      kept[k] = v; return null
-    },
-    headers: async h => Object.keys(heads[host(h)] ?? {}),
-    setHeader: async (h, n, v) => {
-      if (!/^[\\w-]{1,64}$/.test(n) || !/^[ -~]{0,4096}$/.test(v)) no("invalid")
-      heads[host(h)] = { ...heads[h], [n]: v }; if (!v) delete heads[h][n]; return null
-    },
-    request: async (m, u) => confirm(`${m} ${u}\\nAnswer 200?`) ? { status: 200, body: "{}" } : no("failed"),
-    login: async h => { confirm(`Sign in to ${h}?`) || no("denied"); heads[host(h)] = { Authorization: "" }; return null },
-    logout: async h => { delete heads[host(h)]; return null },
-  })
-}</script>
-"""
+PHONE = (UI / "phone.html").read_text()
 
 
 def kit():
@@ -82,14 +69,55 @@ def check(base):
             continue  # from before the kit
         else:
             errors.append(f"{name}: a new page is built from the kit (docs/settings.md): start it with `make settings APP=…`")
+        if kits and (accent := ACCENT.search(text)) and not re.fullmatch(r"#[0-9a-fA-F]{6}", accent[1]):
+            errors.append(f"{name}: data-accent={accent[1]!r}: the app's color is # and six digits, such as #D97757")
+        if kits and (long := NOTE.search(KIT.sub("", text))):
+            errors.append(f"{name}: a note of {len(long[1])} characters, 60 at most: {long[1][:40]!r}…. Say it in the label, or in store.md")
         if kits and (own := OWN_STYLE.search(KIT.sub("", text))):
             errors.append(f"{name}: {own.group()!r}: a page has no styles of its own; a missing component goes into the kit")
+    # one page for both firmwares: FMC Companion loads each from its own app's folder
+    stock, figos = ROOT / "apps/home-assistant/settings.html", ROOT / "figos/homeassistant/settings.html"
+    if stock.read_bytes() != figos.read_bytes():
+        errors.append("figos/homeassistant/settings.html: not the same as apps/home-assistant/settings.html: copy the one you changed")
     if errors:
         raise SystemExit("error: " + "\n".join(errors))
 
 
+def test():
+    chrome = os.environ.get("CHROME") or next(filter(None, map(shutil.which, CHROMES)), None)
+    if not chrome:
+        raise SystemExit("error: no Chrome found, give its path in CHROME")
+    page = OUT / "test.html"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(f"{PHONE}{GALLERY.read_text()}<script>{(UI / 'test.js').read_text()}</script>")
+
+    def run(phone):
+        said = subprocess.run([chrome, "--headless", "--disable-gpu", "--force-prefers-reduced-motion", f"--user-data-dir={OUT / 'chrome' / phone[:7]}",
+                               f"--user-agent=Mozilla/5.0 ({phone})", "--virtual-time-budget=20000", "--dump-dom",
+                               page.as_uri()], capture_output=True, text=True, timeout=120)
+        title = re.search(r"<title>(.*?)</title>", said.stdout, re.S)
+        return html.unescape(title[1]) if title else said.stderr
+
+    with ThreadPoolExecutor() as pool:
+        results = list(pool.map(run, ("iPhone; CPU iPhone OS 17_0 like Mac OS X", "Linux; Android 16; Pixel 9; wv")))
+    print("\n".join(results))
+    if [r[:3] for r in results] != ["ok:"] * 2:
+        raise SystemExit(1)
+
+
+def write_demo(first):
+    """settings-ui/demo.html and the pages it shows, into target/settings. An open demo sees the new pages.js."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    shown = {"components": GALLERY, **{f"demo-{p.stem}": p for p in sorted((UI / "demo").glob("*.html"))},
+             **{"-".join(p.parts[-3:-1]): p for p in pages()}}
+    for name, page in shown.items():
+        (OUT / f"{name}.html").write_text(PHONE + KIT.sub(lambda _: kit(), page.read_text()))
+    shutil.copy(UI / "demo.html", OUT / "index.html")
+    (OUT / "pages.js").write_text(f"show({json.dumps(list(shown))}, {json.dumps(first)}, {time.time()})")
+
+
 def show(name):
-    page = GALLERY
+    first = "components"
     if name:
         folder = next((ROOT / d / name for d in ("apps", "figos") if (ROOT / d / name).is_dir()), None)
         if not folder:
@@ -98,18 +126,53 @@ def show(name):
         if not page.exists():
             page.write_text(TEMPLATE.read_text())
             print(f"{page.relative_to(ROOT)}: made from templates/settings.html")
+        first = "-".join(page.parts[-3:-1])
     write_kit()
-    out = ROOT / "target/settings" / f"{name or 'components'}.html"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(PHONE + page.read_text())
-    print(out)
-    subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", out])
+    write_demo(first)
+    print(OUT / "index.html")
+    subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", OUT / "index.html"])
+    return first
+
+
+def dev(name):
+    if not (UI / "node_modules").exists():
+        subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=UI, check=True)
+    first = show(name)
+
+    def seen(*files):
+        return {f: f.stat().st_mtime for f in files if f.exists()}
+
+    source = shown = None
+    print("Watching settings-ui/ and the pages, Ctrl-C ends it")
+    while True:
+        now = seen(*(UI / "src").iterdir(), UI / "build.mjs")
+        if source != now:
+            source = now
+            if subprocess.run(["npm", "run", "--silent", "build"], cwd=UI).returncode == 0:
+                write_kit()
+        now = seen(TEMPLATE, GALLERY, UI / "demo.html", *(UI / "demo").iterdir(), *pages())
+        if shown != now:
+            shown = now
+            write_demo(first)
+        time.sleep(0.5)
 
 
 if __name__ == "__main__":
     match sys.argv[1:]:
         case ["open", *name] if len(name) < 2:
             show(name[0] if name else "")
+        case ["kit"]:
+            subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=UI, check=True)
+            subprocess.run(["npm", "run", "--silent", "build"], cwd=UI, check=True)
+            write_kit()
+            test()
+        case ["test"]:
+            test()
+        case ["dev", *name] if len(name) < 2:
+            try:
+                dev(name[0] if name else "")
+            except KeyboardInterrupt:
+                pass
         case ["check", *base] if len(base) < 2:
             check(base[0] if base else "")
         case _:

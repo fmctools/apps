@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>:root { color-scheme: light dark; font: 17px system-ui }</style>
+<script>{
+  const kept = {}, heads = {}
+  const no = why => { throw new Error(why) }
+  const key = k => /^[A-Za-z0-9._-]{1,16}$/.test(k) ? k : no("invalid")
+  const host = h => /^[a-z0-9.-]{1,253}$/.test(h) ? h : no("invalid")
+  window.fmc = Object.freeze({
+    get: async k => kept[key(k)] ?? null,
+    set: async (k, v) => {
+      key(k); v = String(v ?? "")
+      if (!v) { delete kept[k]; return null }
+      if (/^\s*bearer /i.test(v) || /^\s*eyJ[\w-]*\.[\w-]+\.[\w-]+\s*$/.test(v)) no("token")
+      if (new TextEncoder().encode(v).length > 512 || /[^\P{Cc}\n]/u.test(v)) no("invalid")
+      kept[k] = v; return null
+    },
+    headers: async h => Object.keys(heads[host(h)] ?? {}),
+    setHeader: async (h, n, v) => {
+      if (!/^[\w-]{1,64}$/.test(n) || !/^[ -~]{0,4096}$/.test(v)) no("invalid")
+      heads[host(h)] = { ...heads[h], [n]: v }; if (!v) delete heads[h][n]; return null
+    },
+    request: async (m, u) => confirm(`${m} ${u}\nAnswer 200?`) ? { status: 200, body: "{}" } : no("failed"),
+    login: async h => { confirm(`Sign in to ${h}?`) || no("denied"); heads[host(h)] = { Authorization: "" }; return null },
+    logout: async h => { delete heads[host(h)]; return null },
+    haptic: async kind => { /^(tap|tick|error)$/.test(kind) || no("invalid"); (window.felt ??= []).push(kind); return null },
+  })
+}</script>
+<script>{
+  // what the demo asks for in the address: ?os=android&theme=dark&accent=%23D97757 (settings-ui/demo.html)
+  const ask = new URLSearchParams(location.search), root = document.documentElement
+  if (ask.get("os")) root.dataset.os = ask.get("os")
+  if (ask.get("theme")) root.style.colorScheme = ask.get("theme")
+  addEventListener("DOMContentLoaded", () => {
+    if (ask.get("accent")) document.querySelector("form").dataset.accent = ask.get("accent")
+    if (ask.get("theme")) for (const sheet of document.styleSheets) for (const { media } of sheet.cssRules) {
+      if (/prefers-color-scheme/.test(media?.mediaText)) media.mediaText = ask.get("theme") == "dark" ? "all" : "not all"
+    }
+  })
+}</script>
