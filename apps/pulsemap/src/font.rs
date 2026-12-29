@@ -207,11 +207,11 @@ impl Font {
     }
 }
 
-/// Fills an even-odd polygon whose vertex coords are in half-pixels (2 = 1 px), 4× vertical sub-row AA.
-pub fn poly_half(sf: &mut impl Surface, pts: &[(i32, i32)], bg: u16, paint: impl Fn(i32) -> u16) {
+/// Fills an even-odd polygon (half-pixel coords, 4×4 AA) strictly inside rows `[by0, by1)`.
+pub fn poly_half_band(sf: &mut impl Surface, pts: &[(i32, i32)], bg: u16, by0: i32, by1: i32, paint: impl Fn(i32) -> u16) {
     const SUB: i32 = 4;
     let n = pts.len();
-    if n < 3 || n > 8 {
+    if n < 3 || n > 8 || by1 <= by0 {
         return;
     }
     let (mut min_y, mut max_y) = (pts[0].1, pts[0].1);
@@ -219,8 +219,11 @@ pub fn poly_half(sf: &mut impl Surface, pts: &[(i32, i32)], bg: u16, paint: impl
         min_y = min_y.min(p.1);
         max_y = max_y.max(p.1);
     }
-    let y0 = (min_y - 1) >> 1;
-    let y1 = (max_y + 2) >> 1;
+    let y0 = ((min_y - 1) >> 1).max(by0);
+    let y1 = ((max_y + 2) >> 1).min(by1 - 1);
+    if y1 < y0 {
+        return;
+    }
 
     for y in y0..=y1 {
         let mut xs = [0i32; 8];

@@ -100,9 +100,14 @@ impl Sign {
         }
     }
 
-    pub fn draw(&self, sf: &mut impl Surface, cx: i32, cy: i32, half_box: i32, fg: u16, bg: u16) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_band(&self, sf: &mut impl Surface, cx: i32, cy: i32, half_box: i32, fg: u16, bg: u16, by0: i32, by1: i32) {
         let (x0, x1) = (cx - half_box, cx + half_box);
-        let (y0, y1) = (cy - half_box, cy + half_box);
+        let y0 = (cy - half_box).max(by0);
+        let y1 = (cy + half_box).min(by1 - 1);
+        if y1 < y0 {
+            return;
+        }
         for y in y0..=y1 {
             let py = y as i64 * U + U / 2;
             let mut run_x = x0;
@@ -162,8 +167,12 @@ fn head(s: &mut Sign, tip: (i32, i32), back: (i32, i32), wing: i32) {
     s.tri([tip, (back.0 + nx, back.1 + ny), (back.0 - nx, back.1 - ny)]);
 }
 
-/// Draws crisp bold turn maneuver icon centred at `(cx, cy)` inside the top header.
-pub fn draw_maneuver(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: u16, bg: u16) {
+/// Draws crisp bold turn maneuver icon centred at `(cx, cy)`, strictly clipped to `[by0, by1)`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_maneuver(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: u16, bg: u16, by0: i32, by1: i32) {
+    if cy + 28 < by0 || cy - 28 >= by1 {
+        return;
+    }
     let mut s = Sign::new(9);
     match m {
         // Left turn
@@ -223,21 +232,21 @@ pub fn draw_maneuver(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: u16, bg
             s.seg((cx, cy - 18), (cx - 18, cy + 15));
             s.seg((cx - 18, cy + 15), (cx + 18, cy + 15));
             s.seg((cx + 18, cy + 15), (cx, cy - 18));
-            s.draw(sf, cx, cy, 26, fg, bg);
+            s.draw_band(sf, cx, cy, 26, fg, bg, by0, by1);
             let mut inner = Sign::new(6);
             inner.seg((cx, cy - 6), (cx, cy + 4));
             inner.disc((cx, cy + 10), 3);
-            inner.draw(sf, cx, cy, 20, fg, bg);
+            inner.draw_band(sf, cx, cy, 20, fg, bg, by0, by1);
             return;
         }
         // Arrived (flag / pin)
         13 => {
             s.disc((cx, cy - 6), 12);
             s.tri([(cx - 11, cy - 2), (cx + 11, cy - 2), (cx, cy + 20)]);
-            s.draw(sf, cx, cy, 26, fg, bg);
+            s.draw_band(sf, cx, cy, 26, fg, bg, by0, by1);
             let mut hole = Sign::new(1);
             hole.disc((cx, cy - 6), 5);
-            hole.draw(sf, cx, cy, 9, bg, fg);
+            hole.draw_band(sf, cx, cy, 9, bg, fg, by0, by1);
             return;
         }
         // Straight / continue
@@ -246,5 +255,5 @@ pub fn draw_maneuver(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: u16, bg
             head(&mut s, (cx, cy - 21), (cx, cy - 6), 13);
         }
     }
-    s.draw(sf, cx, cy, 28, fg, bg);
+    s.draw_band(sf, cx, cy, 28, fg, bg, by0, by1);
 }

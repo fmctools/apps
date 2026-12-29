@@ -31,8 +31,8 @@ mod device {
     const STALE_MS: u32 = 6000;
     const START_TIMEOUT_MS: u32 = 12_000;
     const NOTE_MS: u32 = 4000;
-    /// Adaptive frame floor (exact VelaNav pattern): heavy frames slow smoothly instead of lagging input.
-    const FRAME_MS: u32 = 80;
+    /// Adaptive frame floor: heavy frames back off gracefully, light zoom frames stay silky fast.
+    const FRAME_MS: u32 = 35;
 
     fn redraw(api: &Api, m: &Model, cache: &mut ScreenCache, live: bool, note: IdleNote, strip_px: &mut [u16]) {
         if live && m.has_state && m.state.active() && !m.state.arrived() {
@@ -257,7 +257,7 @@ mod device {
                 let start = api.now();
                 redraw(api, m, cache, live, note, strip_px);
                 let took = api.now().wrapping_sub(start);
-                frame_ms = (took * 5 / 4).clamp(FRAME_MS, 400);
+                frame_ms = (took * 5 / 4).clamp(FRAME_MS, 250);
                 last_draw = api.now();
                 dirty = false;
             }
