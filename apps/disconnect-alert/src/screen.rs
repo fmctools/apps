@@ -1,21 +1,20 @@
-//! Stock-look LVGL UI for Disconnect Alert: accent-aware title, rounded settings cards,
-//! stock 0..1 toggle switch, and test-vibration action card.
+//! Native cmf-look UI for Disconnect Alert: accent-aware title, stock switch card,
+//! accent test-buzz action card (hidden while Off), and explanatory note.
 
-use cmf_wp2_app::lv::*;
-use cmf_wp2_app::stock::{self, CIRCLE, GREY, INDICATOR, LETTER_BG, PRESSED, ROW_PRESSED, ROW_W};
+use cmf_look::{self as look, Batch, LvError, Obj, Switch};
+use cmf_wp2_app::lv::Flag;
 
-pub const F24: u8 = 1;
 const BUF: usize = 2048;
 const GROUP: usize = 512;
 
 #[derive(Clone, Copy)]
 pub struct Screen {
+    pub list: Obj,
     pub title: Obj,
     pub toggle_card: Obj,
-    pub dot: Obj,
-    pub state_label: Obj,
-    pub switch: Obj,
+    pub switch: Switch,
     pub test_card: Obj,
+    pub test_label: Obj,
 }
 
 fn room(b: &mut Batch, flush: &mut impl FnMut(&mut Batch) -> Result<(), LvError>) -> Result<(), LvError> {
@@ -26,109 +25,41 @@ fn room(b: &mut Batch, flush: &mut impl FnMut(&mut Batch) -> Result<(), LvError>
     }
 }
 
-/// Opens system font (32 px) and secondary font (24 px) in a dedicated batch.
-pub fn fonts(b: &mut Batch) -> Result<(), LvError> {
-    stock::font(b)?;
-    b.font(F24, StockFont::F24M)
-}
-
-/// Builds the full BLE Alert screen in the stock look using the user's accent colour.
+/// Builds the Disconnect Alert screen from cmf-look components using the user's accent color.
 pub fn build(
     b: &mut Batch,
     enabled: bool,
     accent: i32,
     flush: &mut impl FnMut(&mut Batch) -> Result<(), LvError>,
 ) -> Result<Screen, LvError> {
-    stock::theme(b)?;
-    let (page, _bar) = stock::page(b)?;
-
-    // Header title in the user's accent colour
-    let title = stock::title(b, page, "Disconnect Alert")?;
-    b.style(title, Prop::TextColor, 0, accent)?;
+    look::theme(b)?;
+    let (list, _bar, title) = look::titled_list_and_title(b, "Disconnect Alert", accent)?;
 
     room(b, flush)?;
-    // Card 1: Disconnect Alert toggle card
-    let toggle_card = stock::card(b, page, 124)?;
-    b.style(toggle_card, Prop::BgColor, PRESSED, ROW_PRESSED)?;
-    b.events(toggle_card, &[Ev::Clicked])?;
-
-    let dot = b.create(Class::Obj, toggle_card)?;
-    b.size(dot, 16, 16)?;
-    b.align(dot, Align::LeftMid, 28, -16)?;
-    b.style(dot, Prop::Radius, 0, CIRCLE)?;
-    b.style(dot, Prop::BgColor, 0, if enabled { accent } else { LETTER_BG })?;
-    b.style(dot, Prop::BgOpa, 0, 255)?;
-    b.style(dot, Prop::BorderWidth, 0, 0)?;
-    b.flags(dot, &[], &[Flag::Clickable, Flag::Scrollable])?;
-
-    let name = b.create(Class::Label, toggle_card)?;
-    b.text(name, "Alert")?;
-    b.align(name, Align::LeftMid, 56, -16)?;
-    b.flags(name, &[], &[Flag::Clickable, Flag::Scrollable])?;
-
-    let state_label = b.create(Class::Label, toggle_card)?;
-    b.style(state_label, Prop::TextFont, 0, F24 as i32)?;
-    b.style(state_label, Prop::TextColor, 0, GREY)?;
-    b.text(state_label, if enabled { "On" } else { "Off" })?;
-    b.align(state_label, Align::LeftMid, 56, 20)?;
-    b.flags(state_label, &[], &[Flag::Clickable, Flag::Scrollable])?;
-
-    // Stock 0..1 slider switch
-    let switch = b.create(Class::Slider, toggle_card)?;
-    b.size(switch, 84, 44)?;
-    b.align(switch, Align::RightMid, -28, 0)?;
-    b.range(switch, 0, 1)?;
-    b.value(switch, enabled as i32, false)?;
-    stock::slider(b, switch)?;
-    b.style(switch, Prop::BgColor, INDICATOR, accent)?;
-    b.events(switch, &[Ev::ValueChanged])?;
+    let (toggle_card, _, switch) = look::switch_row(b, list, "Alert", enabled)?;
 
     room(b, flush)?;
-    // Card 2: Test vibration button card
-    let test_card = stock::card(b, page, 96)?;
-    b.style(test_card, Prop::BgColor, PRESSED, ROW_PRESSED)?;
-    b.events(test_card, &[Ev::Clicked])?;
-
-    let test_lbl = b.create(Class::Label, test_card)?;
-    b.text(test_lbl, "Test buzz")?;
-    b.align(test_lbl, Align::LeftMid, 32, 0)?;
-    b.flags(test_lbl, &[], &[Flag::Clickable, Flag::Scrollable])?;
-
-    let test_hint = b.create(Class::Label, test_card)?;
-    b.style(test_hint, Prop::TextFont, 0, F24 as i32)?;
-    b.style(test_hint, Prop::TextColor, 0, GREY)?;
-    b.text(test_hint, "2x pulse")?;
-    b.align(test_hint, Align::RightMid, -32, 0)?;
-    b.flags(test_hint, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    let (test_card, test_label) = look::action_row(b, list, "Test buzz", accent)?;
     if !enabled {
         b.flags(test_card, &[Flag::Hidden], &[])?;
     }
 
     room(b, flush)?;
-    // Footer hint
-    let hint = b.create(Class::Label, page)?;
-    b.size(hint, ROW_W - 48, CONTENT)?;
-    b.style(hint, Prop::TextFont, 0, F24 as i32)?;
-    b.style(hint, Prop::TextColor, 0, GREY)?;
-    b.style(hint, Prop::TextAlign, 0, 2)?; // center
-    b.style(hint, Prop::PadTop, 0, 10)?;
-    b.text(hint, "Buzzes on phone disconnect.\nMuted during Do Not Disturb.")?;
+    look::note(b, list, "Buzzes on phone disconnect. Muted during Do Not Disturb.")?;
 
-    Ok(Screen { title, toggle_card, dot, state_label, switch, test_card })
+    Ok(Screen { list, title, toggle_card, switch, test_card, test_label })
 }
 
-/// Updates the toggle state and accent colour in place without rebuilding the screen.
-pub fn sync(b: &mut Batch, s: &Screen, enabled: bool, accent: i32, animate: bool) -> Result<(), LvError> {
-    b.style(s.title, Prop::TextColor, 0, accent)?;
-    b.style(s.dot, Prop::BgColor, 0, if enabled { accent } else { LETTER_BG })?;
-    b.style(s.switch, Prop::BgColor, INDICATOR, accent)?;
-    b.text(s.state_label, if enabled { "On" } else { "Off" })?;
+/// Updates the switch state, test button visibility, and accent color in place.
+pub fn sync(b: &mut Batch, s: &Screen, enabled: bool, accent: i32) -> Result<(), LvError> {
+    look::ink(b, s.title, accent)?;
+    look::set_switch(b, s.switch, enabled)?;
+    look::set_action(b, s.test_card, s.test_label, Some(accent))?;
     if enabled {
-        b.flags(s.test_card, &[], &[Flag::Hidden])?;
+        b.flags(s.test_card, &[], &[Flag::Hidden])
     } else {
-        b.flags(s.test_card, &[Flag::Hidden], &[])?;
+        b.flags(s.test_card, &[Flag::Hidden], &[])
     }
-    b.value(s.switch, enabled as i32, animate)
 }
 
 #[cfg(test)]
@@ -140,7 +71,7 @@ mod tests {
     fn screen_batches_validate_for_both_states() {
         for enabled in [false, true] {
             let mut f = Batch::with_buf(Box::leak(Box::new([0; BUF])));
-            fonts(&mut f).unwrap();
+            look::font(&mut f).unwrap();
             assert_eq!(lvcmd::validate(f.bytes(), &Table::new(), 0), Ok(()));
 
             let mut b = Batch::with_buf(Box::leak(Box::new([0; BUF])));
@@ -149,7 +80,7 @@ mod tests {
                 if b.bytes().is_empty() {
                     return Ok(());
                 }
-                assert_eq!(lvcmd::validate(b.bytes(), &table, 0b11), Ok(()));
+                assert_eq!(lvcmd::validate(b.bytes(), &table, 0b1111), Ok(()));
                 for r in lvcmd::records(b.bytes()) {
                     lvcmd::apply(&mut table, &r.unwrap());
                 }
@@ -157,10 +88,10 @@ mod tests {
                 Ok(())
             };
 
-            let s = build(&mut b, enabled, stock::ACCENT, &mut flush).unwrap();
+            let s = build(&mut b, enabled, look::ACCENT, &mut flush).unwrap();
             flush(&mut b).unwrap();
 
-            sync(&mut b, &s, !enabled, 0x3D5F, true).unwrap();
+            sync(&mut b, &s, !enabled, 0x3D5F).unwrap();
             flush(&mut b).unwrap();
 
             let live = (1..=192u16).filter(|&h| table.class(h).is_some()).count();

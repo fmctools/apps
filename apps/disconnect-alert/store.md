@@ -4,7 +4,7 @@ When turned **On**, your watch plays a distinct double vibration and shows a `"B
 
 ## Features
 
-- **One-tap toggle**: Turn disconnect alerts **On** or **Off** by tapping anywhere on the card or sliding the switch.
+- **One-tap toggle**: Turn disconnect alerts **On** or **Off** by tapping anywhere on the Alert card.
 - **Test buzz**: Preview the exact double-vibration pattern (`150 ms ON / 250 ms OFF / 150 ms ON`).
 - **Widget card**: Shows your current `ON` / `OFF` status right on the watch's widget deck.
 - **Native stock look**: Built with the system font, stock rounded cards, and automatically follows your watch's accent colour.

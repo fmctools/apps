@@ -11,17 +11,14 @@ fn main() {}
 #[cfg(target_os = "none")]
 mod device {
     use crate::screen;
-    use cmf_wp2_app::accent::accent_or_stock;
-    use cmf_wp2_app::lv::Batch;
-    use cmf_wp2_app::{Api, BUTTON, LV, PAUSE, RESUME};
+    use cmf_look::{self as look, Batch, Taps};
+    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME};
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
     cmf_wp2_app::app_features!(cmf_wp2_app::WIDGET, cmf_wp2_app::MODEL_WP2);
 
     const FLAG_FILE: &str = "d_on";
-    const CLICKED: i16 = 7;
-    const VALUE_CHANGED: i16 = 28;
 
     fn is_enabled(api: &Api) -> bool {
         let mut buf = [0u8; 4];
@@ -81,12 +78,12 @@ mod device {
     fn main(api: &'static Api) -> i32 {
         let Some(lv) = api.lv() else { return -95 };
         let Some(mut b) = Batch::new() else { return -1 };
-        if screen::fonts(&mut b).and_then(|_| b.submit(&lv)).is_err() {
+        if look::font(&mut b).and_then(|_| b.submit(&lv)).is_err() {
             return 1;
         }
 
         let mut enabled = is_enabled(api);
-        let mut accent = i32::from(accent_or_stock(api));
+        let mut accent = look::accent(api);
         update_widget(api, enabled);
 
         let mut flush = |b: &mut Batch| b.submit(&lv);
@@ -97,8 +94,12 @@ mod device {
             return 3;
         }
 
+        let mut taps = Taps::new();
         loop {
-            let Some(ev) = api.event(500) else { continue };
+            let Some(ev) = api.event(u32::MAX) else { continue };
+            if matches!(ev.kind, BUTTON | PAUSE) {
+                taps.cancel();
+            }
             match ev.kind {
                 BUTTON => {
                     let _ = api.vibrate(0, 0);
@@ -108,31 +109,31 @@ mod device {
                 PAUSE => {
                     let _ = api.vibrate(0, 0);
                 }
+                CROWN => {
+                    if b.knob(s.list).and_then(|_| b.submit(&lv)).is_err() {
+                        b.clear();
+                    }
+                }
                 RESUME => {
                     enabled = is_enabled(api);
-                    accent = i32::from(accent_or_stock(api));
-                    let _ = screen::sync(&mut b, &s, enabled, accent, false).and_then(|_| b.submit(&lv));
+                    accent = look::accent(api);
+                    if screen::sync(&mut b, &s, enabled, accent).is_err() || b.submit(&lv).is_err() {
+                        b.clear();
+                    }
                 }
-                LV => {
-                    let obj = ev.x as u16;
-                    if obj == s.switch.0 && ev.y == VALUE_CHANGED {
-                        let next = ev.delta != 0;
-                        if next != enabled {
-                            enabled = next;
-                            set_enabled(api, enabled);
-                            let _ = screen::sync(&mut b, &s, enabled, accent, true).and_then(|_| b.submit(&lv));
-                            buzz_short(api);
-                        }
-                    } else if obj == s.toggle_card.0 && ev.y == CLICKED {
+                _ => {
+                    let Some(obj) = taps.event(&ev, api.now()) else { continue };
+                    if obj == s.toggle_card {
                         enabled = !enabled;
                         set_enabled(api, enabled);
-                        let _ = screen::sync(&mut b, &s, enabled, accent, true).and_then(|_| b.submit(&lv));
+                        if screen::sync(&mut b, &s, enabled, accent).is_err() || b.submit(&lv).is_err() {
+                            b.clear();
+                        }
                         buzz_short(api);
-                    } else if obj == s.test_card.0 && ev.y == CLICKED && enabled {
+                    } else if obj == s.test_card && enabled {
                         buzz_double_test(api);
                     }
                 }
-                _ => {}
             }
         }
     }
