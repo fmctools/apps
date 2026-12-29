@@ -164,7 +164,7 @@ fn head(s: &mut Sign, tip: (i32, i32), back: (i32, i32), wing: i32) {
 
 /// Draws crisp turn maneuver icon centred at `(cx, cy)` inside a circular badge.
 pub fn draw_maneuver(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: u16, bg: u16) {
-    let mut s = Sign::new(5);
+    let mut s = Sign::new(6);
     match m {
         // Left turn
         3 => {

@@ -1,5 +1,6 @@
-//! Samsung Galaxy Watch (Wear OS Google Maps)–style anti-aliased navigation renderer for PulseMap.
-//! Renders into a single-write `Strip` SRAM surface (blitted via `Api::pixels`) so zooming never flickers.
+//! Google Maps Night Mode–style anti-aliased navigation renderer for PulseMap (Wear OS / Galaxy Watch).
+//! Uses `AlphaSurface` over an 8-row SRAM `Strip` (blitted via `Api::pixels`) for true translucent
+//! heading beams, drop shadows, and flicker-free crown zooming with zero overdraw tearing.
 
 use crate::font::{poly_half, Font};
 use crate::fonts::{L, M, MB, S};
@@ -11,57 +12,63 @@ use cmf_wp2_ui::motion::{cos, isqrt, sin, Q14};
 use cmf_wp2_ui::{geom, Rgb, Surface, C, ONE, SIZE};
 use core::fmt::Write;
 
-// Wear OS / Galaxy Watch Google Maps Dark Mode palette
-const BG_MAP: Rgb = Rgb(26, 32, 41);          // #1A2029 matte dark slate map canvas
-const BG_SHEET: Rgb = Rgb(32, 33, 36);        // #202124 Material dark bottom sheet
-const BG_IDLE: Rgb = Rgb(16, 19, 24);         // #101318 pure dark AMOLED launcher surface
-const SHEET_EDGE: Rgb = Rgb(56, 61, 69);      // #383D45 crisp bottom-sheet divider
+// Google Maps Night Navigation palette
+const BG_MAP: Rgb = Rgb(33, 43, 56);          // #212B38 Google Maps night land
+const BG_SHEET: Rgb = Rgb(30, 35, 41);        // #1E2329 night bottom card
+const BG_IDLE: Rgb = Rgb(20, 25, 32);         // #141920 clean AMOLED launcher surface
+const SHEET_EDGE: Rgb = Rgb(56, 65, 76);      // #38414C subtle sheet divider
 const SHEET_HANDLE: Rgb = Rgb(95, 99, 104);   // #5F6368 grab handle
-const TRACK_BAR: Rgb = Rgb(58, 63, 70);       // #3A3F46 progress bar track
+const TRACK_BAR: Rgb = Rgb(53, 61, 71);       // #353D47 progress bar track
 
-const ROAD_CASE: Rgb = Rgb(16, 20, 27);       // #10141B subtle dark street border
-const ROAD_FILL: Rgb = Rgb(58, 69, 86);       // #3A4556 calm dark-mode streets
-const ROUTE_CASE: Rgb = Rgb(23, 78, 166);     // #174EA6 Google deep blue route border
-const ROUTE_CORE: Rgb = Rgb(66, 133, 244);    // #4285F4 Google vivid blue route fill
-const ROUTE_PASSED: Rgb = Rgb(78, 89, 106);   // #4E596A travelled path behind puck
+const ROAD_CASE: Rgb = Rgb(20, 27, 36);       // #141B24 soft night street border
+const ROAD_FILL: Rgb = Rgb(60, 74, 93);       // #3C4A5D clean calm night streets
+const ROUTE_CASE: Rgb = Rgb(21, 62, 126);     // #153E7E Google Maps deep blue border
+const ROUTE_CORE: Rgb = Rgb(76, 154, 255);    // #4C9AFF vivid route core blue
+const ROUTE_PASSED: Rgb = Rgb(84, 99, 118);   // #546376 muted travelled route
 
-const CONE_TINT: Rgb = Rgb(66, 133, 244);     // Google Blue soft heading-beam tint blended over BG_MAP
-const PUCK_SHADOW: Rgb = Rgb(14, 18, 25);     // subtle drop shadow under white puck
-const PUCK_BLUE: Rgb = Rgb(26, 115, 232);     // #1A73E8 Google Maps puck arrow blue
-const DEST_RED: Rgb = Rgb(234, 67, 53);       // #EA4335 Google Maps red pin
+const BEAM_BLUE: Rgb = Rgb(66, 133, 244);     // #4285F4 translucent heading beam
+const PUCK_BLUE: Rgb = Rgb(26, 115, 232);     // #1A73E8 puck arrowhead blue
+const DEST_RED: Rgb = Rgb(234, 67, 53);       // #EA4335 teardrop pin red
 const DEST_HOLE: Rgb = Rgb(122, 28, 22);      // #7A1C16 inner pin recess
+const SHADOW_BLK: Rgb = Rgb(8, 12, 18);       // #080C12 drop shadow tint
 
-const NAV_GREEN: Rgb = Rgb(19, 115, 51);      // #137333 Google Maps navigation green
-const NAV_GREEN_DARK: Rgb = Rgb(12, 82, 36);  // #0C5224 attached "Then" badge / divider
-const NAV_GREEN_SUB: Rgb = Rgb(218, 240, 226);// #DAF0E2 crisp mint-white secondary text
-const ETA_MINT: Rgb = Rgb(129, 201, 149);     // #81C995 Google Maps dark-mode ETA mint green
+const NAV_GREEN: Rgb = Rgb(14, 129, 73);      // #0E8149 Google Maps emerald header
+const NAV_GREEN_DARK: Rgb = Rgb(10, 92, 51);  // #0A5C33 "Then" tab & lip
+const NAV_GREEN_SUB: Rgb = Rgb(224, 245, 232);// #E0F5E8 crisp street text
+const ETA_MINT: Rgb = Rgb(109, 213, 140);     // #6DD58C night-mode ETA green
+const PIN_AMBER: Rgb = Rgb(251, 188, 4);      // #FBBC04 4-color launcher pin amber
 
-const NAV_AMBER: Rgb = Rgb(176, 96, 0);       // #B06000 urgent turn (<100 m)
-const NAV_AMBER_DARK: Rgb = Rgb(128, 69, 0);  // #804500
-const NAV_RED: Rgb = Rgb(197, 34, 31);        // #C5221F off-route warning
-const NAV_RED_DARK: Rgb = Rgb(142, 24, 22);   // #8E1816
+const NAV_AMBER: Rgb = Rgb(194, 100, 1);      // #C26401 urgent turn (<100 m)
+const NAV_AMBER_DARK: Rgb = Rgb(142, 72, 0);  // #8E4800
+const NAV_RED: Rgb = Rgb(217, 48, 37);        // #D93025 off-route alert
+const NAV_RED_DARK: Rgb = Rgb(160, 30, 22);   // #A01E16
 
-const FAB_BG: Rgb = Rgb(40, 44, 51);          // #282C33 Material dark FAB
-const FAB_EDGE: Rgb = Rgb(68, 74, 84);        // #444A54 subtle FAB rim
+const FAB_BG: Rgb = Rgb(36, 42, 50);          // #242A32 Material dark FAB
+const FAB_EDGE: Rgb = Rgb(70, 80, 94);        // #46505E crisp FAB rim
 const WHITE: Rgb = Rgb(255, 255, 255);
-const TXT_MAIN: Rgb = Rgb(232, 234, 237);     // #E8EAED Material light text
-const TXT_MUTED: Rgb = Rgb(154, 160, 166);    // #9AA0A6 muted subtitle
-const LIMIT_RED: Rgb = Rgb(217, 48, 37);      // #D93025 speed limit sign rim
+const TXT_MAIN: Rgb = Rgb(232, 234, 237);     // #E8EAED crisp primary text
+const TXT_MUTED: Rgb = Rgb(154, 160, 166);    // #9AA0A6 muted label
+const LIMIT_RED: Rgb = Rgb(217, 48, 37);      // #D93025 speed limit ring
 const LIMIT_INK: Rgb = Rgb(32, 33, 36);       // #202124 speed limit digits
 
-const HEADER_H: i32 = 112;                    // curved top green maneuver dome
-const SHEET_Y: i32 = 354;                     // curved bottom dark ETA sheet
+const HEADER_H: i32 = 112;                    // curved top emerald maneuver header
+const SHEET_Y: i32 = 350;                     // curved bottom dark ETA sheet
 
 // Idle launcher button geometry (shared with exact touch hit-testing)
-pub const IDLE_BTN_Y: i32 = 246;
+pub const IDLE_BTN_Y: i32 = 248;
 pub const IDLE_BTN_W: i32 = 152;
 pub const IDLE_BTN_H: i32 = 58;
 pub const HOME_BTN_X: i32 = C - IDLE_BTN_W - 8;
 pub const WORK_BTN_X: i32 = C + 8;
 
 /// Strip height for flicker-free single-write row-band compositing into `Api::pixels`.
-/// `466 * 8 * 2 = 7,456 B` (keeps total watch image comfortably below the 128 KiB limit).
+/// `466 * 8 * 2 = 7,456 B` (keeps total watch image safely below the 128 KiB limit).
 pub const STRIP_H: usize = 8;
+
+/// Surface supporting true read-modify-write alpha blending over already-drawn map pixels.
+pub trait AlphaSurface: Surface {
+    fn blend_run(&mut self, x: i32, y: i32, w: i32, fg: u16, alpha_1024: i32);
+}
 
 /// Offscreen RGB565 horizontal band surface: composites all layers in SRAM so the watch
 /// framebuffer is never blanked and every pixel is written exactly once per frame.
@@ -102,6 +109,51 @@ impl Surface for Strip<'_> {
     }
 
     fn text(&mut self, _x: i32, _y: i32, _s: &str, _c: u16) {}
+}
+
+impl AlphaSurface for Strip<'_> {
+    #[inline]
+    fn blend_run(&mut self, x: i32, y: i32, w: i32, fg: u16, alpha_1024: i32) {
+        if w <= 0 || alpha_1024 <= 0 || y < self.y0 || y >= self.y0 + self.h {
+            return;
+        }
+        if alpha_1024 >= ONE {
+            self.rect(x, y, w, 1, fg);
+            return;
+        }
+        let xa = x.max(0);
+        let xb = (x + w).min(SIZE);
+        if xb <= xa {
+            return;
+        }
+        let off = ((y - self.y0) * SIZE) as usize;
+        for px in &mut self.px[off + xa as usize..off + xb as usize] {
+            *px = blend565(*px, fg, alpha_1024);
+        }
+    }
+}
+
+#[cfg(test)]
+impl AlphaSurface for cmf_wp2_ui::Fb<'_> {
+    #[inline]
+    fn blend_run(&mut self, x: i32, y: i32, w: i32, fg: u16, alpha_1024: i32) {
+        if w <= 0 || alpha_1024 <= 0 || y < 0 || y >= SIZE {
+            return;
+        }
+        if alpha_1024 >= ONE {
+            self.rect(x, y, w, 1, fg);
+            return;
+        }
+        let xa = x.max(0);
+        let xb = (x + w).min(SIZE);
+        if xb <= xa {
+            return;
+        }
+        let off = (y * SIZE) as usize;
+        for px in &mut self.px[off + xa as usize..off + xb as usize] {
+            *px = blend565(*px, fg, alpha_1024);
+        }
+    }
 }
 
 /// Fixed-capacity text formatting buffer without heap allocation.
@@ -145,6 +197,25 @@ fn pill_aa(sf: &mut impl Surface, x: i32, y: i32, w: i32, h: i32, r: i32, fill: 
     rrect(sf, x, y, w, h, r, edge, bg);
     if w > 2 && h > 2 {
         rrect(sf, x + 1, y + 1, w - 2, h - 2, (r - 1).max(0), fill, edge);
+    }
+}
+
+/// Draws a soft translucent circular drop shadow over whatever map pixels sit underneath.
+fn blend_shadow_disc(sf: &mut impl AlphaSurface, cx: i32, cy: i32, r: i32, max_alpha: i32, by0: i32, by1: i32) {
+    let ya = (cy - r).max(by0);
+    let yb = (cy + r + 1).min(by1);
+    if yb <= ya {
+        return;
+    }
+    let sh = SHADOW_BLK.rgb565();
+    let r2 = (r * r).max(1);
+    for y in ya..yb {
+        let dy = y - cy;
+        let hw = isqrt((r2 - dy * dy).max(0));
+        if hw > 0 {
+            let a = (max_alpha * (r2 - dy * dy)) / r2;
+            sf.blend_run(cx - hw, y, hw * 2 + 1, sh, a.clamp(0, ONE));
+        }
     }
 }
 
@@ -293,6 +364,34 @@ fn draw_aa_seg_band(sf: &mut impl Surface, a: (i32, i32), b: (i32, i32), w: i32,
     }
 }
 
+/// Stamps crisp white forward-direction chevrons along an active route segment (Google Maps guidance cue).
+fn draw_route_chevrons(sf: &mut impl Surface, a: (i32, i32), b: (i32, i32), by0: i32, by1: i32) {
+    if a.1.max(b.1) + 8 < by0 || a.1.min(b.1) - 8 >= by1 {
+        return;
+    }
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = isqrt((dx * dx + dy * dy).max(0));
+    if len < 34 {
+        return;
+    }
+    // Forward unit vector scaled by 256 and perpendicular
+    let (fx, fy) = ((dx * 256) / len, (dy * 256) / len);
+    let (nx, ny) = (-fy, fx);
+    let mut dist = 24;
+    while dist + 14 < len {
+        let cx = a.0 + (dx * dist) / len;
+        let cy = a.1 + (dy * dist) / len;
+        if cy + 8 >= by0 && cy - 8 < by1 && cx > 40 && cx < SIZE - 40 && cy > HEADER_H + 8 && cy < SHEET_Y - 8 {
+            let tip = (cx + (fx * 3) / 256, cy + (fy * 3) / 256);
+            let wl = (cx - (fx * 2) / 256 + (nx * 3) / 256, cy - (fy * 2) / 256 + (ny * 3) / 256);
+            let wr = (cx - (fx * 2) / 256 - (nx * 3) / 256, cy - (fy * 2) / 256 - (ny * 3) / 256);
+            line(sf, wl.0, wl.1, tip.0, tip.1, 2, WHITE, ROUTE_CORE);
+            line(sf, wr.0, wr.1, tip.0, tip.1, 2, WHITE, ROUTE_CORE);
+        }
+        dist += 46;
+    }
+}
+
 /// Iconic Google Maps red teardrop destination pin with crisp white border.
 fn draw_dest_pin(sf: &mut impl Surface, x: i32, tip_y: i32, bg: Rgb, scale: i32) {
     let r = (10 * scale) / 10;
@@ -306,78 +405,80 @@ fn draw_dest_pin(sf: &mut impl Surface, x: i32, tip_y: i32, bg: Rgb, scale: i32)
     let red_tri = [((x - rhw) * 2, join_y * 2), ((x + rhw) * 2, join_y * 2), (x * 2, (tip_y - 2) * 2)];
     poly_half(sf, &red_tri, WHITE.rgb565(), |_| DEST_RED.rgb565());
     disc(sf, x, cy, r, DEST_RED, WHITE);
-    // Cover the AA seam where the lower triangle meets the circle interior
     let inner_tri = [((x - rhw + 1) * 2, (join_y - 1) * 2), ((x + rhw - 1) * 2, (join_y - 1) * 2), (x * 2, (tip_y - 3) * 2)];
     poly_half(sf, &inner_tri, DEST_RED.rgb565(), |_| DEST_RED.rgb565());
     disc(sf, x, cy, (r * 38) / 100, DEST_HOLE, DEST_RED);
 }
 
-/// Signature Google Maps navigation puck: soft curved forward heading beam + white disc + solid blue arrow.
-fn draw_puck(sf: &mut impl Surface, cx: i32, cy: i32, course: u16, heading_up: bool, bg: Rgb) {
+/// Signature Google Maps navigation puck: true-alpha glowing blue forward beam + crisp white disc + solid blue arrow.
+fn draw_puck(sf: &mut impl AlphaSurface, cx: i32, cy: i32, course: u16, heading_up: bool, by0: i32, by1: i32) {
     let (s, c) = if heading_up { (0i32, Q14 as i32) } else { (sin(course) as i32, cos(course) as i32) };
-    // Forward heading unit vector on screen (up = (0, -1) when heading_up or course == 0)
     let fx = s;
     let fy = -c;
-    // Smooth curved circular sector beam (r = 46 px, half-angle ~30 deg -> cos >= 0.866)
-    const BEAM_R: i32 = 46;
-    let beam_c = CONE_TINT.rgb565();
-    let bg_c = bg.rgb565();
-    for dy in -BEAM_R..=BEAM_R {
-        let y = cy + dy;
+
+    // True alpha-blended circular sector heading beam (glows right over streets & blue route!)
+    const BEAM_R: i32 = 52;
+    let ya = (cy - BEAM_R).max(by0);
+    let yb = (cy + BEAM_R + 1).min(by1);
+    let beam_c = BEAM_BLUE.rgb565();
+    for y in ya..yb {
+        let dy = y - cy;
         let reach = isqrt((BEAM_R * BEAM_R - dy * dy).max(0));
         let mut run_x = cx - reach;
         let mut run_len = 0i32;
-        let mut run_c = 0u16;
+        let mut run_a = 0i32;
         for dx in -reach..=reach {
             let d2 = dx * dx + dy * dy;
-            if d2 < 18 * 18 || d2 > BEAM_R * BEAM_R {
+            if d2 < 17 * 17 || d2 > BEAM_R * BEAM_R {
                 continue;
             }
             let d = isqrt(d2).max(1);
-            // dot product against forward heading in Q14
             let dot = (dx * fx + dy * fy) / d;
-            // Fade softly outside half-angle (~30°: cos=14189) and near outer tip
-            if dot > 13600 {
-                let ang_k = ((dot - 13600) * 1024 / (Q14 - 13600)).clamp(0, 1024);
-                let rad_k = (((BEAM_R - d) * 1024) / 26).clamp(0, 1024);
-                let alpha = (ang_k * rad_k) / 1024;
-                if alpha > 90 {
-                    let col = blend565(bg_c, beam_c, (alpha * 7) / 10);
+            if dot > 13400 {
+                let ang_k = ((dot - 13400) * ONE / (Q14 - 13400)).clamp(0, ONE);
+                let rad_k = (((BEAM_R - d) * ONE) / 32).clamp(0, ONE);
+                // Quantize alpha to 12 steps so adjacent pixels merge into fast runs
+                let a = (((ang_k * rad_k) / ONE) * 58 / 100) & !63;
+                if a > 0 {
                     let px = cx + dx;
-                    if run_len > 0 && px == run_x + run_len && col == run_c {
+                    if run_len > 0 && px == run_x + run_len && a == run_a {
                         run_len += 1;
                     } else {
                         if run_len > 0 {
-                            sf.rect(run_x, y, run_len, 1, run_c);
+                            sf.blend_run(run_x, y, run_len, beam_c, run_a);
                         }
                         run_x = px;
                         run_len = 1;
-                        run_c = col;
+                        run_a = a;
                     }
                 }
             }
         }
         if run_len > 0 {
-            sf.rect(run_x, y, run_len, 1, run_c);
+            sf.blend_run(run_x, y, run_len, beam_c, run_a);
         }
     }
+
+    if cy + 25 < by0 || cy - 23 >= by1 {
+        return;
+    }
+
+    // Soft translucent drop shadow beneath white circular puck
+    blend_shadow_disc(sf, cx, cy + 3, 21, 520, by0, by1);
+
+    // Crisp white circular puck
+    disc(sf, cx, cy, 19, WHITE, BG_MAP);
 
     let rot_h = |px: i32, py: i32| -> (i32, i32) {
         let rx = (px * 2 * c + py * 2 * s) / Q14 as i32;
         let ry = (-px * 2 * s + py * 2 * c) / Q14 as i32;
         (cx * 2 + rx, cy * 2 - ry)
     };
-
-    // Subtle drop shadow under white disc
-    disc(sf, cx, cy + 2, 20, PUCK_SHADOW, bg);
-    // Crisp white circular puck
-    disc(sf, cx, cy, 19, WHITE, bg);
-    // Solid Google Blue navigation arrowhead centered inside the white circle
     let arrow = [rot_h(0, 12), rot_h(9, -8), rot_h(0, -3), rot_h(-9, -8)];
     poly_half(sf, &arrow, WHITE.rgb565(), |_| PUCK_BLUE.rgb565());
 }
 
-/// Miniature turn arrow for the attached "Then" sub-pill under the green header.
+/// Miniature turn arrow for the attached "Then" sub-pill under the emerald header.
 fn draw_mini_arrow(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: Rgb, bg: Rgb) {
     match m {
         2 | 3 | 4 | 8 => {
@@ -406,17 +507,35 @@ fn draw_mini_arrow(sf: &mut impl Surface, m: u8, cx: i32, cy: i32, fg: Rgb, bg: 
     }
 }
 
-/// Circular emblem shown on the idle screen matching the new circular PulseMap icon.
+/// Crisp circular 4-color Maps pin emblem for the launcher screen matching `icon.svg`.
 fn draw_logo_mark(sf: &mut impl Surface, cx: i32, cy: i32, bg: Rgb) {
-    disc(sf, cx, cy, 34, Rgb(26, 35, 48), bg);
-    ring(sf, cx, cy, 33, 35, Rgb(56, 74, 98), bg);
-    line(sf, cx - 16, cy + 14, cx + 10, cy - 8, 6, ROUTE_CASE, Rgb(26, 35, 48));
-    line(sf, cx - 16, cy + 14, cx + 10, cy - 8, 3, ROUTE_CORE, ROUTE_CASE);
-    disc(sf, cx - 16, cy + 14, 5, WHITE, Rgb(26, 35, 48));
-    disc(sf, cx - 16, cy + 14, 3, ETA_MINT, WHITE);
-    draw_dest_pin(sf, cx + 13, cy - 2, Rgb(26, 35, 48), 7);
-    disc(sf, cx - 2, cy + 2, 11, WHITE, Rgb(26, 35, 48));
-    let arrow = [((cx - 2) * 2, (cy - 5) * 2), ((cx + 3) * 2, (cy + 7) * 2), ((cx - 2) * 2, (cy + 4) * 2), ((cx - 7) * 2, (cy + 7) * 2)];
+    disc(sf, cx, cy, 35, Rgb(228, 234, 242), bg);
+    disc(sf, cx, cy, 33, WHITE, Rgb(228, 234, 242));
+    // Colored teardrop quadrants (top-left red, left amber, top-right blue, lower green)
+    let r = 15;
+    let py = cy - 4;
+    let tip = cy + 22;
+    let tri = [((cx - r + 2) * 2, (py + 6) * 2), ((cx + r - 2) * 2, (py + 6) * 2), (cx * 2, tip * 2)];
+    poly_half(sf, &tri, WHITE.rgb565(), |_| NAV_GREEN.rgb565());
+    // Draw colored circle segments row-by-row for zero seams
+    let r2 = r * r;
+    for dy in -r..=r {
+        let hw = isqrt((r2 - dy * dy).max(0));
+        for dx in -hw..=hw {
+            let col = if dy > 4 || dx > dy + 10 && dy > 0 {
+                NAV_GREEN
+            } else if dy < -1 && dx < 3 {
+                DEST_RED
+            } else if dx < 0 {
+                PIN_AMBER
+            } else {
+                PUCK_BLUE
+            };
+            sf.rect(cx + dx, py + dy, 1, 1, col.rgb565());
+        }
+    }
+    disc(sf, cx, py, 7, WHITE, PUCK_BLUE);
+    let arrow = [(cx * 2, (py - 5) * 2), ((cx + 4) * 2, (py + 4) * 2), (cx * 2, (py + 2) * 2), ((cx - 4) * 2, (py + 4) * 2)];
     poly_half(sf, &arrow, WHITE.rgb565(), |_| PUCK_BLUE.rgb565());
 }
 
@@ -491,11 +610,12 @@ fn draw_road_text(sf: &mut impl Surface, f: &Font, x: i32, y: i32, s: &str, max_
     }
 }
 
-/// Material dark circular compass button with classic two-tone red-north / white-south needle.
-fn draw_compass(sf: &mut impl Surface, cx: i32, cy: i32, course: u16, heading_up: bool, bg: Rgb) {
+/// Material dark circular compass FAB with soft shadow and rotating red/white needle.
+fn draw_compass(sf: &mut impl AlphaSurface, cx: i32, cy: i32, course: u16, heading_up: bool, by0: i32, by1: i32) {
     const R: i32 = 24;
+    blend_shadow_disc(sf, cx, cy + 3, R + 2, 460, by0, by1);
     let edge = if heading_up { FAB_EDGE } else { ROUTE_CORE };
-    disc(sf, cx, cy, R, edge, bg);
+    disc(sf, cx, cy, R, edge, BG_MAP);
     disc(sf, cx, cy, R - 1, FAB_BG, edge);
 
     let a = if heading_up { 0u16.wrapping_sub(course) } else { 0u16 };
@@ -505,7 +625,6 @@ fn draw_compass(sf: &mut impl Surface, cx: i32, cy: i32, course: u16, heading_up
         let ry = (-px * 2 * sa + py * 2 * ca) / Q14 as i32;
         (cx * 2 + rx, cy * 2 - ry)
     };
-    // North diamond half (red) and South diamond half (white)
     let n_tri = [rot_h(0, 14), rot_h(-5, 0), rot_h(5, 0)];
     let s_tri = [rot_h(0, -14), rot_h(-5, 0), rot_h(5, 0)];
     poly_half(sf, &n_tri, FAB_BG.rgb565(), |_| DEST_RED.rgb565());
@@ -513,12 +632,13 @@ fn draw_compass(sf: &mut impl Surface, cx: i32, cy: i32, course: u16, heading_up
     disc(sf, cx, cy, 2, FAB_BG, TXT_MAIN);
 }
 
-/// Crisp Google Maps-style circular speed limit sign.
-fn draw_speed_limit(sf: &mut impl Surface, cx: i32, cy: i32, limit: u8, bg: Rgb) {
+/// Crisp Google Maps–style speed limit sign with soft drop shadow.
+fn draw_speed_limit(sf: &mut impl AlphaSurface, cx: i32, cy: i32, limit: u8, by0: i32, by1: i32) {
     if limit == 0 {
         return;
     }
-    disc(sf, cx, cy, 20, LIMIT_RED, bg);
+    blend_shadow_disc(sf, cx, cy + 2, 22, 460, by0, by1);
+    disc(sf, cx, cy, 20, LIMIT_RED, BG_MAP);
     disc(sf, cx, cy, 16, WHITE, LIMIT_RED);
     let mut b = Buf::new();
     let _ = write!(b, "{}", limit);
@@ -526,24 +646,36 @@ fn draw_speed_limit(sf: &mut impl Surface, cx: i32, cy: i32, limit: u8, bg: Rgb)
     S.draw(sf, cx - S.width(s) / 2, cy + S.cap / 2, s, LIMIT_INK.rgb565(), WHITE.rgb565());
 }
 
-/// Compact map scale bracket pill.
-fn draw_scale_pill(sf: &mut impl Surface, x: i32, cy: i32, mpp: i32, bg: Rgb) {
-    let dist_m = mpp * 40;
-    let mut b = Buf::new();
-    let _ = write!(b, "{} m", dist_m);
-    let label = b.as_str();
-    let tw = S.width(label);
-    let w = (tw + 18).max(56);
-    let h = 34;
-    let y = cy - h / 2;
-    pill_aa(sf, x, y, w, h, 17, FAB_BG, FAB_EDGE, bg);
-    S.draw(sf, x + (w - tw) / 2, y + 17, label, TXT_MAIN.rgb565(), FAB_BG.rgb565());
-    let bar_w = w - 22;
-    let bx = x + 11;
-    let by = y + 24;
-    sf.rect(bx, by, bar_w, 2, TXT_MUTED.rgb565());
-    sf.rect(bx, by - 3, 2, 4, TXT_MUTED.rgb565());
-    sf.rect(bx + bar_w - 2, by - 3, 2, 4, TXT_MUTED.rgb565());
+/// Compact scale bracket pill + subtle 6-pip zoom level indicator bar.
+fn draw_scale_and_zoom(sf: &mut impl Surface, x: i32, cy: i32, mpp: i32, zoom: u8, by0: i32, by1: i32) {
+    if by0 < cy + 19 && by1 > cy - 19 {
+        let dist_m = mpp * 40;
+        let mut b = Buf::new();
+        let _ = write!(b, "{} m", dist_m);
+        let label = b.as_str();
+        let tw = S.width(label);
+        let w = (tw + 18).max(56);
+        let h = 34;
+        let y = cy - h / 2;
+        pill_aa(sf, x, y, w, h, 17, FAB_BG, FAB_EDGE, BG_MAP);
+        S.draw(sf, x + (w - tw) / 2, y + 17, label, TXT_MAIN.rgb565(), FAB_BG.rgb565());
+        let bar_w = w - 22;
+        let bx = x + 11;
+        let by = y + 24;
+        sf.rect(bx, by, bar_w, 2, TXT_MUTED.rgb565());
+        sf.rect(bx, by - 3, 2, 4, TXT_MUTED.rgb565());
+        sf.rect(bx + bar_w - 2, by - 3, 2, 4, TXT_MUTED.rgb565());
+    }
+    // 6 subtle zoom pips directly under the scale pill (active pip = vivid route blue)
+    let py = cy + 26;
+    if by0 <= py + 3 && by1 >= py - 3 {
+        let active = (zoom.min(5)) as i32;
+        for i in 0..6 {
+            let px = x + 10 + i * 8;
+            let (rad, col) = if i == active { (3, ROUTE_CORE) } else { (2, FAB_EDGE) };
+            disc(sf, px, py, rad, col, BG_MAP);
+        }
+    }
 }
 
 /// Background color for pre-clearing each offscreen `Strip` in SRAM.
@@ -555,18 +687,18 @@ pub fn bg_for(m: &Model, live: bool) -> Rgb {
     }
 }
 
-/// Draws the idle Wear OS "Search & Go"–inspired launcher screen within band `[by0, by1)`.
-pub fn draw_idle_band(sf: &mut impl Surface, live: bool, by0: i32, by1: i32) {
-    if by0 < 172 && by1 > 96 {
+/// Draws the clean Google Maps–style dark launcher screen within band `[by0, by1)`.
+pub fn draw_idle_band(sf: &mut impl AlphaSurface, live: bool, by0: i32, by1: i32) {
+    if by0 < 174 && by1 > 94 {
         draw_logo_mark(sf, C, 134, BG_IDLE);
     }
-    if by0 < 214 && by1 > 176 {
+    if by0 < 216 && by1 > 176 {
         let title = "PulseMap";
-        L.draw(sf, C - L.width(title) / 2, 206, title, TXT_MAIN.rgb565(), BG_IDLE.rgb565());
+        L.draw(sf, C - L.width(title) / 2, 208, title, TXT_MAIN.rgb565(), BG_IDLE.rgb565());
     }
     if live {
-        if by0 < 240 && by1 > 212 {
-            M.centre(sf, C, 231, "Ready for route", 280, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
+        if by0 < 242 && by1 > 214 {
+            M.centre(sf, C, 232, "Ready for route", 280, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
         }
         if by0 < IDLE_BTN_Y + IDLE_BTN_H + 2 && by1 > IDLE_BTN_Y - 2 {
             // Home button (Google Blue pill)
@@ -577,13 +709,13 @@ pub fn draw_idle_band(sf: &mut impl Surface, live: bool, by0: i32, by1: i32) {
             draw_shortcut_icon(sf, true, hx + 12, IDLE_BTN_Y + IDLE_BTN_H / 2, PUCK_BLUE);
             MB.draw(sf, hx + 34, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, h_lbl, WHITE.rgb565(), PUCK_BLUE.rgb565());
 
-            // Work button (Material dark charcoal pill)
-            pill_aa(sf, WORK_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 29, FAB_BG, FAB_EDGE, BG_IDLE);
+            // Work button (Google Maps emerald green pill)
+            pill_aa(sf, WORK_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 29, NAV_GREEN, ETA_MINT, BG_IDLE);
             let w_lbl = "Work";
             let ww = 24 + 10 + MB.width(w_lbl);
             let wx = WORK_BTN_X + (IDLE_BTN_W - ww) / 2;
-            draw_shortcut_icon(sf, false, wx + 12, IDLE_BTN_Y + IDLE_BTN_H / 2, FAB_BG);
-            MB.draw(sf, wx + 34, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, w_lbl, TXT_MAIN.rgb565(), FAB_BG.rgb565());
+            draw_shortcut_icon(sf, false, wx + 12, IDLE_BTN_Y + IDLE_BTN_H / 2, NAV_GREEN);
+            MB.draw(sf, wx + 34, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, w_lbl, WHITE.rgb565(), NAV_GREEN.rgb565());
         }
         if by0 < 362 && by1 > 330 {
             M.centre(sf, C, 348, "Start nav in Vela", 260, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
@@ -592,7 +724,7 @@ pub fn draw_idle_band(sf: &mut impl Surface, live: bool, by0: i32, by1: i32) {
         let cw = 290;
         let ch = 80;
         let cx0 = C - cw / 2;
-        let cy0 = 246;
+        let cy0 = 248;
         if by0 < cy0 + ch + 2 && by1 > cy0 - 2 {
             pill_aa(sf, cx0, cy0, cw, ch, 26, BG_SHEET, SHEET_EDGE, BG_IDLE);
             disc(sf, cx0 + 34, cy0 + 30, 8, Rgb(24, 58, 108), BG_SHEET);
@@ -601,18 +733,21 @@ pub fn draw_idle_band(sf: &mut impl Surface, live: bool, by0: i32, by1: i32) {
             M.draw(sf, cx0 + 54, cy0 + 62, "Open Vela on phone", TXT_MUTED.rgb565(), BG_SHEET.rgb565());
         }
     }
+    let _ = by0;
 }
 
 /// Draws the full idle screen across a framebuffer surface.
+#[cfg(test)]
 #[allow(dead_code)]
-pub fn draw_idle(sf: &mut impl Surface, live: bool) {
+pub fn draw_idle(sf: &mut impl AlphaSurface, live: bool) {
     sf.rect(0, 0, SIZE, SIZE, BG_IDLE.rgb565());
     draw_idle_band(sf, live, 0, SIZE);
 }
 
-/// Draws the arrived screen with Google Maps teardrop pin inside band `[by0, by1)`.
-fn draw_arrived_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
-    if by0 < 224 && by1 > 106 {
+/// Draws the arrived screen with seamless red teardrop pin inside band `[by0, by1)`.
+fn draw_arrived_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) {
+    if by0 < 230 && by1 > 102 {
+        ring(sf, C, 166, 56, 57, Rgb(86, 36, 34), BG_IDLE);
         disc(sf, C, 166, 46, Rgb(62, 26, 26), BG_IDLE);
         draw_dest_pin(sf, C, 197, Rgb(62, 26, 26), 17);
     }
@@ -631,14 +766,14 @@ fn draw_arrived_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
         }
     }
     if by0 < 394 && by1 > 346 {
-        pill_aa(sf, C - 68, 350, 136, 42, 21, NAV_GREEN, NAV_GREEN_DARK, BG_IDLE);
+        pill_aa(sf, C - 68, 350, 136, 42, 21, NAV_GREEN, ETA_MINT, BG_IDLE);
         M.centre(sf, C, 378, "Done", 112, WHITE.rgb565(), NAV_GREEN.rgb565());
     }
 }
 
-/// Draws the active Google Maps Wear OS clone navigation screen within band `[by0, by1)`.
+/// Draws the active Google Maps Night Mode navigation screen within band `[by0, by1)`.
 /// Caller must pre-fill `sf` with `bg_for(m, true)`.
-pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
+pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) {
     let s = &m.state;
     if s.arrived() {
         draw_arrived_band(sf, m, by0, by1);
@@ -649,9 +784,9 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
     let puck_y = if m.heading_up { C + 28 } else { C };
     let proj = Projector::new(s.course, mpp, m.heading_up, puck_y);
 
-    // 1. Map layers (skipped completely inside top header and bottom sheet bands!)
+    // 1. Map layers (skipped inside header and bottom sheet bands)
     if by0 < SHEET_Y && by1 > HEADER_H {
-        // 1a. Nearby streets from N/G/O with calm dark-mode casing and sealed Bézier bends
+        // 1a. Nearby streets from N/G/O with calm night-mode casing and sealed Bézier bends
         let rscale = m.roads_scale.max(1) as i32;
         let road_w = if mpp <= 2 { 9 } else if mpp <= 5 { 7 } else { 4 };
         let case_w = road_w + 3;
@@ -703,7 +838,7 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
             }
         }
 
-        // 1b. Active route polyline (muted grey behind, vivid Google Blue ahead)
+        // 1b. Active route polyline (muted slate behind, bold Google Blue + white chevrons ahead)
         let scale = m.route_scale.max(1) as i32;
         let prog = (s.progress as usize).min(m.route_len);
         if m.route_len >= 2 {
@@ -744,9 +879,9 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
             let from = prog.saturating_sub(1);
             for pass in 0..2 {
                 let (thick, col, edge_bg) = if pass == 0 {
-                    (13, ROUTE_CASE, BG_MAP)
+                    (15, ROUTE_CASE, BG_MAP)
                 } else {
-                    (8, ROUTE_CORE, ROUTE_CASE)
+                    (9, ROUTE_CORE, ROUTE_CASE)
                 };
                 let mut curve = Curve::default();
                 let mut emit = |a: (i32, i32), b: (i32, i32)| draw_aa_seg_band(sf, a, b, thick, col, edge_bg, by0, by1);
@@ -782,37 +917,50 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
                 curve.finish(&mut seal);
             }
 
-            // Google Maps red teardrop destination pin
+            // White forward guidance chevrons stamped along the route ahead
+            let mut prev: Option<(i32, i32)> = None;
+            for i in prog..m.route_len {
+                let p = m.route[i];
+                let pt = proj.project(
+                    (p.x as i32 * scale).wrapping_sub(s.x),
+                    (p.y as i32 * scale).wrapping_sub(s.y),
+                );
+                if let Some(a) = prev {
+                    draw_route_chevrons(sf, a, pt, by0, by1);
+                }
+                prev = Some(pt);
+            }
+
+            // Google Maps red teardrop destination pin with ground shadow
             let last = m.route[m.route_len - 1];
             let ep = proj.project(
                 (last.x as i32 * scale).wrapping_sub(s.x),
                 (last.y as i32 * scale).wrapping_sub(s.y),
             );
-            if geom::inside(ep.0, ep.1) && ep.1 > HEADER_H + 10 && ep.1 < SHEET_Y - 4 && ep.1 + 4 >= by0 && ep.1 - 30 < by1 {
+            if geom::inside(ep.0, ep.1) && ep.1 > HEADER_H + 10 && ep.1 < SHEET_Y - 4 && ep.1 + 6 >= by0 && ep.1 - 32 < by1 {
+                blend_shadow_disc(sf, ep.0, ep.1 + 1, 7, 420, by0, by1);
                 draw_dest_pin(sf, ep.0, ep.1, BG_MAP, 10);
             }
         }
 
-        // 1c. Signature Google Maps white puck + blue arrowhead + heading beam
-        if puck_y + 52 >= by0 && puck_y - 52 < by1 {
-            draw_puck(sf, C, puck_y, s.course, m.heading_up, BG_MAP);
+        // 1c. True-alpha glowing blue forward beam + crisp white puck + solid blue arrow
+        if puck_y + 56 >= by0 && puck_y - 56 < by1 {
+            draw_puck(sf, C, puck_y, s.course, m.heading_up, by0, by1);
         }
 
-        // 1d. Floating left speed limit badge + compact scale bracket
-        if by0 < 218 && by1 > 170 {
-            draw_speed_limit(sf, 44, 194, s.limit, BG_MAP);
+        // 1d. Floating left speed limit badge + compact scale bracket + 6 zoom pips
+        if by0 < 216 && by1 > 168 {
+            draw_speed_limit(sf, 44, 192, s.limit, by0, by1);
         }
-        if by0 < 268 && by1 > 224 {
-            draw_scale_pill(sf, 18, 246, mpp, BG_MAP);
-        }
+        draw_scale_and_zoom(sf, 18, 244, mpp, m.zoom, by0, by1);
 
-        // 1e. Floating right Material compass FAB
-        if by0 < 264 && by1 > 208 {
-            draw_compass(sf, SIZE - 42, 236, s.course, m.heading_up, BG_MAP);
+        // 1e. Floating right Material compass FAB with soft shadow
+        if by0 < 268 && by1 > 206 {
+            draw_compass(sf, SIZE - 42, 236, s.course, m.heading_up, by0, by1);
         }
     }
 
-    // 2. Full-bleed curved top maneuver header (Google Maps Green / Amber / Red)
+    // 2. Full-bleed curved top maneuver header (emerald / amber / red) + true alpha drop shadow
     let (hdr_bg, hdr_dark) = if s.maneuver == 12 {
         (NAV_RED, NAV_RED_DARK)
     } else if s.dist_m < 100 {
@@ -820,22 +968,24 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
     } else {
         (NAV_GREEN, NAV_GREEN_DARK)
     };
-    if by0 < HEADER_H + 3 {
+    if by0 < HEADER_H + 8 {
         let ya = by0.max(0);
         let yb = by1.min(HEADER_H);
         if yb > ya {
             sf.rect(0, ya, SIZE, yb - ya, hdr_bg.rgb565());
         }
-        // Subtle 2 px bottom lip + 3 px soft drop shadow over the map
         sf.rect(0, HEADER_H - 2, SIZE, 2, hdr_dark.rgb565());
-        let sh1 = blend565(BG_MAP.rgb565(), Rgb(8, 12, 18).rgb565(), ONE * 3 / 5);
-        let sh2 = blend565(BG_MAP.rgb565(), Rgb(8, 12, 18).rgb565(), ONE / 4);
-        sf.rect(0, HEADER_H, SIZE, 1, sh1);
-        sf.rect(0, HEADER_H + 1, SIZE, 1, sh2);
-        sf.rect(0, HEADER_H + 2, SIZE, 1, BG_MAP.rgb565());
+        // True alpha-blended 7 px drop shadow directly over the live streets below
+        let sh = SHADOW_BLK.rgb565();
+        for i in 0..7 {
+            let sy = HEADER_H + i;
+            if sy >= by0 && sy < by1 {
+                sf.blend_run(0, sy, SIZE, sh, (7 - i) * 78);
+            }
+        }
 
-        // Bare crisp white turn arrow on left (y stays strictly clear of top 30 px status bar)
-        if by0 < 92 && by1 > 44 {
+        // Bolder white turn arrow (stroke 6), strictly clear of top 30 px status bar
+        if by0 < 94 && by1 > 44 {
             draw_maneuver(sf, s.maneuver, 118, 69, WHITE.rgb565(), hdr_bg.rgb565());
         }
 
@@ -862,7 +1012,7 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
         }
     }
 
-    // 2b. Attached "Then [arrow]" sub-badge when Vela sends a real immediate follow-up maneuver
+    // 2b. Attached "Then [arrow]" sub-tab when Vela sends a real immediate follow-up maneuver
     let show_then = s.maneuver != 12 && s.after != 0 && s.after != 13 && s.after_m > 0 && s.after_m <= 300;
     if show_then && by0 < HEADER_H + 32 && by1 >= HEADER_H {
         let tw = 100;
@@ -874,14 +1024,20 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
         draw_mini_arrow(sf, s.after, tx0 + 78, HEADER_H + 13, WHITE, hdr_dark);
     }
 
-    // 3. Full-bleed curved dark bottom ETA sheet (Wear OS Google Maps One UI)
-    if by1 > SHEET_Y - 1 {
+    // 3. Full-bleed curved dark bottom ETA sheet + true alpha top drop shadow
+    if by1 > SHEET_Y - 7 {
+        let sh = SHADOW_BLK.rgb565();
+        for i in 1..=6 {
+            let sy = SHEET_Y - i;
+            if sy >= by0 && sy < by1 {
+                sf.blend_run(0, sy, SIZE, sh, (7 - i) * 72);
+            }
+        }
         let ya = by0.max(SHEET_Y);
         let yb = by1.min(SIZE);
         if yb > ya {
             sf.rect(0, ya, SIZE, yb - ya, BG_SHEET.rgb565());
         }
-        // Subtle 1 px top edge and live trip-progress bar along top rim of bottom sheet
         sf.rect(0, SHEET_Y, SIZE, 1, SHEET_EDGE.rgb565());
         let (px0, px1) = geom::chord(SHEET_Y, SHEET_Y + 4, 0);
         let span = px1 - px0;
@@ -891,29 +1047,30 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
             sf.rect(px0, SHEET_Y + 1, fill_w, 3, ETA_MINT.rgb565());
         }
 
-        // Tiny Material sheet grab handle
-        if by0 < 372 && by1 > 362 {
-            rrect(sf, C - 18, 364, 36, 4, 2, SHEET_HANDLE, BG_SHEET);
+        // Material sheet drag handle
+        if by0 < 370 && by1 > 360 {
+            rrect(sf, C - 18, 362, 36, 4, 2, SHEET_HANDLE, BG_SHEET);
         }
 
-        // Centered bold ETA row: Mint-green ETA · crisp remaining distance
-        if by0 < 410 && by1 > 372 {
+        // Hero ETA row: big bold mint-green ETA · crisp white remaining distance
+        if by0 < 410 && by1 > 368 {
             let eta = format_eta(s.remaining_s as u32);
             let (rnum, runit) = format_dist(s.remaining_10m as u32 * 10, s.imperial());
             let mut rem_full = Buf::new();
             let _ = write!(rem_full, "{} {}", rnum.as_str(), runit.as_str());
 
             let sep = "·";
-            let gap = 10;
-            let total_w = MB.width(eta.as_str()) + gap + MB.width(sep) + gap + MB.width(rem_full.as_str());
+            let gap = 9;
+            let eta_f = if L.width(eta.as_str()) + MB.width(rem_full.as_str()) + 34 < 300 { &L } else { &MB };
+            let total_w = eta_f.width(eta.as_str()) + gap + MB.width(sep) + gap + MB.width(rem_full.as_str());
             let mut x = C - total_w / 2;
-            let ty = 398;
-            x = MB.draw(sf, x, ty, eta.as_str(), ETA_MINT.rgb565(), BG_SHEET.rgb565());
+            let ty = 400;
+            x = eta_f.draw(sf, x, ty, eta.as_str(), ETA_MINT.rgb565(), BG_SHEET.rgb565());
             x = MB.draw(sf, x + gap, ty, sep, TXT_MUTED.rgb565(), BG_SHEET.rgb565());
             MB.draw(sf, x + gap, ty, rem_full.as_str(), TXT_MAIN.rgb565(), BG_SHEET.rgb565());
         }
 
-        // Compact honest status caption inside the bottom curve
+        // Subtle live status caption inside bottom bezel curve
         if by0 < 436 && by1 > 408 {
             let sub = if s.maneuver == 12 {
                 "Off route"
@@ -924,20 +1081,13 @@ pub fn draw_nav_band(sf: &mut impl Surface, m: &Model, by0: i32, by1: i32) {
             } else {
                 "North up"
             };
-            M.centre(sf, C, 424, sub, 220, TXT_MUTED.rgb565(), BG_SHEET.rgb565());
+            M.centre(sf, C, 426, sub, 220, TXT_MUTED.rgb565(), BG_SHEET.rgb565());
         }
     }
 }
 
-/// Draws the active navigation screen across a full framebuffer surface.
-#[allow(dead_code)]
-pub fn draw_nav(sf: &mut impl Surface, m: &Model) {
-    sf.rect(0, 0, SIZE, SIZE, bg_for(m, true).rgb565());
-    draw_nav_band(sf, m, 0, SIZE);
-}
-
 /// Renders one horizontal band `[by0, by1)` of the active screen into a `Strip`.
-pub fn draw_band(sf: &mut impl Surface, m: &Model, live: bool, by0: i32, by1: i32) {
+pub fn draw_band(sf: &mut impl AlphaSurface, m: &Model, live: bool, by0: i32, by1: i32) {
     if live && m.has_state && m.state.active() {
         draw_nav_band(sf, m, by0, by1);
     } else {
@@ -946,8 +1096,9 @@ pub fn draw_band(sf: &mut impl Surface, m: &Model, live: bool, by0: i32, by1: i3
 }
 
 /// Top-level full-frame draw entry used by host tests and preview renders.
+#[cfg(test)]
 #[allow(dead_code)]
-pub fn draw(sf: &mut impl Surface, m: &Model, live: bool) {
+pub fn draw(sf: &mut impl AlphaSurface, m: &Model, live: bool) {
     sf.rect(0, 0, SIZE, SIZE, bg_for(m, live).rgb565());
     draw_band(sf, m, live, 0, SIZE);
 }
@@ -1059,12 +1210,12 @@ mod tests {
     fn write_preview_ppms() {
         let dir = std::env::var("PULSEMAP_PREVIEW_DIR").unwrap_or_else(|_| "/tmp".into());
         let cases: [(&str, Model, bool); 6] = [
-            ("gmaps_heading", sample_nav_model(true, 6, 152, 50, false, 3, 120), true),
-            ("gmaps_north", sample_nav_model(false, 3, 85, 40, false, 0, 0), true),
-            ("gmaps_offroute", sample_nav_model(true, 12, 0, 50, false, 0, 0), true),
-            ("gmaps_arrived", sample_nav_model(true, 13, 0, 0, true, 0, 0), true),
-            ("gmaps_ready", Model::new(), true),
-            ("gmaps_waiting", Model::new(), false),
+            ("v2_heading", sample_nav_model(true, 6, 152, 50, false, 3, 120), true),
+            ("v2_north", sample_nav_model(false, 3, 85, 40, false, 0, 0), true),
+            ("v2_offroute", sample_nav_model(true, 12, 0, 50, false, 0, 0), true),
+            ("v2_arrived", sample_nav_model(true, 13, 0, 0, true, 0, 0), true),
+            ("v2_ready", Model::new(), true),
+            ("v2_waiting", Model::new(), false),
         ];
         for (name, m, live) in cases {
             let mut px = std::vec![0u16; (SIZE * SIZE) as usize];
