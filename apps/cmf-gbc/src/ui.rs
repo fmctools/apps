@@ -33,7 +33,13 @@ pub fn menu(px: &mut [u16], pause: bool, items: [&str; 4], selected: usize, note
         &mut f,
         233,
         36,
-        if pause { "PAUSED" } else { "CMF GBC" },
+        if !pause {
+            "CMF GBC"
+        } else if note == "Tap to choose" {
+            "PAUSED"
+        } else {
+            note
+        },
         MINT,
     );
     pill(&mut f, 233, 81, 218, 46, SLATE);
@@ -50,18 +56,37 @@ pub fn menu(px: &mut [u16], pause: bool, items: [&str; 4], selected: usize, note
         pill(&mut f, 233, y, 330, 54, if active { MINT } else { SLATE });
         label(&mut f, 233, y, item, if active { INK } else { WHITE });
     }
-    label(&mut f, 233, 400, note, WHITE);
+    if pause {
+        pill(&mut f, 233, 401, 212, 44, SLATE);
+        label(&mut f, 233, 401, "Controls", WHITE);
+    } else {
+        label(&mut f, 233, 400, note, WHITE);
+    }
+}
+
+pub fn modes(px: &mut [u16], touch: bool) {
+    px.fill(INK);
+    let mut f = Fb::new(px);
+    label(&mut f, 233, 56, "CONTROLS", MINT);
+    for (y, title, on) in [(130, "Crown Controls", !touch), (224, "Touch Only", touch)] {
+        pill(&mut f, 233, y, 322, 74, if on { MINT } else { SLATE });
+        label(&mut f, 233, y, title, if on { INK } else { WHITE });
+    }
+    label(&mut f, 233, 296, "Touch Only menu", MINT);
+    label(&mut f, 233, 326, "Swipe down from top", WHITE);
+    pill(&mut f, 233, 389, 192, 54, SLATE);
+    label(&mut f, 233, 389, "Back", WHITE);
 }
 
 pub fn settings(px: &mut [u16], volume: u8, scale: u8, metrics: bool) {
     px.fill(INK);
     let mut f = Fb::new(px);
     let levels = [
-        "Mute", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%",
+        "Fast mute", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%",
     ];
     label(&mut f, 233, 48, "SETTINGS", MINT);
     label(&mut f, 174, 95, "Volume", WHITE);
-    label(&mut f, 308, 95, levels[volume as usize], MINT);
+    label(&mut f, 310, 95, levels[volume as usize], MINT);
     for (x, symbol) in [(82, "-"), (384, "+")] {
         pill(&mut f, x, 145, 64, 64, SLATE);
         label(&mut f, x, 145, symbol, WHITE);
@@ -71,13 +96,13 @@ pub fn settings(px: &mut [u16], volume: u8, scale: u8, metrics: bool) {
         f.rect(125 + step as i32 * 22, 134, 18, 22, color);
     }
     label(&mut f, 233, 198, "Graphics", WHITE);
-    for (x, option, title) in [(149, 1, "1x"), (317, 2, "2x")] {
+    for (x, width, option, title) in [(151, 208, 1, "Scanline 2x"), (344, 150, 2, "Full 2x")] {
         let (bg, fg) = if scale == option {
             (MINT, INK)
         } else {
             (SLATE, WHITE)
         };
-        pill(&mut f, x, 247, 156, 54, bg);
+        pill(&mut f, x, 247, width, 54, bg);
         label(&mut f, x, 247, title, fg);
     }
     pill(&mut f, 233, 317, 300, 54, SLATE);
@@ -123,13 +148,26 @@ pub fn progress(px: &mut [u16], received: usize, total: usize) {
     label(&mut f, 233, 338, "Crown to cancel", WHITE);
 }
 
-pub fn controls(px: &mut [u16]) {
+pub fn controls(px: &mut [u16], touch: bool) {
     px.fill(INK);
     let mut f = Fb::new(px);
-    pill(&mut f, 233, 50, 108, 42, SLATE);
-    label(&mut f, 233, 50, "MENU", MINT);
-    label(&mut f, 176, 410, "SELECT", WHITE);
-    label(&mut f, 296, 410, "START", WHITE);
+    if touch {
+        pill(&mut f, 233, 32, 56, 6, MINT);
+        label(&mut f, 171, 50, "SELECT", WHITE);
+        label(&mut f, 295, 50, "START", WHITE);
+        for (x, dir) in [(174, -1), (292, 1)] {
+            pill(&mut f, x, 409, 98, 54, MINT);
+            for offset in -14i32..=14 {
+                let tip = x + dir * (7 - offset.abs());
+                f.rect(tip - 3, 409 + offset, 7, 1, INK);
+            }
+        }
+    } else {
+        pill(&mut f, 233, 50, 108, 42, SLATE);
+        label(&mut f, 233, 50, "MENU", MINT);
+        label(&mut f, 176, 410, "SELECT", WHITE);
+        label(&mut f, 296, 410, "START", WHITE);
+    }
     for (y, direction) in [(192, -1), (274, 1)] {
         pill(&mut f, 429, y - 8, 56, 56, MINT);
         pill(&mut f, 429, y + 8, 56, 56, MINT);
@@ -164,6 +202,13 @@ pub fn rates(px: &mut [u16], speed: u32, fps: u32, ms: u32) {
     digits(&mut line[11..13], ms.min(99));
     f.rect(111, 70, 244, 18, INK);
     label(&mut f, 233, 79, core::str::from_utf8(&line).unwrap(), WHITE);
+}
+
+pub fn game_button(x: i16, y: i16, touch: bool) -> u8 {
+    if touch && y >= 377 {
+        return if x < 233 { 32 } else { 16 };
+    }
+    button(x, y)
 }
 
 pub fn button(x: i16, y: i16) -> u8 {

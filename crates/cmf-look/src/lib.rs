@@ -16,6 +16,10 @@
 
 #[cfg(feature = "canvas")]
 pub mod canvas;
+#[cfg(feature = "canvas")]
+mod inter;
+#[cfg(feature = "canvas")]
+pub mod text;
 pub mod dots;
 pub mod glyph;
 mod parts;
@@ -213,6 +217,11 @@ pub fn card(b: &mut Batch, parent: Obj) -> Result<Obj, LvError> {
     b.flags(c, &[], &[Flag::Scrollable])?;
     tappable(b, c)?;
     Ok(c)
+}
+
+/// Recolors a label made by a component, such as a [`titled_list_and_title`]'s title when the accent changes.
+pub fn ink(b: &mut Batch, label: Obj, color: i32) -> Result<(), LvError> {
+    b.style(label, Prop::TextColor, 0, color)
 }
 
 fn label(b: &mut Batch, parent: Obj, text: &str, color: i32) -> Result<Obj, LvError> {

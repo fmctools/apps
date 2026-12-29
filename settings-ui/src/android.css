@@ -1,0 +1,87 @@
+/* Material 3 in FMC Companion's colors, over kit.css: a list of separate tiles, fields with a line under them, the
+   Android switch, radio buttons and slider, ripples. */
+@property --ripple { syntax: "<percentage>"; inherits: false; initial-value: -1% }
+
+:root[data-os=android] {
+  /* the accent where it has to be read: Material's darker tone on light, a lighter one on dark */
+  --mark: color-mix(in oklab, var(--accent), #000 40%);
+  @media (prefers-color-scheme: dark) { --mark: color-mix(in oklab, var(--accent), #fff 15%) }
+
+  body { font-family: Roboto, system-ui, sans-serif }
+  h2 { margin-bottom: 8px; font-size: 14px; color: var(--mark); text-transform: none }
+  p { margin-top: 8px; font-size: 12px; line-height: 16px }
+  output { font-size: 14px }
+  form > p { margin-top: 0 }
+
+  section > div { background: none; border-radius: 20px }
+  section > div, fmc-choice, fmc-rows { display: grid; gap: 2px }
+  section > div > *, fmc-choice > *, fmc-rows > * { border-top: 0 }
+  label, label:first-child, label:last-child, .row, section > div > p, fmc-rows > p, section > div > button[type=button] { border-radius: 4px; background-color: var(--card) }
+  section > div > p, fmc-rows > p { margin: 0; padding: 16px; font-size: 16px; line-height: 24px }
+
+  label { gap: 0; align-content: center; min-height: 56px; padding: 8px 16px; font-size: 12px; line-height: 16px }
+  label:focus-within { box-shadow: inset 0 -2px var(--mark) }
+  label:has([aria-invalid]) { box-shadow: inset 0 -2px var(--bad); color: var(--bad) }
+  label:has([type=checkbox], [type=radio]):focus-within { box-shadow: none }
+  label:has(:focus-visible):has([type=checkbox], [type=radio]) { box-shadow: inset 0 0 0 2px var(--mark) }
+  label:has([type=checkbox], [type=radio], [type=color]) { gap: 16px; font-size: 16px; line-height: 24px }
+  input, select, textarea { min-height: 24px; font-size: 16px; line-height: 24px }
+  select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='5'%3E%3Cpath d='M0 0h10L5 5z' fill='%23888'/%3E%3C/svg%3E") }
+
+  input[type=checkbox] { width: 52px; height: 32px; border: 2px solid var(--quiet) }
+  input[type=checkbox]::before { width: 16px; height: 16px; margin: 6px; background: var(--quiet); box-shadow: none; transition: .15s }
+  input[type=checkbox]:checked { border-color: var(--accent) }
+  input[type=checkbox]:checked::before { width: 24px; height: 24px; margin: 2px; background: var(--on-accent) }
+
+  label:has([type=radio]) { justify-content: start }
+  input[type=radio] { order: -1; width: 20px; min-height: 20px; height: 20px; border: 2px solid var(--quiet); border-radius: 50% }
+  input[type=radio]:checked { border-color: var(--mark) }
+  input[type=radio]:checked::before { width: 10px; height: 10px; margin: 3px; border: 0; border-radius: 50%; background: var(--mark); rotate: none }
+
+  input[type=color] { width: 32px; height: 32px }
+  input[type=color]::-webkit-color-swatch { border-radius: 50% }
+
+  input[type=range] { --to: calc(var(--at, 0) * (100% - 4px)); height: 44px; background: none }
+  input[type=range]::-webkit-slider-runnable-track { height: 16px; border-radius: 8px; background: linear-gradient(90deg, var(--accent) calc(var(--to) - 6px), transparent 0 calc(var(--to) + 10px), var(--fill) 0) }
+  input[type=range]::-webkit-slider-thumb { width: 4px; height: 44px; margin-top: -14px; border-radius: 2px; background: var(--mark); box-shadow: none }
+
+  button { min-height: 56px; border-radius: 28px; font-size: 16px; font-weight: 500 }
+  button[type=button]:not(.main) { background-color: var(--fill) }
+  button:active { opacity: 1 }
+  button, label:has([type=checkbox], [type=radio]) {
+    background-image: radial-gradient(farthest-corner circle at var(--x, 50%) var(--y, 50%), color-mix(in srgb, currentColor 14%, transparent) var(--ripple), transparent calc(var(--ripple) + 1%));
+    -webkit-tap-highlight-color: transparent;
+  }
+  section > div button[type=button] { min-height: 56px; padding: 8px 16px; font-weight: 400; background-color: var(--card) }
+  section > div .row > button[type=button] { background-color: transparent; border-radius: 0 }
+
+  button:has(> small) { display: block }
+  button:has(> small)::after { content: none }
+  button small { display: block; font-size: 14px; line-height: 20px }
+  label small { font-size: 14px; line-height: 20px }
+  small.bad { margin-top: 4px; font-size: 12px; line-height: 16px }
+  output > button[type=button]:not(.main) { min-height: 0; background: none; color: var(--mark); text-decoration: none }
+  .colors { border-radius: 4px }
+  .find input[type=search] { min-height: 56px; padding-left: 56px; border-radius: 28px; background-position: 20px center }
+  .find span { border-radius: 8px; background: none; box-shadow: inset 0 0 0 1px var(--quiet) }
+  .find :is(.on, span:has(option:checked:not([value=""]))) { background: var(--accent); box-shadow: none }
+  .find select { background-image: none; min-height: 32px; padding: 0 32px 0 16px; border-radius: 8px; font-size: 14px; font-weight: 500 }
+  .find span::after { top: 14px; right: 14px; width: 0; height: 0; border: solid transparent; border-width: 5px 5px 0; border-top-color: currentColor; rotate: none }
+  .find :is(.on, span:has(option:checked:not([value=""])))::after { border-color: var(--on-accent) transparent transparent }
+
+  .row > .grip[type=button] { order: 1; padding: 0; background-image: none }
+  .row > .grip + button { padding-left: 16px }
+  .grip::before { width: 16px; height: 6px; background-size: 100% 2px; background-position: 0 0, 0 0, 0 100% }
+
+  body > dialog { border-radius: 28px 28px 0 0 }
+  .bleed { border-radius: 28px 28px 0 0 }
+  .grabber { width: 32px; margin-top: 16px; background: var(--quiet) }
+  dialog header { display: flex; gap: 8px }
+  fmc-sheet header { padding: 8px 8px 12px 4px }
+  fmc-sheet header > span { width: 12px }
+  dialog header h2 { flex: 1; margin: 0; font-size: 22px; font-weight: 400; line-height: 28px; color: var(--ink) }
+  dialog header button:is(*, .main) { flex: none; min-height: 48px; padding: 0 16px; background-color: transparent; color: var(--mark) }
+  /* the cross says Cancel to a screen reader */
+  dialog header button[type=button]:not(.main) { width: 48px; padding: 0; background-color: transparent; font-size: 0; color: var(--ink) }
+  dialog header button[type=button]:not(.main)::before { content: ""; display: block; width: 24px; height: 24px; margin: auto; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M6 6l12 12M18 6L6 18' stroke='%23000' stroke-width='2'/%3E%3C/svg%3E") }
+}

@@ -45,7 +45,7 @@ struct Machine {
     int16_t audio[272]; // Drained after each frame, including catch-up frames.
     uint8_t ram[GB_SAVE_SIZE_MAX];
     _Alignas(4) uint16_t screen[144][160];
-    uint8_t partial;
+    uint8_t scanlines;
     uint8_t changed;
     uint16_t dirty[2][144]; // Ten 16-pixel strips per line, per back buffer.
     uint32_t reads, blocks;
@@ -122,6 +122,7 @@ void speaker(struct Machine *machine, int volume) {
     // The hardware gain has coarse steps. Apply a squared app-local level
     // so the lower settings stay useful on the small speaker.
     const int enabled = volume > 0;
+    machine->pending_cycles = 0; // Never replay muted time when audio resumes.
     machine->gain_q8 = (volume * volume * 28 * 256 + 50) / 100;
     machine->dc = 0;
     machine->samples = 0;
@@ -175,7 +176,7 @@ int boot(struct Machine *machine, uint8_t *rom, size_t length, size_t capacity, 
     struct GB_Core *gb = &machine->core;
     if (!GB_init(gb)) return 0;
     memset(machine->ram, 0xff, sizeof(machine->ram));
-    machine->partial = 0;
+    machine->scanlines = 0;
     memset(machine->screen, 0, sizeof(machine->screen));
     GB_set_sram(gb, machine->ram, sizeof(machine->ram));
     GB_set_vblank_callback(gb, align_video, gb);
@@ -258,12 +259,16 @@ static void sync_clocks(struct GB_Core *gb) {
     IO_DIV_LOWER += cycles;
     if (is_timer_enabled(gb)) gb->timer.next_cycles += cycles;
     if (GB_is_lcd_enabled(gb)) gb->ppu.next_cycles -= dots;
-    ((struct Machine *)gb)->pending_cycles += dots;
+    if (gb->callback.apu_data.freq_reload) ((struct Machine *)gb)->pending_cycles += dots;
     gb->cycles_left_to_run -= dots;
 }
 
 static void run_frame(struct Machine *machine) {
     struct GB_Core *gb = &machine->core;
+    // speaker() changes the callback only between frames. At volume zero,
+    // DIV still clocks length, sweep and envelopes in timers.c, but no
+    // oscillator work is queued for register accesses or frame boundaries.
+    const int synth = gb->callback.apu_data.freq_reload != 0;
     gb->cycles_left_to_run += 70224;
     while (gb->cycles_left_to_run > 0) {
         gb->deadline = idle_cycles(machine);
@@ -280,26 +285,24 @@ static void run_frame(struct Machine *machine) {
         // The vblank callback may shorten the frame. Let it see exactly
         // the budget remaining before the instruction that crossed the edge.
         gb->cycles_left_to_run -= gb->queued >> speed;
-        machine->pending_cycles += gb->queued >> speed;
+        if (synth) machine->pending_cycles += gb->queued >> speed;
         unsigned total = gb->queued + cycles;
         gb->queued = 0;
         unsigned dots = total >> speed;
         GB_timer_run(gb, total);
         GB_ppu_run(gb, dots);
-        machine->pending_cycles += cycles >> speed;
-        // A zero sample rate (mute) still runs the oscillators, but does
-        // not need to flush them at every CPU deadline.
-        unsigned reload = gb->callback.apu_data.freq_reload;
-        if (reload ? machine->pending_cycles + gb->apu.next_sample_cycles >= reload
-                   : machine->pending_cycles >= 512)
-            flush_audio(gb);
+        if (synth) {
+            machine->pending_cycles += cycles >> speed;
+            if (machine->pending_cycles + gb->apu.next_sample_cycles >= gb->callback.apu_data.freq_reload)
+                flush_audio(gb);
+        }
         gb->cycles_left_to_run -= cycles >> speed;
     }
-    flush_audio(gb);
+    if (synth) flush_audio(gb);
 }
 
 int advance(struct Machine *machine, uint8_t buttons, int render) {
-    machine->changed = !machine->partial;
+    machine->changed = !machine->scanlines;
     struct GB_Core *gb = &machine->core;
     uint8_t pressed = (uint8_t)~GB_get_buttons(gb);
     if (pressed != buttons) {
@@ -311,8 +314,8 @@ int advance(struct Machine *machine, uint8_t buttons, int render) {
     return machine->changed;
 }
 
-void start_video(struct Machine *machine, int partial) {
-    machine->partial = partial;
+void start_video(struct Machine *machine, int scanlines) {
+    machine->scanlines = scanlines;
     memset(machine->dirty, 0xff, sizeof(machine->dirty));
     memset(&machine->video, 0, sizeof(machine->video));
     machine->reads = 0;
@@ -324,7 +327,7 @@ void start_video(struct Machine *machine, int partial) {
 // priority metadata in the high half of each PPU pixel. Never rely on a hash.
 static unsigned first_changed(struct GB_Core *gb, unsigned y, const uint32_t *line) {
     struct Machine *m = (struct Machine *)gb;
-    if (!m->partial) return 0;
+    if (!m->scanlines) return 0;
     const uint16_t *old = m->screen[y];
     unsigned mask = 0;
     // In scrolling areas a change in the first 16 pixels predicts a long
@@ -368,27 +371,32 @@ static unsigned first_changed(struct GB_Core *gb, unsigned y, const uint32_t *li
 }
 
 void blit(struct Machine *machine, uint16_t *restrict frame, unsigned buffer, int fresh) {
+    // Each back buffer gets its own black gaps on first use. The 466-pixel
+    // stride includes the side controls, so clear only the game rectangle.
+    if (fresh && machine->scanlines) {
+        for (unsigned row = 0; row < 288; ++row)
+            memset(frame + (89 + row) * 466 + 74, 0, 320 * sizeof(*frame));
+    }
     unsigned blocks = 0;
     for (unsigned y = 0; y < 144; ++y) {
         unsigned bits = 0x3ff;
-        if (machine->partial) {
+        if (machine->scanlines) {
             if (!fresh) bits = machine->dirty[buffer][y] & 0x3ff;
             machine->dirty[buffer][y] = 0;
         }
         if (!bits) continue;
         uint32_t *top = (uint32_t *)(frame + (89 + y * 2) * 466 + 74);
-        uint32_t *bottom = top + 233;
         const uint16_t *src = machine->screen[y];
         if (bits == 0x3ff) {
             // The full-row path avoids dirty-strip bounds and bookkeeping.
             #pragma clang loop unroll_count(8)
             for (unsigned x = 0; x < 160; ++x)
                 top[x] = src[x] * 0x10001u;
-            memcpy(bottom, top, 160 * sizeof(*top));
+            if (!machine->scanlines) memcpy(top + 233, top, 160 * sizeof(*top));
             blocks += 10;
             continue;
         }
-        // Coalesce adjacent dirty strips into one run of aligned stores.
+        // Only scanlines can have a partial strip mask.
         do {
             unsigned left = __builtin_ctz(bits);
             unsigned right = left + __builtin_ctz(~(bits >> left));
@@ -397,7 +405,7 @@ void blit(struct Machine *machine, uint16_t *restrict frame, unsigned buffer, in
             #pragma clang loop unroll_count(8)
             for (unsigned x = left * 16; x < right * 16; ++x) {
                 uint32_t pair = src[x] * 0x10001u;
-                top[x] = bottom[x] = pair;
+                top[x] = pair;
             }
         } while (bits);
     }
@@ -436,6 +444,8 @@ int snapshot(struct Machine *machine, struct GB_State *data, int restore) {
 // Renew only an already scheduled stock input timeout. The firmware owns
 // both the work item and its callback, so app memory is never queued.
 void renew_input_boost(void) {
+    // Only the known WP2 firmware has this input work item. Leave WP3 to its loader.
+    if (*(const volatile uint32_t *)0x1014a978 != 0x38013078) return;
     static unsigned checked;
     if (!checked) {
         const volatile uint16_t *work_init = (void *)0x1014a946;

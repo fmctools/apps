@@ -11,5 +11,5 @@ use cmf_wp2_app as _;
 
 #[cfg(all(not(target_os = "none"), not(test)))]
 fn main() {
-    eprintln!("CMF Doom requires the Watch Pro 2 direct display and memory services.");
+    eprintln!("CMF Doom requires direct display and memory services.");
 }

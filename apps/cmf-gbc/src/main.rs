@@ -3,7 +3,7 @@
 
 #[cfg(not(target_os = "none"))]
 fn main() {
-    eprintln!("CMF GBC requires the Watch Pro 2 display and memory services.");
+    eprintln!("CMF GBC requires Watch Pro 2 or Watch 3 Pro display and memory services.");
 }
 
 mod pages;
@@ -24,7 +24,7 @@ cmf_wp2_app::entry!(run);
 #[cfg(target_os = "none")]
 cmf_wp2_app::app_icon!();
 #[cfg(target_os = "none")]
-cmf_wp2_app::app_features!(0, cmf_wp2_app::MODEL_WP2);
+cmf_wp2_app::app_features!(0, cmf_wp2_app::MODEL_WP2 | cmf_wp2_app::MODEL_WP3);
 
 unsafe extern "C" {
     fn speaker(state: *mut u8, volume: i32);
@@ -47,7 +47,7 @@ unsafe extern "C" {
     fn advance(state: *mut u8, buttons: u8, render: i32) -> i32;
     fn video_stats(state: *mut u8, out: *mut u32);
     fn renew_input_boost();
-    fn start_video(state: *mut u8, partial: i32);
+    fn start_video(state: *mut u8, scanlines: i32);
     fn blit(state: *mut u8, frame: *mut u16, buffer: u32, fresh: i32);
 }
 
@@ -80,15 +80,16 @@ fn draw(display: &mut Display, paint: impl FnOnce(&mut [u16])) {
 #[derive(Clone, Copy, PartialEq)]
 struct Settings {
     volume: u8, // 0..=10
-    scale: u8,  // 1 updates changed rows, 2 expands the full image.
+    scale: u8,  // 1 draws scanlines, 2 doubles every row.
     metrics: bool,
+    touch: bool,
 }
 
 impl Settings {
     fn load(api: &Api) -> Self {
-        // v22 records contain just volume and scale. The new byte defaults to off.
-        let mut data = [0; 3];
-        if matches!(Record::new(b'p', 0).read(api, &mut data), Ok(2 | 3))
+        // Older records omit metrics or the control mode.
+        let mut data = [0; 4];
+        if matches!(Record::new(b'p', 0).read(api, &mut data), Ok(2..=4))
             && data[0] <= 10
             && matches!(data[1], 1 | 2)
         {
@@ -96,12 +97,14 @@ impl Settings {
                 volume: data[0],
                 scale: data[1],
                 metrics: data[2] == 1,
+                touch: data[3] == 1,
             };
         }
         Self {
             volume: 10,
             scale: 2,
             metrics: false,
+            touch: false,
         }
     }
 
@@ -131,8 +134,8 @@ impl Settings {
                     (122..=344, 105..=185) => {
                         self.volume = ((e.x - 123).clamp(0, 220) + 11) as u8 / 22;
                     }
-                    (67..=229, 213..=281) => self.scale = 1,
-                    (237..=399, 213..=281) => self.scale = 2,
+                    (44..=258, 213..=281) => self.scale = 1,
+                    (266..=422, 213..=281) => self.scale = 2,
                     (83..=383, 285..=349) => self.metrics = !self.metrics,
                     (123..=343, 353..=423) => break,
                     _ => continue,
@@ -142,8 +145,44 @@ impl Settings {
             }
             dirty = true;
         }
-        original == *self
-            || Record::new(b'p', 0).write(api, &[self.volume, self.scale, self.metrics as u8])
+        original == *self || self.save(api)
+    }
+
+    fn save(&self, api: &Api) -> bool {
+        Record::new(b'p', 0).write(
+            api,
+            &[
+                self.volume,
+                self.scale,
+                self.metrics as u8,
+                self.touch as u8,
+            ],
+        )
+    }
+
+    fn controls(&mut self, api: &Api, display: &mut Display) -> bool {
+        loop {
+            draw(display, |px| ui::modes(px, self.touch));
+            loop {
+                let Some(e) = api.event(100) else { continue };
+                let touch = match e.kind {
+                    RESUME => break,
+                    BUTTON => return true,
+                    TOUCH_DOWN if (70..396).contains(&e.x) => match e.y {
+                        87..173 => false,
+                        181..267 => true,
+                        354..424 => return true,
+                        _ => continue,
+                    },
+                    _ => continue,
+                };
+                if self.touch == touch {
+                    return true;
+                }
+                self.touch = touch;
+                return self.save(api);
+            }
+        }
     }
 }
 
@@ -174,7 +213,6 @@ fn choose(
         }
         if !pause {
             if let Some(result) = transfer.poll(api, rom) {
-                api.keep_screen_on(false);
                 return Some(match result {
                     "ROM saved" => 4,
                     "Removed" => 6,
@@ -182,16 +220,13 @@ fn choose(
                 });
             }
             if transfer.size > 0 {
-                if drawn.is_none() {
-                    api.keep_screen_on(true)
-                }
                 if transfer.received != progress {
                     progress = transfer.received;
                     last = api.now();
                 }
                 if api.now().wrapping_sub(last) > 30000 {
                     transfer.cancel(api);
-                    api.keep_screen_on(false);
+
                     return Some(5);
                 }
                 let step = transfer.received * 20 / transfer.size;
@@ -208,6 +243,11 @@ fn choose(
         let Some(event) = api.event(if transfer.size > 0 { 5 } else { 100 }) else {
             continue;
         };
+        if !pause && event.kind == RESUME {
+            api.keep_screen_on(true);
+            drawn = None;
+            dirty = transfer.size == 0;
+        }
         if showing_qr && transfer.size == 0 && matches!(event.kind, BUTTON | TOUCH_DOWN) {
             showing_qr = false;
             dirty = true;
@@ -216,7 +256,6 @@ fn choose(
         if event.kind == BUTTON {
             if transfer.size > 0 {
                 transfer.cancel(api);
-                api.keep_screen_on(false);
                 return Some(5);
             }
             return if pause { Some(0) } else { None };
@@ -240,7 +279,7 @@ fn choose(
             TOUCH_DOWN if (113..377).contains(&event.y) && (60..406).contains(&event.x) => {
                 return Some((event.y - 113) as usize / 66);
             }
-            TOUCH_DOWN if event.y >= 377 => return Some(selected),
+            TOUCH_DOWN if event.y >= 377 => return Some(if pause { 5 } else { selected }),
             _ => {}
         }
     }
@@ -292,7 +331,9 @@ fn run(api: &'static Api) -> i32 {
                 labels[i] = if name.is_empty() { "Untitled" } else { name };
             }
         }
+        api.keep_screen_on(true);
         let choice = choose(api, &mut display, labels, false, note, rom);
+        api.keep_screen_on(false);
         let (length, id, key, pinned) = match choice {
             None => return 0,
             Some(4) => {
@@ -418,7 +459,14 @@ fn run(api: &'static Api) -> i32 {
                     message = if settings.edit(api, &mut display) {
                         "Tap to choose"
                     } else {
-                        "Settings unsaved"
+                        "Not saved"
+                    };
+                }
+                Some(5) => {
+                    message = if settings.controls(api, &mut display) {
+                        "Tap to choose"
+                    } else {
+                        "Not saved"
                     };
                 }
                 Some(3) if saved => break,
@@ -442,6 +490,10 @@ fn play(
     settings: Settings,
 ) {
     unsafe { start_video(state, (settings.scale == 1) as i32) };
+    // Unknown models and older loaders keep the original acquire-first path.
+    let wp3 = cmf_wp2_app::accent::Accent::open(api)
+        .and_then(|accent| accent.face())
+        .is_ok_and(|face| face.model == 1);
     let mut pending = 0usize;
     let mut head = 0usize;
     let mut last_buffer = 0usize;
@@ -470,6 +522,8 @@ fn play(
     let mut count = 0u32;
     let mut work = 0u32;
     let mut buttons = 0;
+    // Top taps are decided on release so a menu swipe never presses Start.
+    let mut top = None;
     let mut crown = 0;
     let mut crown_until = 0u32;
     let mut wait = 0;
@@ -480,10 +534,32 @@ fn play(
         if let Some(event) = &event {
             match event.kind {
                 BUTTON => return,
-                TOUCH_DOWN if event.y < 89 => return,
-                TOUCH_DOWN => buttons = ui::button(event.x, event.y),
-                TOUCH_UP => buttons = 0,
-                CROWN => {
+                TOUCH_DOWN if event.y < 89 => {
+                    if !settings.touch {
+                        return;
+                    }
+                    top = Some((event.x, event.y));
+                    buttons = 0;
+                }
+                TOUCH_DOWN => {
+                    top = None;
+                    buttons = ui::game_button(event.x, event.y, settings.touch);
+                }
+                TOUCH_UP => {
+                    buttons = 0;
+                    if let Some((x, y)) = top.take() {
+                        let dy = event.y - y;
+                        let dx = (event.x - x).abs();
+                        if dy >= 55 && dy > dx {
+                            return;
+                        }
+                        if dy.abs() < 32 && dx < 40 && y >= 22 {
+                            crown = if x < 233 { 4 } else { 8 };
+                            crown_until = api.now().wrapping_add(85);
+                        }
+                    }
+                }
+                CROWN if !settings.touch => {
                     crown = if event.delta > 0 { 16 } else { 32 };
                     crown_until = api.now().wrapping_add(110);
                 }
@@ -492,6 +568,7 @@ fn play(
                     pending = 0;
                     priming = true;
                     buttons = 0;
+                    top = None;
                     crown = 0;
                 }
                 RESUME => {
@@ -540,17 +617,22 @@ fn play(
             skip_limit = 1;
         }
         let skip = debt >= PERIOD && skipped < skip_limit;
-        let lease = if skip {
-            Ok(None)
+        // WP3 can release the previous frame while the PPU draws into its
+        // own 160x144 image. Only the final blit needs the display lease.
+        let (lease, changed) = if wp3 && !skip {
+            let changed = unsafe { advance(state, input, 1) != 0 };
+            (display.try_acquire(), changed)
         } else {
-            display.try_acquire()
+            let lease = if skip { Ok(None) } else { display.try_acquire() };
+            let render = matches!(&lease, Ok(Some(_)));
+            let changed = unsafe { advance(state, input, render as i32) != 0 };
+            (lease, changed)
         };
         let render = matches!(&lease, Ok(Some(_)));
         skipped = if render { 0 } else { skipped.saturating_add(1) };
         if settings.metrics && !render && !skip {
             busy += 1;
         }
-        let changed = unsafe { advance(state, input, render as i32) != 0 };
         if settings.metrics {
             emu_ms += api.now().wrapping_sub(start);
         }
@@ -621,7 +703,7 @@ fn play(
                 return Ok(());
             }
             if known.is_none() {
-                ui::controls(pixels);
+                ui::controls(pixels, settings.touch);
                 buffers[slot] = address;
             }
             unsafe {
@@ -732,6 +814,10 @@ mod tests {
         assert_eq!(ui::button(429, 274), 128);
         assert_eq!(ui::button(176, 410), 4);
         assert_eq!(ui::button(296, 410), 8);
+        assert_eq!(ui::game_button(174, 409, true), 32);
+        assert_eq!(ui::game_button(292, 409, true), 16);
+        assert_eq!(ui::game_button(174, 409, false), 4);
+        assert_eq!(ui::game_button(292, 409, false), 8);
     }
 
     #[test]

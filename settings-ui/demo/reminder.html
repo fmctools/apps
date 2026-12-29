@@ -1,0 +1,33 @@
+<title>Drink Water</title>
+<!-- Plain settings: fields, a group that comes and goes with a switch, no list, no sign-in -->
+<form data-accent="#2F80ED">
+  <fmc-section heading="Reminder">
+    <fmc-switch label="Remind me" name="on" id="on" checked></fmc-switch>
+  </fmc-section>
+  <div id="when">
+    <fmc-section heading="When">
+      <fmc-field label="From" type="time" name="from" value="09:00"></fmc-field>
+      <fmc-field label="Until" type="time" name="until" value="21:00"></fmc-field>
+      <fmc-menu label="How often" name="every">
+        <option value="30">Every 30 minutes</option><option value="60" selected>Every hour</option><option value="120">Every 2 hours</option>
+      </fmc-menu>
+    </fmc-section>
+    <fmc-section heading="Vibration">
+      <fmc-field label="Strength" type="range" name="strength" min="10" max="100" step="10" value="60" unit="%"></fmc-field>
+    </fmc-section>
+  </div>
+  <fmc-section heading="Units">
+    <fmc-choice name="unit">
+      <option value="ml" selected>Milliliters</option>
+      <option value="oz">Fluid ounces</option>
+    </fmc-choice>
+  </fmc-section>
+  <button>Save</button>
+</form>
+<!-- kit: -->
+<!-- /kit -->
+<script>
+  const shown = () => { when.hidden = !on.checked }
+  on.onchange = shown
+  settings.loaded = shown
+</script>

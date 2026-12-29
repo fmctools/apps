@@ -43,8 +43,8 @@ channel, budgets. The apps here are worked examples of it.
   a font of your own is for games, watch faces and drawings; such an app says so in `store.toml` with `custom_ui`, and
   CI turns down a new app that doesn't. A game starts with `make new NAME=my-game TEMPLATE=apps/vibration-lab`.
 - What can't be typed on the watch (an address, a token, a list) goes on a settings page on the phone: `make settings
-  APP=my-app` makes one and opens it in the browser. You write the fields, the kit does the rest:
-  [docs/settings.md](docs/settings.md).
+  APP=my-app` makes one and shows it as iOS and Android do, in the browser. You write the fields as
+  ready-made elements (`<fmc-field>`, `<fmc-list>`…), the kit does the rest: [docs/settings.md](docs/settings.md).
 
 ### In the emulator or on a watch
 

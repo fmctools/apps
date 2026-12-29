@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Weather"
+summary = "Your phone's forecast on figOS: now, the next hours and the next days"
+version = "0.1.0"
+author = "Egor Kolesnikov"
+screenshots = ["shots/now.png", "shots/hours.png", "shots/days.png", "shots/old.png"]

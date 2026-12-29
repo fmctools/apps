@@ -1,0 +1,56 @@
+<title>Shopping</title>
+<!-- A list the user edits: rows in an order, a sheet for one, every change stored at once -->
+<form data-accent="#27AE60">
+  <fmc-section heading="To buy">
+    <fmc-rows id="list" empty="Nothing to buy."></fmc-rows>
+  </fmc-section>
+  <button type="button" id="add" class="main">Add</button>
+  <output></output>
+</form>
+<fmc-sheet id="sheet" heading="Edit">
+  <fmc-section>
+    <fmc-field label="What" id="what" placeholder="Milk"></fmc-field>
+    <fmc-field label="How much" id="much" placeholder="2 bottles"></fmc-field>
+  </fmc-section>
+  <button type="button" id="remove" class="delete">Remove</button>
+</fmc-sheet>
+<!-- kit: -->
+<!-- /kit -->
+<script>
+  const KEY = "list", MOST = 8
+  let current
+  fmc.set(KEY, "Milk|2 bottles\nBread|1\nApples|1 kg\nCoffee|250 g") // the demo's phone starts empty
+
+  const change = async items => {
+    await fmc.set(KEY, items.map(i => i.title + "|" + i.detail).join("\n"))
+    list.items = items
+    add.hidden = items.length >= MOST
+  }
+  const edit = item => {
+    current = item
+    sheet.heading = item ? "Edit" : "Add"
+    what.value = item?.title ?? ""
+    much.value = item?.detail ?? ""
+    remove.hidden = !item
+    settings.say("")
+    sheet.open()
+  }
+  add.onclick = () => edit()
+  list.addEventListener("pick", e => edit(e.detail))
+  list.addEventListener("sort", () => settings.run(() => change(list.items)))
+  sheet.onsubmit = () => settings.run(async () => {
+    const item = { title: what.value.trim(), detail: much.value.trim() }
+    if (!item.title) throw Object.assign(new Error("Enter what to buy."), { field: what })
+    await change(current ? list.items.map(i => i == current ? item : i) : [...list.items, item])
+    sheet.close()
+    return "Saved."
+  })
+  remove.onclick = () => settings.run(async () => {
+    await change(list.items.filter(i => i != current))
+    sheet.close()
+  })
+  settings.loaded = async () => {
+    const text = await fmc.get(KEY)
+    list.items = text ? text.split("\n").map(l => ({ title: l.split("|")[0], detail: l.split("|")[1] })) : []
+  }
+</script>

@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-SOURCE = "https://dugantada.github.io/CMF-Arcade/source/cmf-doom-r6.zip"
-SHA256 = "fc1dc32cfd7fda228d8367afcc77a87142da0a0aa947f4cfd1ecac8efee5104c"
+SOURCE = "https://dugantada.github.io/CMF-Arcade/source/cmf-doom-r12.zip"
+SHA256 = "9845ab5b73e1dedc26e2e3bf0b839132343132ac47e60e8d1a896075af4dc9d7"
 SDK = Path(__file__).resolve().parents[2] / ".sdk/wp2-apps"
 
 

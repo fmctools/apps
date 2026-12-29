@@ -15,8 +15,11 @@ many.
 
 For reps counted by themselves from the motion sensor, there is the Reps app.
 
-Press the crown to leave.
+Press the crown to leave. A rest goes on without the app: the watch face shows it as a chip with a ring that runs out,
+a tap on it brings the app back, and at zero the app opens by itself and buzzes.
 
 ## Requirements
 
-The [patched firmware](/firmware) and the [App Loader](/firmware).
+The [patched firmware](/firmware) and the [App Loader](/firmware). A rest that goes on with the app closed needs a
+**Watch Pro 2** with stub 46 or later (the buzz alone works from stub 28); elsewhere it buzzes only while the app is
+open.

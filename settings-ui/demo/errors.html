@@ -1,0 +1,14 @@
+<title>Errors</title>
+<!-- What a refused Save looks like: this page presses it by itself -->
+<form>
+  <fmc-section heading="Server">
+    <fmc-field label="Address" type="url" name="url" value="http://home.example.net"></fmc-field>
+    <fmc-field label="Name on the watch" name="title" bytes="12" value="Home"></fmc-field>
+  </fmc-section>
+  <button>Save</button>
+</form>
+<!-- kit: -->
+<!-- /kit -->
+<script>
+  addEventListener("load", () => setTimeout(() => document.querySelector("form > button").click(), 100))
+</script>

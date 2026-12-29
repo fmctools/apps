@@ -19,7 +19,7 @@ mod device {
     use crate::view::{BIG_PX, Pixels, SMALL_PX, Screen};
     use cmf_look::{self as look, Clock, Taps, dots};
     use cmf_wp2_app::lv::{Batch, Lv};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME};
+    use cmf_wp2_app::{ALARM, Api, BUTTON, CROWN, Ongoing, PAUSE, RESUME};
     use cmf_wp2_ui::haptic::{ALERT, Motor, TICK};
 
     cmf_wp2_app::entry!(main);
@@ -44,11 +44,20 @@ mod device {
         picking: bool,
         /// Since when the screen is kept on, outside a rest; `None` once it may go off.
         awake_from: Option<u32>,
+        /// A rest ran out since the app was opened: an alarm that comes after that is for the same one.
+        rang: bool,
+    }
+
+    /// The workout's clock: the watch's own. `api.now()` may stand still in deep sleep and starts over with the watch.
+    // ponytail: a rest that runs while the clock is set or changes its zone shows a wrong time left; the watch's alarm
+    // still ends it on time, unless the clock went past the end
+    fn wall(api: &Api) -> u32 {
+        api.time().map_or_else(|| api.now(), |t| t.ms() as u32)
     }
 
     impl App {
         fn draw(&mut self) {
-            let now = self.api.now();
+            let now = wall(self.api);
             // a refused batch leaves the screen as it was; the next change draws it again
             let shown = self.s.update(&mut self.b, &self.m, now, self.picking);
             if shown.and_then(|_| self.clock.tick(&mut self.b, self.api)).is_ok() {
@@ -68,20 +77,34 @@ mod device {
             self.api.save(&blob[..n]);
         }
 
-        /// The rest ran out: buzz, show it, keep the screen on a while to see it.
+        /// The rest goes on with the app closed: the watch's alarm opens it at the end, and the watch face shows a chip
+        /// until then. An older firmware has neither; the rest then buzzes only while the app is open.
+        fn hand_over(&self) {
+            let rest = self.m.rest_ms(wall(self.api));
+            self.api.alarm(rest.map_or(0, |(_, left)| left));
+            self.api.ongoing(rest.map(|(total_ms, left_ms)| Ongoing::Countdown { total_ms, left_ms }));
+        }
+
         fn check_rest(&mut self) {
-            if self.m.finished(self.api.now()) {
-                self.motor.play(ALERT);
-                self.wake();
-                self.draw();
+            if self.m.finished(wall(self.api)) {
+                self.ring();
             }
+        }
+
+        /// The rest ran out: buzz, show it, keep the screen on a while to see it.
+        fn ring(&mut self) {
+            self.rang = true;
+            self.motor.play(ALERT);
+            self.hand_over();
+            self.wake();
+            self.draw();
         }
 
         fn wait(&self) -> u32 {
             let now = self.api.now();
             let awake = self.awake_from.map_or(u32::MAX, |from| AWAKE_MS.saturating_sub(now.wrapping_sub(from)));
             let clock = self.clock.wait(self.api).unwrap_or(u32::MAX);
-            awake.min(self.m.wait(now).unwrap_or(u32::MAX)).min(self.motor.wait().unwrap_or(u32::MAX)).min(clock)
+            awake.min(self.m.wait(wall(self.api)).unwrap_or(u32::MAX)).min(self.motor.wait().unwrap_or(u32::MAX)).min(clock)
         }
 
         /// No event came: a second of the rest went by, the minute changed, or the screen may go off.
@@ -103,7 +126,7 @@ mod device {
 
         fn open(&mut self, on: bool) {
             self.picking = on;
-            let now = self.api.now();
+            let now = wall(self.api);
             let r = if on { self.s.open(&mut self.b, &self.m, now) } else { self.s.close(&mut self.b) };
             if r.is_ok() {
                 let _ = self.b.submit(&self.lv);
@@ -122,7 +145,7 @@ mod device {
         let mut blob = [0u8; BLOB_MAX];
         let n = api.load(&mut blob);
         if n > 0 {
-            m.load(&blob[..n as usize], api.now());
+            m.load(&blob[..n as usize], wall(api));
         }
         // SAFETY: each buffer is handed out once, here, to the readout that draws into it
         let px = unsafe {
@@ -133,9 +156,12 @@ mod device {
             }
         };
         let mut clock = Clock::new(api);
-        let Ok(s) = Screen::new(&mut b, &lv, &m, api.now(), look::accent(api), px, &mut clock) else { return 2 };
+        let Ok(s) = Screen::new(&mut b, &lv, &m, wall(api), look::accent(api), px, &mut clock) else { return 2 };
         b.clear();
-        let mut app = App { api, lv, b, s, clock, m, motor: Motor::new(api), picking: false, awake_from: None };
+        let mut app = App { api, lv, b, s, clock, m, motor: Motor::new(api), picking: false, awake_from: None, rang: false };
+        if app.m.resting() {
+            app.hand_over(); // the chip does not outlive a restart of the watch
+        }
         app.wake();
         app.draw();
         let mut paused = false;
@@ -167,14 +193,24 @@ mod device {
                     app.draw();
                     app.check_rest();
                 }
+                // opened for it, or the watch's clock was ahead of the app's; x = 1: it rang over another app already
+                ALARM => {
+                    if app.m.alarm() | !app.rang && e.x != 1 {
+                        app.ring();
+                    }
+                }
                 CROWN if !paused && (app.picking || app.m.resting()) => {
                     app.wake();
                     // during a rest the crown moves its end, 15 s a detent
                     if app.m.resting() {
                         app.m.pick(Field::Rest);
                     }
-                    if app.m.turn(i32::from(e.delta), api.now()) {
+                    let rested = app.m.resting();
+                    if app.m.turn(i32::from(e.delta), wall(api)) {
                         app.save();
+                        if rested {
+                            app.hand_over();
+                        }
                     }
                     app.draw();
                 }
@@ -188,10 +224,11 @@ mod device {
                     let Some(o) = taps.event(&e, api.now()) else { continue };
                     app.wake();
                     if o == app.s.action || (o == app.s.done.obj && app.m.resting()) {
-                        if app.m.press(api.now()) == Press::SetDone {
+                        if app.m.press(wall(api)) == Press::SetDone {
                             app.motor.play(TICK);
                         }
                         app.save();
+                        app.hand_over();
                         app.draw();
                     } else if o == app.s.done.obj {
                         app.open(false);

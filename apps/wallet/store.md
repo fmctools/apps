@@ -1,19 +1,16 @@
 Up to eight cards on your wrist, each with its title and its code on a white screen: a QR code, a Code 128 barcode or
-a PDF417 code, whichever the scanner reads. Swipe or turn the crown to go from card to card. The screen stays on for a
-minute while a card is open.
+a PDF417 code, whichever the scanner reads. Scroll up and down, or turn the crown, to go from card to card. The screen
+stays on for a minute while a card is open.
 
 ## Adding a card
 
-Cards come from your phone, never typed on the watch. In FMC Companion, open Wallet in the Apps tab and tap Add Card.
-Give it a title, pick QR, Code 128 or PDF417, and type, paste or scan the code with the camera. A preview shows the
-card as the watch draws it. From the same list you can edit cards, drag them into order and swipe one away to delete it.
+Cards come from your phone, never typed on the watch. In FMC Companion, open Wallet in the Apps tab, then Settings, and
+tap Add a card. Give it a title, choose the type of its code, and type or paste what the code holds. Tap a card in the
+list to change or remove it, or drag it by its handle to another place.
 
-Wallet on the watch picks up the change right away if it is open, and otherwise the next time it opens. The Sync button
-on its last page asks again. The watch keeps its copy, so the cards work without the phone.
-
-After each sync the watch's last page says how many cards it has, "Phone not found" when FMC Companion didn't answer,
-or which card it couldn't read and why. FMC Companion shows the same on Wallet's page, and offers to fix a card that
-was saved in a form the watch can't read.
+Wallet gets the cards by itself when you open it on the watch, and keeps its copy, so they work without the phone. With
+no cards yet, it asks the phone every few seconds. If it can't read a card, a page after the others says which one and
+why.
 
 A link adds a card too, from a tap or the camera on a QR code:
 
@@ -33,5 +30,4 @@ the watch takes up to 35 letters or 68 digits.
 
 ## Requirements
 
-The [patched firmware](/firmware), the [App Loader](/firmware) and FMC Companion on an iPhone, with Wallet's card
-list.
+The [patched firmware](/firmware), the [App Loader](/firmware) and FMC Companion on your phone.

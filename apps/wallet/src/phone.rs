@@ -1,7 +1,7 @@
 //! Fetching the cards from FMC Companion's store: `storage.get` of `card1` to `card8`, one after the other.
 //!
-//! When Wallet opens, on a tap of Sync and when the phone says the cards changed. The values cross the BLE link,
-//! which anyone in range can read (see the store page).
+//! When Wallet opens and when the phone says the cards changed; without cards, again every ten seconds. The values
+//! cross the BLE link, which anyone in range can read (see the store page).
 
 use crate::card::{self, CARDS, Card, Problem, Wallet};
 use companion_rpc::{self as rpc, Call, Got, RECORD_MAX};

@@ -1,5 +1,5 @@
 name = "CMF Doom"
-summary = "Play classic DOOM offline on the CMF Watch Pro 2 after a one-time data install"
-version = "1.0.3"
+summary = "Play classic DOOM offline on Watch Pro 2 and Watch 3 Pro with crown or touch-only controls"
+version = "1.1.0"
 author = "DuGanTaDa"
 screenshots = ["shots/maps2.png", "shots/maps68.png", "shots/maps100.png", "shots/setup.png"]

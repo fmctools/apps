@@ -1,0 +1,40 @@
+<title>Calendar</title>
+<!-- A sign-in: a button that becomes a fact, what it opens, and a way out -->
+<form data-accent="#9B51E0">
+  <fmc-section heading="Account" note="Your password stays with the service.">
+    <p id="who">Not signed in.</p>
+  </fmc-section>
+  <button type="button" id="login" class="main">Sign in</button>
+  <div id="calendars" hidden>
+    <fmc-section heading="On the watch">
+      <fmc-switch label="Work" name="work" checked></fmc-switch>
+      <fmc-switch label="Family" name="family" checked></fmc-switch>
+      <fmc-switch label="Holidays" name="holidays"></fmc-switch>
+    </fmc-section>
+    <button>Save</button>
+    <button type="button" id="logout" class="delete">Sign out</button>
+  </div>
+  <output></output>
+  <details>
+    <summary>Use an access token instead</summary>
+    <fmc-section>
+      <fmc-field label="Access token" type="password" header="Authorization" prefix="Bearer " host="calendar.example.com"></fmc-field>
+    </fmc-section>
+  </details>
+</form>
+<!-- kit: -->
+<!-- /kit -->
+<script>
+  const HOST = "calendar.example.com"
+  settings.loaded = async () => {
+    const yes = (await fmc.headers(HOST)).includes("Authorization")
+    who.textContent = yes ? "Signed in." : "Not signed in."
+    login.hidden = yes
+    calendars.hidden = !yes
+  }
+  login.onclick = () => settings.run(async () => {
+    await fmc.login(HOST, { authorize: "https://" + HOST + "/authorize", token: "https://" + HOST + "/token", client: "demo" })
+    return settings.load()
+  })
+  logout.onclick = () => settings.run(async () => { await fmc.logout(HOST); return settings.load() })
+</script>
