@@ -6,5 +6,5 @@ Use the **GPS** switch to toggle GPS ON/OFF, tap **Event log** to scroll smoothl
 
 ## Requirements
 
-- The [patched firmware](/firmware) (with Channel-K log bridge and `wp2-vis` patch applied) and the [App Loader](/firmware) with `Api::diag` and `Api::gps`.
+- The [App Loader](/firmware) with `Api::gps` (included in upstream firmware), plus Channel K / `Api::diag` ([`fmctools/cmf-watch-sdk#119`](https://github.com/fmctools/cmf-watch-sdk/pull/119)) for live trace logs and detailed hardware diagnostic flags (gracefully displays `Diag N/A` on older loaders without `Api::diag`).
 - Optional: [`cmf-watch-log-bridge`](https://github.com/ztype764/cmf-watch-log-bridge) (`uv run log-bridge watch`) on a paired host over Channel K to decode and save live trace logs.
