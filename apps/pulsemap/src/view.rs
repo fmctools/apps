@@ -688,8 +688,21 @@ pub fn bg_for(m: &Model, live: bool) -> Rgb {
     }
 }
 
+/// Status feedback shown under the Home / Work pills on the ready screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum IdleNote {
+    None,
+    StartingHome,
+    StartingWork,
+    OpenPhone,
+    NotSet,
+    Failed,
+    OnPhone,
+}
+
 /// Draws the clean Google Maps–style dark launcher screen within band `[by0, by1)`.
-pub fn draw_idle_band(sf: &mut impl AlphaSurface, live: bool, by0: i32, by1: i32) {
+pub fn draw_idle_band(sf: &mut impl AlphaSurface, m: &Model, live: bool, note: IdleNote, by0: i32, by1: i32) {
     if by0 < 164 && by1 > 74 {
         draw_logo_mark(sf, C, 118, BG_IDLE);
     }
@@ -702,24 +715,50 @@ pub fn draw_idle_band(sf: &mut impl AlphaSurface, live: bool, by0: i32, by1: i32
             M.centre(sf, C, 240, "Ready for route", 300, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
         }
         if by0 < IDLE_BTN_Y + IDLE_BTN_H + 2 && by1 > IDLE_BTN_Y - 2 {
+            let home_set = !m.has_places || m.places & crate::map::P_HOME != 0;
+            let work_set = !m.has_places || m.places & crate::map::P_WORK != 0;
+            let (h_fill, h_edge) = if !home_set {
+                (Rgb(48, 56, 68), FAB_EDGE)
+            } else if note == IdleNote::StartingHome {
+                (PUCK_BLUE, WHITE)
+            } else {
+                (PUCK_BLUE, Rgb(94, 162, 255))
+            };
+            let (w_fill, w_edge) = if !work_set {
+                (Rgb(48, 56, 68), FAB_EDGE)
+            } else if note == IdleNote::StartingWork {
+                (NAV_GREEN, WHITE)
+            } else {
+                (NAV_GREEN, ETA_MINT)
+            };
+
             // Home button (Google Blue pill)
-            pill_aa(sf, HOME_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 34, PUCK_BLUE, Rgb(94, 162, 255), BG_IDLE);
+            pill_aa(sf, HOME_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 34, h_fill, h_edge, BG_IDLE);
             let h_lbl = "Home";
             let hw = 28 + 10 + MB.width(h_lbl);
             let hx = HOME_BTN_X + (IDLE_BTN_W - hw) / 2;
-            draw_shortcut_icon(sf, true, hx + 14, IDLE_BTN_Y + IDLE_BTN_H / 2, PUCK_BLUE);
-            MB.draw(sf, hx + 38, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, h_lbl, WHITE.rgb565(), PUCK_BLUE.rgb565());
+            draw_shortcut_icon(sf, true, hx + 14, IDLE_BTN_Y + IDLE_BTN_H / 2, h_fill);
+            MB.draw(sf, hx + 38, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, h_lbl, WHITE.rgb565(), h_fill.rgb565());
 
             // Work button (Google Maps emerald green pill)
-            pill_aa(sf, WORK_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 34, NAV_GREEN, ETA_MINT, BG_IDLE);
+            pill_aa(sf, WORK_BTN_X, IDLE_BTN_Y, IDLE_BTN_W, IDLE_BTN_H, 34, w_fill, w_edge, BG_IDLE);
             let w_lbl = "Work";
             let ww = 28 + 10 + MB.width(w_lbl);
             let wx = WORK_BTN_X + (IDLE_BTN_W - ww) / 2;
-            draw_shortcut_icon(sf, false, wx + 14, IDLE_BTN_Y + IDLE_BTN_H / 2, NAV_GREEN);
-            MB.draw(sf, wx + 38, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, w_lbl, WHITE.rgb565(), NAV_GREEN.rgb565());
+            draw_shortcut_icon(sf, false, wx + 14, IDLE_BTN_Y + IDLE_BTN_H / 2, w_fill);
+            MB.draw(sf, wx + 38, IDLE_BTN_Y + IDLE_BTN_H / 2 + MB.cap / 2, w_lbl, WHITE.rgb565(), w_fill.rgb565());
         }
         if by0 < 380 && by1 > 346 {
-            M.centre(sf, C, 370, "Start nav in Vela", 300, TXT_MUTED.rgb565(), BG_IDLE.rgb565());
+            let (msg, col) = match note {
+                IdleNote::None => ("Start nav in Vela", TXT_MUTED),
+                IdleNote::StartingHome => ("Starting Home…", ETA_MINT),
+                IdleNote::StartingWork => ("Starting Work…", ETA_MINT),
+                IdleNote::OpenPhone => ("Open Vela on phone", PIN_AMBER),
+                IdleNote::NotSet => ("Set in phone app", PIN_AMBER),
+                IdleNote::Failed => ("Could not start", DEST_RED),
+                IdleNote::OnPhone => ("Tap alert on phone", ROUTE_CORE),
+            };
+            M.centre(sf, C, 370, msg, 300, col.rgb565(), BG_IDLE.rgb565());
         }
     } else {
         let cw = 350;
@@ -740,9 +779,9 @@ pub fn draw_idle_band(sf: &mut impl AlphaSurface, live: bool, by0: i32, by1: i32
 /// Draws the full idle screen across a framebuffer surface.
 #[cfg(test)]
 #[allow(dead_code)]
-pub fn draw_idle(sf: &mut impl AlphaSurface, live: bool) {
+pub fn draw_idle(sf: &mut impl AlphaSurface, m: &Model, live: bool, note: IdleNote) {
     sf.rect(0, 0, SIZE, SIZE, BG_IDLE.rgb565());
-    draw_idle_band(sf, live, 0, SIZE);
+    draw_idle_band(sf, m, live, note, 0, SIZE);
 }
 
 /// Draws the arrived screen with seamless red teardrop pin inside band `[by0, by1)`.
@@ -1089,20 +1128,20 @@ pub fn draw_nav_band(sf: &mut impl AlphaSurface, m: &Model, by0: i32, by1: i32) 
 }
 
 /// Renders one horizontal band `[by0, by1)` of the active screen into a `Strip`.
-pub fn draw_band(sf: &mut impl AlphaSurface, m: &Model, live: bool, by0: i32, by1: i32) {
+pub fn draw_band(sf: &mut impl AlphaSurface, m: &Model, live: bool, note: IdleNote, by0: i32, by1: i32) {
     if live && m.has_state && m.state.active() {
         draw_nav_band(sf, m, by0, by1);
     } else {
-        draw_idle_band(sf, live, by0, by1);
+        draw_idle_band(sf, m, live, note, by0, by1);
     }
 }
 
 /// Top-level full-frame draw entry used by host tests and preview renders.
 #[cfg(test)]
 #[allow(dead_code)]
-pub fn draw(sf: &mut impl AlphaSurface, m: &Model, live: bool) {
+pub fn draw(sf: &mut impl AlphaSurface, m: &Model, live: bool, note: IdleNote) {
     sf.rect(0, 0, SIZE, SIZE, bg_for(m, live).rgb565());
-    draw_band(sf, m, live, 0, SIZE);
+    draw_band(sf, m, live, note, 0, SIZE);
 }
 
 #[cfg(test)]
@@ -1176,16 +1215,16 @@ mod tests {
 
     #[test]
     fn strip_render_matches_full_frame() {
-        for (name, m, live) in [
-            ("nav_heading", sample_nav_model(true, 6, 152, 50, false, 3, 120), true),
-            ("nav_north", sample_nav_model(false, 3, 85, 40, false, 0, 0), true),
-            ("nav_offroute", sample_nav_model(true, 12, 0, 50, false, 0, 0), true),
-            ("nav_arrived", sample_nav_model(true, 13, 0, 0, true, 0, 0), true),
-            ("idle_ready", Model::new(), true),
-            ("idle_waiting", Model::new(), false),
+        for (name, m, live, note) in [
+            ("nav_heading", sample_nav_model(true, 6, 152, 50, false, 3, 120), true, IdleNote::None),
+            ("nav_north", sample_nav_model(false, 3, 85, 40, false, 0, 0), true, IdleNote::None),
+            ("nav_offroute", sample_nav_model(true, 12, 0, 50, false, 0, 0), true, IdleNote::None),
+            ("nav_arrived", sample_nav_model(true, 13, 0, 0, true, 0, 0), true, IdleNote::None),
+            ("idle_ready", Model::new(), true, IdleNote::StartingHome),
+            ("idle_waiting", Model::new(), false, IdleNote::None),
         ] {
             let mut full = std::vec![0u16; (SIZE * SIZE) as usize];
-            draw(&mut Fb::new(&mut full), &m, live);
+            draw(&mut Fb::new(&mut full), &m, live, note);
 
             let mut banded = std::vec![0u16; (SIZE * SIZE) as usize];
             let mut strip_px = std::vec![0u16; (SIZE as usize) * STRIP_H];
@@ -1195,7 +1234,7 @@ mod tests {
                 let h = (SIZE - y0).min(STRIP_H as i32);
                 {
                     let mut st = Strip::new(y0, h, &mut strip_px, bg);
-                    draw_band(&mut st, &m, live, y0, y0 + h);
+                    draw_band(&mut st, &m, live, note, y0, y0 + h);
                 }
                 let dst = (y0 * SIZE) as usize;
                 let len = (h * SIZE) as usize;
@@ -1211,19 +1250,19 @@ mod tests {
     #[ignore]
     fn write_preview_ppms() {
         let dir = std::env::var("PULSEMAP_PREVIEW_DIR").unwrap_or_else(|_| "/tmp".into());
-        let cases: [(&str, Model, bool); 6] = [
-            ("v2_heading", sample_nav_model(true, 6, 152, 50, false, 3, 120), true),
-            ("v2_north", sample_nav_model(false, 3, 85, 40, false, 0, 0), true),
-            ("v2_offroute", sample_nav_model(true, 12, 0, 50, false, 0, 0), true),
-            ("v2_arrived", sample_nav_model(true, 13, 0, 0, true, 0, 0), true),
-            ("v2_ready", Model::new(), true),
-            ("v2_waiting", Model::new(), false),
+        let cases: [(&str, Model, bool, IdleNote); 6] = [
+            ("v2_heading", sample_nav_model(true, 6, 152, 50, false, 3, 120), true, IdleNote::None),
+            ("v2_north", sample_nav_model(false, 3, 85, 40, false, 0, 0), true, IdleNote::None),
+            ("v2_offroute", sample_nav_model(true, 12, 0, 50, false, 0, 0), true, IdleNote::None),
+            ("v2_arrived", sample_nav_model(true, 13, 0, 0, true, 0, 0), true, IdleNote::None),
+            ("v2_ready", Model::new(), true, IdleNote::StartingHome),
+            ("v2_waiting", Model::new(), false, IdleNote::None),
         ];
-        for (name, m, live) in cases {
+        for (name, m, live, note) in cases {
             let mut px = std::vec![0u16; (SIZE * SIZE) as usize];
             {
                 let mut fb = Fb::new(&mut px);
-                draw(&mut fb, &m, live);
+                draw(&mut fb, &m, live, note);
             }
             let path = std::format!("{dir}/{name}.ppm");
             let mut out = std::vec::Vec::with_capacity(20 + px.len() * 3);

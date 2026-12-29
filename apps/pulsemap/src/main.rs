@@ -12,8 +12,8 @@ fn main() {}
 
 #[cfg(any(target_os = "none", wp2_sim))]
 mod device {
-    use crate::map::{Effect, Model, ASK, HOME_CMD, WORK_CMD};
-    use crate::view::{self, Strip, STRIP_H};
+    use crate::map::{self, Effect, Model, ASK, HOME_CMD, P_HOME, P_WORK, START_FAILED, START_ON_PHONE, WORK_CMD};
+    use crate::view::{self, IdleNote, Strip, STRIP_H};
     use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN};
     use cmf_wp2_ui::SIZE;
 
@@ -28,10 +28,12 @@ mod device {
 
     const ASK_MS: u32 = 3000;
     const STALE_MS: u32 = 6000;
+    const START_TIMEOUT_MS: u32 = 12_000;
+    const NOTE_MS: u32 = 4000;
     /// Minimum interval between full frame redraws so rapid crown spins coalesce into crisp frames.
     const GAP_MS: u32 = 50;
 
-    fn redraw(api: &Api, m: &Model, live: bool, strip_px: &mut [u16]) {
+    fn redraw(api: &Api, m: &Model, live: bool, note: IdleNote, strip_px: &mut [u16]) {
         let bg = view::bg_for(m, live);
         let mut y0 = 0i32;
         while y0 < SIZE {
@@ -39,7 +41,7 @@ mod device {
             let len = (h * SIZE) as usize;
             {
                 let mut strip = Strip::new(y0, h, strip_px, bg);
-                view::draw_band(&mut strip, m, live, y0, y0 + h);
+                view::draw_band(&mut strip, m, live, note, y0, y0 + h);
             }
             let _ = api.pixels(&strip_px[..len], 0, y0 as i16, SIZE as u16, h as u16);
             y0 += h;
@@ -60,8 +62,11 @@ mod device {
         let mut want = true;
         let mut screen_on = false;
         let mut dirty = false;
+        let mut pending: Option<(bool, u32)> = None;
+        let mut note = IdleNote::None;
+        let mut note_at: Option<u32> = None;
 
-        redraw(api, m, false, strip_px);
+        redraw(api, m, false, note, strip_px);
         let mut last_draw = api.now();
 
         loop {
@@ -74,8 +79,25 @@ mod device {
                         asked = None;
                         tries = 0;
                         want = true;
+                        pending = None;
+                        note = IdleNote::None;
+                        note_at = None;
                         dirty = true;
                     }
+                }
+            }
+            if let Some((_, t0)) = pending {
+                if now.wrapping_sub(t0) >= START_TIMEOUT_MS {
+                    pending = None;
+                    note = IdleNote::OpenPhone;
+                    note_at = Some(now);
+                    dirty = true;
+                }
+            } else if let Some(t0) = note_at {
+                if now.wrapping_sub(t0) >= NOTE_MS {
+                    note = IdleNote::None;
+                    note_at = None;
+                    dirty = true;
                 }
             }
             let on = live && m.has_state && m.state.active();
@@ -111,9 +133,34 @@ mod device {
                         if live && m.has_state && m.state.active() {
                             m.heading_up = !m.heading_up;
                             dirty = true;
-                        } else if live {
+                        } else if live && pending.is_none() {
                             if let Some(is_home) = view::idle_button_at(e.x as i32, e.y as i32) {
-                                let _ = api.send(if is_home { &HOME_CMD } else { &WORK_CMD });
+                                let bit = if is_home { P_HOME } else { P_WORK };
+                                if m.has_places && m.places & bit == 0 {
+                                    note = IdleNote::NotSet;
+                                    note_at = Some(api.now());
+                                } else {
+                                    let action = map::action_cmd(is_home);
+                                    let ok = if m.has_places {
+                                        api.send(&action) >= 0
+                                    } else {
+                                        let r1 = api.send(if is_home { &HOME_CMD } else { &WORK_CMD });
+                                        if r1 >= 0 {
+                                            let _ = api.send(&action);
+                                        }
+                                        r1 >= 0
+                                    };
+                                    if ok {
+                                        let t = api.now();
+                                        pending = Some((is_home, t));
+                                        note = if is_home { IdleNote::StartingHome } else { IdleNote::StartingWork };
+                                        note_at = None;
+                                    } else {
+                                        note = IdleNote::OpenPhone;
+                                        note_at = Some(api.now());
+                                    }
+                                }
+                                dirty = true;
                             }
                         }
                     }
@@ -127,6 +174,9 @@ mod device {
                         asked = None;
                         tries = 0;
                         want = true;
+                        pending = None;
+                        note = IdleNote::None;
+                        note_at = None;
                         dirty = true;
                     }
                     _ => {}
@@ -150,15 +200,31 @@ mod device {
                         asked = None;
                     }
                 }
-                heard = Some(api.now());
+                let t = api.now();
+                heard = Some(t);
                 tries = 0;
                 live = true;
                 want = !m.synced;
+                if m.has_state && m.state.active() && (pending.is_some() || note != IdleNote::None) {
+                    pending = None;
+                    note = IdleNote::None;
+                    note_at = None;
+                } else if m.has_places && pending.is_some() {
+                    if m.place_status == START_FAILED {
+                        pending = None;
+                        note = IdleNote::Failed;
+                        note_at = Some(t);
+                    } else if m.place_status == START_ON_PHONE {
+                        pending = None;
+                        note = IdleNote::OnPhone;
+                        note_at = Some(t);
+                    }
+                }
             }
 
             let now = api.now();
             if dirty && now.wrapping_sub(last_draw) >= GAP_MS {
-                redraw(api, m, live, strip_px);
+                redraw(api, m, live, note, strip_px);
                 last_draw = api.now();
                 dirty = false;
             }

@@ -11,4 +11,4 @@ A Google Maps Night Mode–inspired live street-map navigation view for CMF Watc
 
 - The patched firmware and App Loader from [FMC Firmware](/firmware) (note: Watch 3 Pro builds are currently emulator-only).
 - **Vela for Android** — specifically [Abdalrahman's V-Maps Android build](https://github.com/abdalrahmanmamdouh2004-svg/V-Maps/releases/tag/V-Maps) (uses `N`/`G`/`O` nearby streets and `n1H`/`n1W` Home/Work shortcuts), on the phone paired with the watch in Nothing X. In Vela: **Settings > Nav device > CMF watch test**, pick the watch, and turn on **Show navigation on the watch**.
-- *Note:* `arunk140`'s Vela `watch-v1.4.0` build uses a different nearby-streets/shortcut format (`G`/`H`/`J` and `n1A`) and is not currently supported for street context or shortcuts.
+- *Note:* Home/Work shortcuts also support `n1A` and `P` status packets (used by `arunk140`'s Vela `watch-v1.4.0` and FMC Companion iOS); `arunk140`'s nearby-streets format (`G`/`H`/`J`) is not currently drawn.

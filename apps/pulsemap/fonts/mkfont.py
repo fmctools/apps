@@ -18,7 +18,7 @@ ASCII = "".join(chr(c) for c in range(32, 127))
 FONTS = [
     ("L", "LiberationSans-Bold.ttf", 46, "0123456789. minhoOfrtueAvdPlsMap"),
     ("MB", "LiberationSans-Bold.ttf", 28, "0123456789. kmftihHWomearnglVTD·"),
-    ("M", "LiberationSans-Regular.ttf", 24, ASCII + "…·°"),
+    ("M", "LiberationSans-Regular.ttf", 23, ASCII + "…·°"),
     ("S", "LiberationSans-Bold.ttf", 21, "0123456789 m"),
 ]
 

@@ -20,6 +20,15 @@ pub const F_SNAPSHOT: u8 = 1 << 6;
 pub const ASK: [u8; 3] = *b"n1Q";
 pub const HOME_CMD: [u8; 3] = *b"n1H";
 pub const WORK_CMD: [u8; 3] = *b"n1W";
+pub const P_HOME: u8 = 1;
+pub const P_WORK: u8 = 2;
+pub const START_FAILED: u8 = 2;
+pub const START_ON_PHONE: u8 = 3;
+
+/// Alternate Home/Work command used by `esp32-vela` and FMC Companion (`n1A` + 1 or 2).
+pub fn action_cmd(is_home: bool) -> [u8; 4] {
+    [b'n', b'1', b'A', if is_home { P_HOME } else { P_WORK }]
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Effect {
@@ -113,6 +122,9 @@ pub struct Model {
 
     pub zoom: u8, // 0..=5 (metres per pixel)
     pub heading_up: bool,
+    pub has_places: bool,
+    pub places: u8,
+    pub place_status: u8,
 }
 
 fn u16le(b: &[u8], i: usize) -> u16 {
@@ -177,6 +189,9 @@ impl Model {
             roads_build_cur_len: 0,
             zoom: 2,
             heading_up: true,
+            has_places: false,
+            places: 0,
+            place_status: 0,
         }
     }
 
@@ -186,6 +201,9 @@ impl Model {
         self.has_state = false;
         self.route_building = false;
         self.roads_building = false;
+        self.has_places = false;
+        self.places = 0;
+        self.place_status = 0;
     }
 
     pub fn road_str(&self) -> &str {
@@ -437,6 +455,16 @@ impl Model {
                     Effect::Resync
                 }
             }
+            // Shortcut availability/status (esp32-vela / FMC Companion P): flags u8, status u8
+            b'P' if body.len() >= 2 => {
+                let flags = body[0] & (P_HOME | P_WORK);
+                let status = body[1];
+                let changed = !self.has_places || self.places != flags || self.place_status != status;
+                self.has_places = true;
+                self.places = flags;
+                self.place_status = status;
+                if resync { Effect::Resync } else if changed { Effect::Changed } else { Effect::Ignored }
+            }
             _ => {
                 if resync { Effect::Resync } else { Effect::Ignored }
             }
@@ -558,5 +586,25 @@ mod tests {
         // Disconnect clears has_state and synced
         m.on_disconnect();
         assert!(!m.has_state && !m.synced);
+    }
+
+    #[test]
+    fn places_packet_and_action_cmd_work() {
+        assert_eq!(action_cmd(true), *b"n1A\x01");
+        assert_eq!(action_cmd(false), *b"n1A\x02");
+
+        let mut m = Model::new();
+        assert!(!m.has_places);
+        assert_eq!(m.apply(&pkt(b'P', 0, &[P_HOME | P_WORK, 0])), Effect::Changed);
+        assert!(m.has_places);
+        assert_eq!(m.places, P_HOME | P_WORK);
+        assert_eq!(m.place_status, 0);
+        // Identical P frame does not force a redraw
+        assert_eq!(m.apply(&pkt(b'P', 1, &[P_HOME | P_WORK, 0])), Effect::Ignored);
+        assert_eq!(m.apply(&pkt(b'P', 2, &[P_HOME, START_FAILED])), Effect::Changed);
+        assert_eq!(m.places, P_HOME);
+        assert_eq!(m.place_status, START_FAILED);
+        m.on_disconnect();
+        assert!(!m.has_places && m.places == 0 && m.place_status == 0);
     }
 }
