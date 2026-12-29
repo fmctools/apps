@@ -51,6 +51,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "alien-face"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+]
+
+[[package]]
 name = "authenticator"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Alien Face"
+summary = "Watch face: a random Ben 10 alien inside the green Omnitrix hourglass on every wake, with time and date"
+version = "0.1.0"
+author = "Francisco Ramirez"
+screenshots = ["shots/ripjaws.png", "shots/heatblast.png", "shots/wildmutt.png", "shots/upgrade.png"]
+custom_ui = "face"
