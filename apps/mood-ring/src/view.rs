@@ -36,7 +36,7 @@ pub fn ring(state: State, last: Option<(u8, u32)>) -> (u32, bool) {
     let stale = last.is_some_and(|(_, age)| age > body::STALE_MS);
     match state {
         State::NoReading => (NO_READING, true),
-        State::Moving => (last.map_or(NO_READING, |(l, _)| body::ring_rgb(round(l))), true),
+        State::Moving | State::Settling => (last.map_or(NO_READING, |(l, _)| body::ring_rgb(round(l))), true),
         State::Learning(l) | State::Level(l) => (body::ring_rgb(round(l)), stale),
     }
 }
@@ -52,7 +52,8 @@ pub fn word(state: State, last: Option<(u8, u32)>) -> &'static str {
         State::NoReading => "No reading",
         State::Moving if last.is_some() => "Moving",
         State::Moving => "Hold still",
-        State::Learning(_) => "Learning you",
+        State::Settling => "Reading",
+        State::Learning(l) => body::learning_word(l),
         State::Level(l) => body::level_word(l),
     }
 }
@@ -271,10 +272,12 @@ mod tests {
         assert_eq!(ring(State::Moving, Some((100, 0))), (body::ring_rgb(100), true), "moving keeps the last color");
         assert_eq!(ring(State::Moving, None), (NO_READING, true));
         assert_eq!(word(State::Moving, None), "Hold still");
+        assert_eq!(word(State::Settling, None), "Reading");
+        assert_eq!(word(State::Learning(50), None), "Lifted, learning");
         assert_eq!(word(State::Level(80), Some((80, 0))), "Wound up");
         // never a mood's name: the tap says which mood
         for l in 0..=100 {
-            assert!(MOODS.iter().all(|m| m.0 != body::level_word(l)));
+            assert!(MOODS.iter().all(|m| m.0 != body::level_word(l) && !body::learning_word(l).contains(m.0)));
         }
     }
 }

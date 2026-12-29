@@ -28,8 +28,10 @@ const FX: u32 = 16;
 pub enum State {
     /// Off the wrist, or no reading yet.
     NoReading,
-    /// Not long enough still yet, or still moving.
+    /// The wrist moved within [`SETTLE_MS`]: a walk, stairs.
     Moving,
+    /// The sensors just started and the wrist has not moved: waiting out [`SETTLE_MS`] before trusting a reading.
+    Settling,
     /// A level from still readings, while the resting rate is still being learned.
     Learning(u8),
     /// A level from still readings.
@@ -48,12 +50,16 @@ pub struct Body {
     /// Wrist movement: average change between samples in mg, << 3.
     activity: u32,
     last: Option<[i16; 3]>,
-    /// `now` when the wrist last moved; `None` = still since the first sample.
+    /// `now` when the wrist last moved, or when the first sample came; `None` = no sample yet.
     moved_at: Option<u32>,
+    /// Whether it moved since the accelerometer started (else `moved_at` is only the start).
+    moved: bool,
     /// Whether any motion sample came: without an accelerometer every reading counts.
     motion_seen: bool,
     /// Last level read while still, and when.
     level: Option<(u8, u32)>,
+    /// The heart sensor runs and has not answered yet: the first reading takes a few seconds.
+    waiting: bool,
 }
 
 impl Body {
@@ -71,9 +77,11 @@ impl Body {
             self.activity = self.activity - self.activity / 8 + jerk.min(4000);
             if self.activity / 8 > MOVING_MG {
                 self.moved_at = Some(now);
+                self.moved = true;
             }
         } else {
             self.moved_at = Some(now); // no history yet: wait the settle time
+            self.moved = false;
         }
         self.last = Some(a);
     }
@@ -95,9 +103,17 @@ impl Body {
         }
     }
 
+    /// The heart sensor was turned on: until a reading or a bare wrist comes, the state is [`State::Settling`].
+    pub fn heart_on(&mut self) {
+        self.waiting = true;
+    }
+
     /// One `HEART` event: `bpm` 0 = no reading, `worn` = on the wrist. Returns whether the resting rate moved.
     pub fn heart(&mut self, bpm: i16, worn: bool, now: u32) -> bool {
         self.worn = worn;
+        if !worn || bpm > 0 {
+            self.waiting = false;
+        }
         let bpm = u32::from(bpm.max(0) as u16);
         if !worn || bpm == 0 {
             self.hr = 0;
@@ -126,10 +142,18 @@ impl Body {
     /// The sensor went off or the wrist is bare: no current reading.
     pub fn heart_off(&mut self) {
         self.hr = 0;
+        self.waiting = false;
     }
 
     pub fn learned(&self) -> bool {
         self.resting != 0 && self.learned_s >= LEARN_S
+    }
+
+    /// A level saved before a restart, read `age_ms` before `now`; a reading taken since wins.
+    pub fn restore_level(&mut self, level: u8, age_ms: u32, now: u32) {
+        if self.level.is_none() && age_ms < STALE_MS * 3 {
+            self.level = Some((level.min(100), now.wrapping_sub(age_ms)));
+        }
     }
 
     /// The last still level and its age in ms, if any.
@@ -140,13 +164,13 @@ impl Body {
     /// What to show now.
     pub fn state(&self, now: u32) -> State {
         if self.hr != 0 && !self.still(now) {
-            return State::Moving;
+            return if self.moved { State::Moving } else { State::Settling };
         }
         match self.level {
             Some((l, at)) if self.hr != 0 || now.wrapping_sub(at) < STALE_MS * 3 => {
                 if self.learned() { State::Level(l) } else { State::Learning(l) }
             }
-            _ if self.hr != 0 => State::Moving,
+            _ if self.hr != 0 || self.waiting => State::Settling,
             _ => State::NoReading,
         }
     }
@@ -170,6 +194,16 @@ pub fn ring_rgb(level: u8) -> u32 {
     let t = (l - l0) * 256 / (l1 - l0);
     let ch = |k: usize| (a[k] * (256 - t) + b[k] * t) / 256;
     ch(0) << 16 | ch(1) << 8 | ch(2)
+}
+
+/// The same while the resting rate is still being learned.
+pub fn learning_word(level: u8) -> &'static str {
+    match level {
+        0..=19 => "Settled, learning",
+        20..=44 => "Steady, learning",
+        45..=69 => "Lifted, learning",
+        _ => "Wound up, learning",
+    }
 }
 
 /// One word for a level. None of them is a mood name: the ring says how strong, the wearer says which.
@@ -218,6 +252,7 @@ mod tests {
         still(&mut b, &mut t, 600, 62);
         assert_eq!(b.resting >> FX, 62);
         assert!(matches!(b.state(t), State::Learning(0..=5)));
+        assert_eq!(learning_word(3), "Settled, learning");
         still(&mut b, &mut t, LEARN_S, 62);
         assert_eq!(b.state(t), State::Level(0));
     }
@@ -245,6 +280,10 @@ mod tests {
         // just stopped: the heart is still high, the wrist only just still
         still(&mut b, &mut t, 60, 100);
         assert_eq!(b.state(t), State::Moving);
+        // the sensors stop and start again: a fresh history, still wrist, waiting out the settle time
+        b.motion_off();
+        still(&mut b, &mut t, 30, 63);
+        assert_eq!(b.state(t), State::Settling);
         still(&mut b, &mut t, 300, 63);
         assert!(matches!(b.state(t), State::Level(0..=19)), "{:?}", b.state(t));
     }
@@ -254,10 +293,17 @@ mod tests {
         let mut b = Body::new(60 << FX, LEARN_S);
         let mut t = 0;
         assert_eq!(b.state(t), State::NoReading);
+        b.heart_on();
+        assert_eq!(b.state(t), State::Settling, "the first reading takes a few seconds");
+        b.heart(0, true, t);
+        assert_eq!(b.state(t), State::Settling, "on the wrist, no reading yet");
         still(&mut b, &mut t, 120, 0);
-        assert_eq!(b.state(t), State::NoReading);
+        assert_eq!(b.state(t), State::Settling);
         b.heart(70, false, t);
-        assert_eq!(b.state(t), State::NoReading);
+        assert_eq!(b.state(t), State::NoReading, "off the wrist");
+        b.heart_off();
+        b.heart(0, true, t);
+        assert_eq!(b.state(t), State::NoReading, "the sensor is off");
     }
 
     #[test]
@@ -271,6 +317,16 @@ mod tests {
         assert_eq!(b.state(t + 10 * 60 * S), State::Level(l));
         assert_eq!(b.last_level(t + STALE_MS + S).map(|x| x.1 > STALE_MS), Some(true));
         assert_eq!(b.state(t + STALE_MS * 3 + S), State::NoReading);
+    }
+
+    #[test]
+    fn a_saved_level_survives_a_restart_until_stale() {
+        let mut b = Body::new(60 << FX, LEARN_S);
+        b.restore_level(40, 5 * 60 * S, 100 * 60 * S);
+        assert_eq!(b.state(100 * 60 * S), State::Level(40));
+        let mut b = Body::new(60 << FX, LEARN_S);
+        b.restore_level(40, STALE_MS * 3, 100 * 60 * S);
+        assert_eq!(b.state(100 * 60 * S), State::NoReading);
     }
 
     #[test]

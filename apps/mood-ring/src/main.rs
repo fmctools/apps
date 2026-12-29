@@ -49,16 +49,29 @@ mod device {
         }
 
         fn save(&mut self) {
+            let now = self.api.now();
             self.saved.resting = self.body.resting;
             self.saved.learned_s = self.body.learned_s;
+            if let Some((l, age)) = self.body.last_level(now) {
+                self.saved.level = Some(l);
+                self.saved.level_at = self.minutes().saturating_sub(age / 60_000);
+            }
             self.api.save(&self.saved.to_bytes());
             self.stored = (self.body.resting >> 16, self.body.learned_s);
-            self.saved_at = self.api.now();
+            self.saved_at = now;
         }
 
-        /// Saves the resting rate when it moved and the last save is old enough.
-        fn save_resting(&mut self, force: bool) {
-            let moved = self.stored.0 != self.body.resting >> 16 || self.body.learned_s >= self.stored.1 + 60;
+        /// Saves the reading when it changed: the resting rate, a minute more of learning, or a level 5 or more away
+        /// from the saved one. `force`: now (a spell ended, the app was covered); else not within [`SAVE_EVERY_MS`].
+        fn save_reading(&mut self, force: bool) {
+            let level = self.body.last_level(self.api.now()).map(|l| l.0);
+            let level_moved = match (level, self.saved.level) {
+                (Some(a), Some(b)) => a.abs_diff(b) >= 5,
+                (a, _) => a.is_some(),
+            };
+            let moved = level_moved
+                || self.stored.0 != self.body.resting >> 16
+                || self.body.learned_s >= self.stored.1 + 60;
             if moved && (force || self.api.now().wrapping_sub(self.saved_at) >= SAVE_EVERY_MS) {
                 self.save();
             }
@@ -77,9 +90,11 @@ mod device {
             if want.1 != self.hr {
                 self.hr = want.1;
                 api.heart_rate(want.1);
-                if !want.1 {
+                if want.1 {
+                    self.body.heart_on();
+                } else {
                     self.body.heart_off();
-                    self.save_resting(true);
+                    self.save_reading(true);
                 }
             }
         }
@@ -145,6 +160,12 @@ mod device {
             hr: false,
             last_motion: None,
         };
+        if let Some(l) = app.saved.level {
+            // a level from before a restart, if the clock agrees it is recent
+            if let Some(age) = app.minutes().checked_sub(app.saved.level_at) {
+                app.body.restore_level(l, age.saturating_mul(60_000), api.now());
+            }
+        }
         let Ok(mut face) = Face::new(&mut b, |b| b.submit(&lv)) else { return 2 };
         if draw_clock(api, &mut b, &face, false).and_then(|_| draw_body(&app, &mut b, &mut face)).is_err() {
             return 3;
@@ -156,6 +177,7 @@ mod device {
         let mut ambient = false;
         let mut paused = false;
         let mut cycle = model::spell_now(api.now());
+        let mut minute = api.time().map(|t| t.minute);
         loop {
             let now = api.now();
             app.sensors(if paused { (false, false) } else { model::sensors(now, cycle) });
@@ -165,6 +187,7 @@ mod device {
             let Some(e) = e else {
                 // a new minute or a sensor change: the clock, and the ring as the reading ages
                 if !paused && picker.is_none() {
+                    minute = api.time().map(|t| t.minute);
                     let _ = draw_clock(api, &mut b, &face, ambient);
                     if !ambient {
                         let _ = draw_body(&app, &mut b, &mut face);
@@ -179,7 +202,7 @@ mod device {
             match e.kind {
                 HEART => {
                     app.body.heart(e.delta, e.x == 1, now);
-                    app.save_resting(false);
+                    app.save_reading(false);
                 }
                 MOTION => app.motion(),
                 BUTTON => {
@@ -191,12 +214,18 @@ mod device {
                         continue;
                     }
                     app.sensors((false, false));
-                    app.save_resting(true);
+                    app.save_reading(true);
                     return 0;
                 }
                 PAUSE => {
                     paused = true;
                     app.sensors((false, false));
+                    app.save_reading(true);
+                    // back to the face when it shows again, not to a half-made pick
+                    if let Some(p) = picker.take() {
+                        let _ = p.close(&mut b).and_then(|_| face.show(&mut b, true));
+                        submit(&lv, &mut b);
+                    }
                     continue;
                 }
                 RESUME => {
@@ -247,7 +276,10 @@ mod device {
                 }
             }
             if !paused && picker.is_none() {
-                if matches!(e.kind, RESUME | AOD) || e.kind == cmf_wp2_app::LV {
+                // HEART comes every second while the sensor runs, so the minute's timeout may never run out
+                let m = api.time().map(|t| t.minute);
+                if m != minute || matches!(e.kind, RESUME | AOD) || e.kind == cmf_wp2_app::LV {
+                    minute = m;
                     let _ = draw_clock(api, &mut b, &face, ambient);
                 }
                 if !ambient {

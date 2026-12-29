@@ -13,11 +13,12 @@ has been still for a minute and a half.
 Refreshed or Wellness. Your pick shows under the time, with its color, for four hours. Then the face asks again.
 
 The heart sensor runs in short spells: two minutes in every ten, and as soon as you tap. That keeps the battery
-cost low. The first half hour of still readings is marked "Learning you" while the resting rate settles. With the
-always-on display on, only the time stays on, in grey.
+cost low. When a spell starts the line says "Reading" while it waits for your wrist to be still. The watch needs
+half an hour of still readings to know your resting rate, a few hours of wearing it; until then the word ends in
+"learning". With the always-on display on, only the time stays on, in grey.
 
-Your heart rate never leaves the watch and is never logged. The app keeps only your resting rate and your last mood,
-in its own storage on the watch.
+Your heart rate never leaves the watch and is never logged. The app keeps only your resting rate, your last level
+(how far above it you were, not a heart rate) and your last mood, in its own storage on the watch.
 
 ## Set it as the watch face
 

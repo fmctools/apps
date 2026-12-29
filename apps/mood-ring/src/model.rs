@@ -31,10 +31,14 @@ pub struct Saved {
     pub mood: Option<u8>,
     /// Local minutes since 2000-01-01 when it was picked.
     pub mood_at: u32,
+    /// The last level read while still (0..=100), and its local minute: the face starts again often (a page on the
+    /// Watch 3 Pro restarts each time it comes back), and should not forget the last reading each time.
+    pub level: Option<u8>,
+    pub level_at: u32,
 }
 
 const MAGIC: [u8; 3] = *b"MR1";
-pub const SAVED_LEN: usize = 16;
+pub const SAVED_LEN: usize = 21;
 
 impl Saved {
     pub fn to_bytes(&self) -> [u8; SAVED_LEN] {
@@ -44,6 +48,8 @@ impl Saved {
         b[4..8].copy_from_slice(&self.resting.to_le_bytes());
         b[8..12].copy_from_slice(&self.learned_s.to_le_bytes());
         b[12..16].copy_from_slice(&self.mood_at.to_le_bytes());
+        b[16] = self.level.unwrap_or(0xFF);
+        b[17..21].copy_from_slice(&self.level_at.to_le_bytes());
         b
     }
 
@@ -58,6 +64,8 @@ impl Saved {
             resting: u(4),
             learned_s: u(8),
             mood_at: u(12),
+            level: (b[16] <= 100).then_some(b[16]),
+            level_at: u(17),
         }
     }
 
@@ -149,7 +157,7 @@ mod tests {
 
     #[test]
     fn saved_round_trips_and_strangers_start_fresh() {
-        let s = Saved { resting: 61 << 16, learned_s: 4000, mood: Some(5), mood_at: 13_700_000 };
+        let s = Saved { resting: 61 << 16, learned_s: 4000, mood: Some(5), mood_at: 13_700_000, level: Some(37), level_at: 13_700_010 };
         assert_eq!(Saved::from_bytes(&s.to_bytes()), s);
         assert_eq!(Saved::from_bytes(b"H1abc"), Saved::default());
         let mut b = s.to_bytes();
