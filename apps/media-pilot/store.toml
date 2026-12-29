@@ -1,0 +1,5 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Media Pilot"
+summary = "Phone media remote: play/pause, previous, next, progress ring, and a widget card with the track"
+version = "0.3.5"
+author = "Dominik"
