@@ -679,6 +679,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mood-ring"
+version = "0.1.0"
+dependencies = [
+ "cmf-look",
+ "cmf-wp2-app 0.1.0",
+ "wp2-core",
+]
+
+[[package]]
 name = "moody-teas"
 version = "0.1.0"
 dependencies = [
