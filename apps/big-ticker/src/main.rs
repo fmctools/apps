@@ -111,6 +111,7 @@ mod device {
         let mut app = App { api, lv, b, s, clock, m, card: None };
         app.draw();
         let mut paused = false;
+        let mut settings_pending = false;
         let mut taps = Taps::new();
         let mut msg = [0u8; cmf_wp2_app::MSG_MAX];
         loop {
@@ -124,13 +125,17 @@ mod device {
             // every turn: the inbox holds 4 messages and an answer is up to 18
             let mut settings_changed = false;
             while let Some(r) = api.recv(&mut msg) {
-                settings_changed |= r.starts_with(b"R1C");
+                if r.starts_with(b"R1C") {
+                    settings_changed = true;
+                    settings_pending = true;
+                }
                 if !paused && app.m.reply(r, api.now(), wall(api)) == Got::Changed {
                     app.draw();
                 }
             }
             if settings_changed && !paused {
                 app.m.start(api.now());
+                settings_pending = false;
             }
             let Some(e) = e else {
                 if !paused {
@@ -142,18 +147,21 @@ mod device {
             match e.kind {
                 BUTTON => {
                     taps.cancel();
-                    app.m.take_dirty();
                     app.keep();
                     return 0;
                 }
                 PAUSE => {
                     taps.cancel();
-                    app.m.take_dirty();
                     paused = true;
                 }
                 RESUME => {
                     paused = false;
-                    app.m.resume(api.now(), wall(api));
+                    if settings_pending {
+                        settings_pending = false;
+                        app.m.start(api.now());
+                    } else {
+                        app.m.resume(api.now(), wall(api));
+                    }
                     app.draw();
                 }
                 CROWN if !paused => {

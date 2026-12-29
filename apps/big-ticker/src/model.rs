@@ -295,7 +295,7 @@ pub fn price_text<const N: usize>(price: i64, out: &mut Buf<N>) {
     out.push(b'0' + (p % 10) as u8);
 }
 
-/// Formats the change line: `+$3.10 (+0.95%)`, or `No change data`.
+/// Formats the change line: `+$3.10 (+0.95%)`, `+0.95%`, or `No change data`.
 pub fn change_text(quote: &Quote, out: &mut Buf<32>) {
     if let Some(c) = quote.change {
         out.push(if c > 0 { b'+' } else if c < 0 { b'-' } else { b' ' });
@@ -305,7 +305,8 @@ pub fn change_text(quote: &Quote, out: &mut Buf<32>) {
         out.str(tmp.as_str());
     }
     if let Some(pct) = quote.pct {
-        if !out.is_empty() {
+        let parens = !out.is_empty();
+        if parens {
             out.str(" (");
         }
         out.push(if pct > 0 { b'+' } else if pct < 0 { b'-' } else { b' ' });
@@ -314,10 +315,21 @@ pub fn change_text(quote: &Quote, out: &mut Buf<32>) {
         let frac = pct.unsigned_abs() % 100;
         out.push(b'0' + (frac / 10) as u8);
         out.push(b'0' + (frac % 10) as u8);
-        out.str("%)");
+        out.str(if parens { "%)" } else { "%" });
     }
     if out.is_empty() {
         out.str("No change data");
+    }
+}
+
+/// Formats an age in minutes: `5m ago` under an hour, `2h ago` from then on.
+fn ago_text<const N: usize>(age: i32, out: &mut Buf<N>) {
+    if age < 60 {
+        out.int(age);
+        out.str("m ago");
+    } else {
+        out.int(age / 60);
+        out.str("h ago");
     }
 }
 
@@ -347,10 +359,13 @@ pub struct Model {
 
 /// Storage: magic, version, active, count, provider, period_s, symbols, quotes.
 const MAGIC: &[u8; 2] = b"BT";
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 const QUOTE_BYTES: usize = 1 + 8 + 8 + 4 + 4 + 2;
 pub const BLOB_MAX: usize = 2 + 1 + 1 + 1 + 1 + 2 + MAX_SYMS * (1 + SYM_MAX) + MAX_SYMS * QUOTE_BYTES;
 const HAS_QUOTE: u8 = 1;
+const HAS_CHANGE: u8 = 2;
+const HAS_PCT: u8 = 4;
+const HAS_EXCHANGE_MIN: u8 = 8;
 
 /// Days since 1970-01-01 of a civil date.
 pub fn days(y: i32, m: u32, d: u32) -> i32 {
@@ -570,7 +585,7 @@ impl Model {
 
     /// Re-read phone settings if they are old, otherwise refresh quotes.
     pub fn resume(&mut self, now: u32, wall: i32) {
-        if wall.saturating_sub(self.settings_at) > (SETTINGS_AGE_MS / 1000) as i32 {
+        if wall.saturating_sub(self.settings_at) >= (SETTINGS_AGE_MS / 60_000) as i32 {
             self.phase = Phase::Settings(0);
             self.settings_at = wall;
             self.call.now(now);
@@ -622,13 +637,7 @@ impl Model {
         price_text(q.price, &mut value);
         value.push(b'\n');
         let age = (wall - q.at).max(0);
-        if age < 60 {
-            value.int(age);
-            value.str("s ago");
-        } else {
-            value.int(age / 60);
-            value.str("m ago");
-        }
+        ago_text(age, &mut value);
         (title, value)
     }
 
@@ -650,10 +659,9 @@ impl Model {
                     return;
                 };
                 let age = (wall - q.at).max(0);
-                if age >= STALE_MIN * 60 {
+                if age >= STALE_MIN {
                     out.str("Stale - ");
-                    out.int(age / 60);
-                    out.str("m ago");
+                    ago_text(age, out);
                 } else if let Some(m) = q.exchange_min {
                     out.str("Quote ");
                     out.int((m / 60) as i64);
@@ -703,7 +711,11 @@ impl Model {
         for i in 0..MAX_SYMS {
             match self.quotes[i] {
                 Some(q) => {
-                    put(HAS_QUOTE);
+                    let flags = HAS_QUOTE
+                        | if q.change.is_some() { HAS_CHANGE } else { 0 }
+                        | if q.pct.is_some() { HAS_PCT } else { 0 }
+                        | if q.exchange_min.is_some() { HAS_EXCHANGE_MIN } else { 0 };
+                    put(flags);
                     for b in q.price.to_le_bytes() { put(b); }
                     for b in q.change.unwrap_or(0).to_le_bytes() { put(b); }
                     for b in q.pct.unwrap_or(0).to_le_bytes() { put(b); }
@@ -725,9 +737,10 @@ impl Model {
             return;
         }
         let ver = rd.u8();
-        if ver != Some(VERSION) && ver != Some(1) {
+        if !matches!(ver, Some(1..=VERSION)) {
             return;
         }
+        let ver = ver.unwrap_or(VERSION);
         let active = rd.u8().unwrap_or(0) as usize;
         let count = rd.u8().unwrap_or(0) as usize;
         let provider = match rd.u8().unwrap_or(0) {
@@ -763,13 +776,21 @@ impl Model {
             })() else {
                 break;
             };
-            self.quotes[i] = Some(Quote {
-                price,
-                change: (change != 0).then_some(change),
-                pct: (pct != 0).then_some(pct),
-                at: at_min,
-                exchange_min: (exch != 0).then_some(exch),
-            });
+            let (change, pct, exchange_min) = if ver >= 3 {
+                (
+                    (flags & HAS_CHANGE != 0).then_some(change),
+                    (flags & HAS_PCT != 0).then_some(pct),
+                    (flags & HAS_EXCHANGE_MIN != 0).then_some(exch),
+                )
+            } else {
+                // v1/v2 stored only the values, so zero meant None.
+                (
+                    (change != 0).then_some(change),
+                    (pct != 0).then_some(pct),
+                    (exch != 0).then_some(exch),
+                )
+            };
+            self.quotes[i] = Some(Quote { price, change, pct, at: at_min, exchange_min });
         }
         self.settings = s;
         self.phase = Phase::Quotes(0);
@@ -836,6 +857,48 @@ mod tests {
         let mut b = Buf::<32>::new();
         change_text(&q, &mut b);
         assert_eq!(b.as_str(), "+$3.10 (+0.95%)");
+        let pct_only = Quote { change: None, pct: Some(-95), ..q };
+        let mut b = Buf::<32>::new();
+        change_text(&pct_only, &mut b);
+        assert_eq!(b.as_str(), "-0.95%");
+    }
+
+    #[test]
+    fn ages_are_in_minutes() {
+        let mut m = Model::new();
+        m.quotes[0] = Some(Quote {
+            price: 34_567,
+            change: Some(310),
+            pct: Some(95),
+            at: 1_000,
+            exchange_min: Some(600),
+        });
+        let (_, value) = m.widget(1_005);
+        assert!(value.as_str().ends_with("\n5m ago"), "{:?}", value.as_str());
+        let (_, value) = m.widget(1_000 + 125);
+        assert!(value.as_str().ends_with("\n2h ago"), "{:?}", value.as_str());
+        let mut line = Buf::<64>::new();
+        m.status = Status::Ok;
+        m.status_line(1_014, &mut line);
+        assert_eq!(line.as_str(), "Quote 10:00 exch");
+        line.clear();
+        m.status_line(1_015, &mut line);
+        assert_eq!(line.as_str(), "Stale - 15m ago");
+        line.clear();
+        m.status_line(1_120, &mut line);
+        assert_eq!(line.as_str(), "Stale - 2h ago");
+    }
+
+    #[test]
+    fn resume_reloads_settings_after_a_minute() {
+        let mut m = Model::new();
+        m.phase = Phase::Quotes(2);
+        m.settings_at = 100;
+        m.resume(0, 100);
+        assert!(matches!(m.phase, Phase::Quotes(0)));
+        m.phase = Phase::Quotes(2);
+        m.resume(0, 101);
+        assert!(matches!(m.phase, Phase::Settings(0)));
     }
 
     #[test]
@@ -861,6 +924,13 @@ mod tests {
         m2.load(&blob[..n]);
         assert_eq!(m2.settings.provider, Provider::Tasty);
         assert_eq!(m2.quotes[1], m.quotes[1]);
+        // A real zero change/pct and exchange midnight survive the cache.
+        let q = Quote { price: 100, change: Some(0), pct: Some(0), at: 5, exchange_min: Some(0) };
+        m.quotes[0] = Some(q);
+        let n = m.save(&mut blob);
+        let mut m3 = Model::new();
+        m3.load(&blob[..n]);
+        assert_eq!(m3.quotes[0], Some(q));
     }
 
     #[test]
