@@ -11,9 +11,9 @@ Turn your **CMF Watch 3 Pro** into a wireless gyroscope air mouse for your Windo
 ## Requirements
 
 - The [patched firmware](/firmware) and the [App Loader](/firmware) on a **CMF Watch 3 Pro** (requires a gyroscope).
-- **Windows PC receiver (`airmouse_pc.py`):** Download and setup instructions are in the standalone receiver repository:
-  - Repository: <https://github.com/yassinh/oxygenmove-pc> *(update URL if hosted under a different repo)*
+- **Windows PC receiver (`oxygenmove_pc.py`):** Download and setup instructions are in the standalone receiver repository:
+  - Repository: <https://github.com/icantbelieveitsazulene/oxygenmove-pc>
   - Quick setup on Windows:
-    1. Install [uv](https://docs.astral.sh/uv/) and clone the receiver repository alongside `cmf-watch-sdk` (or install `bleak` and `pycryptodome`).
-    2. Run `uv run python airmouse_pc.py` and select your watch from the BLE scan list.
+    1. Install [uv](https://docs.astral.sh/uv/) and clone the receiver repository.
+    2. Run `uv run python oxygenmove_pc.py` and select your watch from the BLE scan list.
     3. Open **oxygenmove** on your watch.
