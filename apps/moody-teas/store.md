@@ -35,8 +35,8 @@ you leave keeps its time and is still right when you come back.
 
 ## Market today
 
-The third page asks "At a market today?" and answers Yes or No. On a market day it names the market and its hours.
-On other days it names the next market and its date.
+The third page asks "At a market today?" and answers Yes or No. On a market day it names the market and its hours, in the
+watch's 12 or 24 hour time. On other days it names the next market and its date.
 
 The phone gives the watch the market days for the week ahead whenever it updates your card, and the watch answers
 from those with its own clock. If the phone has not updated it for more than a week, the page asks you to open Moody
@@ -47,9 +47,9 @@ Teas on your phone.
 On firmware with widget cards and app pages, a long press on Moody Teas in the app list offers "Add widget" and
 "Add page".
 
-The widget is your member card left of the watch face. On a Watch 3 Pro whose firmware has the full-size app widget
-(stub 24) it is the whole round card: sage or gold, your name, your tier, the code to scan, your leaves and how many
-are left to a free drink. The watch draws it from the card it saved, so the code is there without opening the app.
+The widget is your member card left of the watch face. On firmware that draws the card record (stub 24) it shows
+the card: sage or gold, your name, your tier, the code to scan, your leaves and how many are left to a free drink.
+The watch draws it from the card it saved, so the code is there without opening the app.
 On other firmware the widget is a row of three: your leaves, how many are left, and a drink that is ready. The phone
 keeps either one current while the watch app is closed.
 

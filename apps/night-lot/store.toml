@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Night Lot"
+summary = "Tilt your wrist to roll a steel ball through six round mazes to the lamp at the center"
+version = "0.1.0"
+author = "rolontloss"
+custom_ui = "game"
+screenshots = ["shots/maze.png", "shots/list.png", "shots/hold.png", "shots/lamp.png", "shots/paused.png"]

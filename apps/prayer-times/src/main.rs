@@ -15,8 +15,9 @@
 //! write. With no answer the times come from the stored location. The watch keeps the 0.1° latitude and longitude
 //! and the town's name (folded to what its font draws) on the watch only, and never logs them.
 //!
-//! At a prayer's minute, while the app or its page is on screen, one short buzz. A watch app can't wake itself, so
-//! there is no alert otherwise. The maths is in `astro.rs` and `hijri.rs`, the plan, storage and card in `model.rs`,
+//! At a prayer's minute the watch rings: `Api::alarm` opens the app, which shows a notification. Between prayers a chip
+//! on the watch face runs down to the next one (`Api::ongoing`). "Alerts" in the settings turns both off. On a watch
+//! or a loader without them one short buzz while the app or its page is on screen is all there is. The maths is in `astro.rs` and `hijri.rs`, the plan, storage and card in `model.rs`,
 //! the screens in `view.rs`, all host-tested.
 #![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
 
@@ -42,8 +43,9 @@ mod device {
     use crate::phone::Phone;
     use crate::text::Text;
     use crate::view::{self, Missing, Parts, SetHit, Tap, View, LEFT_PILL, MAX_SCROLL, ONE_PILL, RIGHT_PILL};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
+    use cmf_wp2_app::{Api, Ongoing, ALARM, BUTTON, CROWN, MSG_MAX, PAUSE, RESUME, TOUCH_DOWN, TOUCH_UP};
     use cmf_wp2_ui::haptic::{Motor, DONE, TICK};
+    use cmf_wp2_app::HourFormat;
     use core::ptr::addr_of_mut;
 
     cmf_wp2_app::entry!(main);
@@ -97,6 +99,12 @@ mod device {
         card: Option<(Text<24>, Text<40>)>,
         /// The next prayer's minute (from 1970, local) as last seen: when it changes because the prayer came, a buzz.
         next_abs: Option<i64>,
+        /// The next prayer's UTC minute the watch has as its alarm and chip; 0: none; -1: not known yet.
+        set: i64,
+        /// The minute of the last prayer that rang.
+        rang: i64,
+        /// The watch's 12 or 24 hour setting, read on start and `RESUME`; 24 hours when the loader can't say.
+        hours: HourFormat,
     }
 
     impl App {
@@ -109,7 +117,7 @@ mod device {
             let p = model::plan(&self.stored.settings, &loc, &c);
             let abs = p.map(|p| p.next_abs(&c));
             if let (Some(prev), Some(abs)) = (self.next_abs, abs) {
-                if live && abs != prev && prev <= c.abs() && c.abs() - prev <= 1 {
+                if abs != prev && prev <= c.abs() && c.abs() - prev <= 1 && !self.ring(false) && live {
                     motor.play(DONE);
                 }
             }
@@ -117,9 +125,43 @@ mod device {
             p
         }
 
+        /// Tells that a prayer has come, once; `told`: the watch did it already. False when nothing was shown.
+        fn ring(&mut self, told: bool) -> bool {
+            let (Some(c), Some(loc), false) = (clock(self.api), self.stored.location, self.stored.settings.quiet) else {
+                return false;
+            };
+            let Some((at, idx)) = model::came(&self.stored.settings, &loc, &c) else { return false };
+            if at == self.rang {
+                return true;
+            }
+            self.rang = at;
+            told || self.api.notify(model::NAMES[idx], "It's time to pray.") == 0
+        }
+
+        /// `ALARM`, its `x` 1 when the watch told over another app. The next one is set either way.
+        fn alarm(&mut self, x: i16) {
+            self.ring(x == 1);
+            self.set = -1;
+        }
+
+        /// The watch's alarm at the next prayer and the chip on the face that runs down to it, when they change.
+        fn hand_over(&mut self, plan: Option<&Plan>) {
+            let next = plan.zip(clock(self.api)).filter(|_| !self.stored.settings.quiet);
+            let at = next.map_or(0, |(p, c)| p.next_abs(&c) - c.offset_min as i64);
+            if self.set == at {
+                return;
+            }
+            self.set = at;
+            let to_go = to_next_minute(self.api);
+            let left = next.map_or(0, |(p, _)| (p.left as u32 - 1) * 60_000 + to_go);
+            // -95 on the Watch 3 Pro, -22 on an older loader: the times on the screen are all there is
+            self.api.alarm(left);
+            self.api.ongoing(next.map(|(p, _)| Ongoing::Countdown { total_ms: (p.gap as u32 * 60_000).max(left), left_ms: left }));
+        }
+
         /// The widget card, when its text changed.
         fn card(&mut self, plan: Option<&Plan>) {
-            let card = model::widget(plan, &self.stored, clock(self.api).is_some());
+            let card = model::widget(plan, &self.stored, clock(self.api).is_some(), self.hours);
             if self.card != Some(card) {
                 // -22 on a loader without widgets: final, no retry every turn
                 self.api.widget(card.0.as_str(), card.1.as_str());
@@ -143,7 +185,7 @@ mod device {
                     (None, ..) => view::page_empty(parts, Missing::Location(st)),
                     (_, None, _) => view::page_empty(parts, Missing::Zone),
                     (_, _, None) => view::page_empty(parts, Missing::Sun),
-                    (Some(l), Some(d), Some(p)) => view::page_screen(parts, p, &s, d, &l),
+                    (Some(l), Some(d), Some(p)) => view::page_screen(parts, p, &s, d, &l, self.hours),
                 }
             } else {
                 match self.mode {
@@ -153,7 +195,7 @@ mod device {
                         (None, ..) => view::first_run(parts, st),
                         (_, None, _) => view::no_zone(parts),
                         (Some(l), _, None) => view::polar(parts, &l),
-                        (Some(l), Some(d), Some(p)) => view::main_screen(parts, p, &s, d, &l, st),
+                        (Some(l), Some(d), Some(p)) => view::main_screen(parts, p, &s, d, &l, st, self.hours),
                     },
                 }
             }
@@ -255,7 +297,8 @@ mod device {
         let n = api.load(&mut buf).clamp(0, model::BLOB as i32) as usize;
         let stored = Stored::decode(&buf[..n]).unwrap_or(Stored::EMPTY);
         let mut app =
-            App { api, stored, mode: Mode::Main, scroll: 0, page: api.on_page(), phone: Phone::new(), card: None, next_abs: None };
+            App { api, stored, mode: Mode::Main, scroll: 0, page: api.on_page(), phone: Phone::new(), card: None, next_abs: None, set: -1, rang: 0,
+                hours: api.hour_format().unwrap_or(HourFormat::TwentyFour) };
         let mut motor = Motor::new(api);
         let mut tap = Tap::default();
         let mut msg = [0u8; MSG_MAX];
@@ -266,6 +309,7 @@ mod device {
             }
             let plan = app.plan(&mut motor, true);
             app.card(plan.as_ref());
+            app.hand_over(plan.as_ref());
             motor.update();
             app.draw(plan.as_ref());
             let mut wait = to_next_minute(api).min(app.phone.wait(api.now()));
@@ -291,20 +335,25 @@ mod device {
                     loop {
                         let plan = app.plan(&mut motor, false);
                         app.card(plan.as_ref());
+                        app.hand_over(plan.as_ref());
                         let wait = plan.map_or(PAUSED_MAX_MS, |p| (p.left.max(1) as u32 - 1) * 60_000 + to_next_minute(api));
-                        let e = api.event(wait.min(PAUSED_MAX_MS)).map(|e| e.kind);
+                        let e = api.event(wait.min(PAUSED_MAX_MS));
                         app.messages(&mut msg, &mut motor, false);
-                        match e {
-                            Some(RESUME) => break,
-                            Some(BUTTON) => return 0,
+                        match e.map(|e| (e.kind, e.x)) {
+                            Some((RESUME, _)) => break,
+                            Some((BUTTON, _)) => return 0,
+                            Some((ALARM, x)) => app.alarm(x),
                             _ => {}
                         }
                     }
+                    app.hours = api.hour_format().unwrap_or(HourFormat::TwentyFour);
                     app.phone.resume(api.now());
                     app.ask_if_stale();
                     unsafe { (*addr_of_mut!(VIEW)).invalidate() };
                 }
+                ALARM => app.alarm(e.x),
                 RESUME => {
+                    app.hours = api.hour_format().unwrap_or(HourFormat::TwentyFour);
                     app.phone.resume(now);
                     app.ask_if_stale();
                     unsafe { (*addr_of_mut!(VIEW)).invalidate() }
@@ -328,6 +377,7 @@ mod device {
         motor.off();
         let plan = app.plan(&mut motor, false);
         app.card(plan.as_ref());
+        app.hand_over(plan.as_ref());
         0
     }
 }

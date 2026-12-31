@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Ochre Wheel"
+summary = "Spin a ring of earth pigments with the crown so every drop lands on its own color"
+version = "0.1.0"
+author = "rolontloss"
+custom_ui = "game"
+screenshots = ["shots/start.png", "shots/round.png", "shots/six-colors.png", "shots/result.png"]

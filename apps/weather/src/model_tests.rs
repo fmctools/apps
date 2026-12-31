@@ -794,3 +794,20 @@ fn no_weather_with_no_location_says_open_the_companion() {
     m.reply(&msg(w, rpc::UNAVAILABLE, 0, 0, &[]), 20, WALL);
     assert_eq!(crate::screen::message(&m), "No weather right now");
 }
+
+#[test]
+fn hours_follow_the_watch_setting() {
+    let mut m = answered_at(&forecast(10, 0, 21, &[(0, 0); 12]), "", at(20_777, 21, 5));
+    assert_eq!(m.hours, HourFormat::TwentyFour, "the app's own format until the watch says otherwise");
+    assert_eq!(m.hour_text(9).as_str(), "09");
+    m.hours = HourFormat::Twelve;
+    assert_eq!(captions(&m, at(20_777, 21, 59)), ["Now", "10 PM", "11 PM", "12 AM"]);
+    let mut noon = answered_at(&forecast(10, 0, 10, &[(0, 0); 12]), "", at(20_777, 10, 5));
+    noon.hours = HourFormat::Twelve;
+    assert_eq!(captions(&noon, at(20_777, 11, 0)), ["Now", "12 PM", "1 PM", "2 PM"]);
+    assert_eq!(m.hour_text(0).as_str(), "12 AM");
+    assert_eq!(m.hour_text(9).as_str(), "9 AM");
+    assert_eq!(m.hour_text(13).as_str(), "1 PM");
+    m.hours = HourFormat::TwentyFour;
+    assert_eq!(captions(&m, at(20_777, 21, 59)), ["Now", "22:00", "23:00", "00:00"]);
+}

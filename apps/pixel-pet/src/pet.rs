@@ -27,6 +27,9 @@ const PET_WINDOW: u32 = 60;
 const STIR: u32 = 10;
 /// This long without any food and it is skin and bones, until the first bite.
 const STARVED: u32 = 86_400;
+/// Twice as long costs a life. It comes back with its bowl half full, so a life takes some two and a half days.
+const FATAL: u32 = 2 * STARVED;
+pub const LIVES: u8 = 9;
 
 /// Ages, in seconds lived: it hatches, is a teen a day later and grown up after three more.
 pub const EGG: u32 = 600;
@@ -90,6 +93,8 @@ pub enum Reply {
     Grew,
     /// shaken
     Dizzy,
+    /// starved, and back with one life less or as a new egg
+    LostLife,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -119,6 +124,8 @@ pub struct Pet {
     pub age: u32,
     /// seconds of its youth with no stat low
     pub good: u32,
+    /// lives used up; all of them: the egg of the next cat, which waits for a touch
+    pub lost: u8,
 }
 
 const MAGIC: [u8; 4] = *b"PXP3";
@@ -127,14 +134,14 @@ pub const SAVED: usize = 41;
 impl Pet {
     pub fn new(now: u32) -> Pet {
         let (hunger, joy, clean, energy) = (FULL / 10 * 7, FULL / 10 * 8, FULL / 10 * 9, FULL / 10 * 6);
-        Pet { hunger, joy, clean, energy, asleep: false, at: now, born: now, pets: 0, pets_from: now, stirred: None, starving: 0, age: 0, good: 0 }
+        Pet { hunger, joy, clean, energy, asleep: false, at: now, born: now, pets: 0, pets_from: now, stirred: None, starving: 0, age: 0, good: 0, lost: 0 }
     }
 
     /// Lives through the time since `at`. A clock set back (a time zone, a new phone) costs nothing.
     pub fn live(&mut self, now: u32) {
         let mut left = now.saturating_sub(self.at).min(MAX_AWAY) as i32;
         self.at = now;
-        while left > 0 {
+        while left > 0 && !self.waits() {
             let next = [EGG, TEEN, GROWN].into_iter().find(|&a| a > self.age).map_or(i32::MAX, |a| (a - self.age) as i32);
             if self.age < EGG {
                 let secs = left.min(next);
@@ -148,7 +155,7 @@ impl Pet {
                 true => (FULL - self.energy, SLEEP, 2),
                 false => (self.energy, ENERGY, 1),
             };
-            let secs = left.min(next).min((to + rate - 1) / rate);
+            let secs = left.min(next).min((to + rate - 1) / rate).min(self.survives(slower));
             if self.age < GROWN {
                 self.good += self.content(slower).min(secs) as u32;
             }
@@ -156,6 +163,14 @@ impl Pet {
             self.energy = add(self.energy, if self.asleep { secs * rate } else { -secs * rate });
             self.wear(secs, slower);
             left -= secs;
+            if self.starving >= FATAL {
+                self.lost += 1;
+                if self.lost >= LIVES {
+                    *self = Pet { lost: LIVES, ..Pet::new(now) };
+                    return;
+                }
+                (self.hunger, self.starving) = (FULL / 2, 0);
+            }
             if self.asleep && self.energy == FULL {
                 self.asleep = false;
             } else if !self.asleep && self.energy == 0 {
@@ -169,6 +184,25 @@ impl Pet {
         let until = |v: i32, rate: i32| (v - LOW).max(0) * slower / rate;
         let t = until(self.hunger, HUNGER).min(until(self.joy, JOY)).min(until(self.clean, CLEAN));
         if self.asleep { t } else { t.min(until(self.energy, ENERGY)) }
+    }
+
+    /// Seconds until it has starved for `FATAL`.
+    fn survives(&self, slower: i32) -> i32 {
+        self.bowl(slower) + FATAL.saturating_sub(self.starving) as i32
+    }
+
+    /// Seconds until its bowl is empty.
+    fn bowl(&self, slower: i32) -> i32 {
+        (self.hunger * slower + HUNGER - 1) / HUNGER
+    }
+
+    /// The last cat is gone and nobody has touched the new egg yet: until then it stays as it is.
+    pub fn waits(&self) -> bool {
+        self.lost >= LIVES
+    }
+
+    pub fn lives(&self) -> u8 {
+        LIVES.saturating_sub(self.lost)
     }
 
     pub fn is_egg(&self) -> bool {
@@ -190,7 +224,7 @@ impl Pet {
     }
 
     fn wear(&mut self, secs: i32, slower: i32) {
-        let lasts = (self.hunger * slower + HUNGER - 1) / HUNGER;
+        let lasts = self.bowl(slower);
         if secs >= lasts {
             self.starving = self.starving.saturating_add((secs - lasts) as u32);
         }
@@ -228,6 +262,9 @@ impl Pet {
         if self.age < EGG {
             if !matches!(a, Action::Pet | Action::Care) {
                 return Reply::NotYet;
+            }
+            if self.waits() {
+                self.lost = 0;
             }
             self.age = (self.age + WARMTH).min(EGG);
             return if self.age < EGG { Reply::Warmed } else { Reply::Grew };
@@ -271,7 +308,6 @@ impl Pet {
         }
     }
 
-    /// Cross about it.
     /// Whether it is up to a game: `act` answers for it if not.
     pub fn plays(&self) -> bool {
         !self.is_egg() && !self.asleep && !self.skinny() && self.refuse(Action::Play).is_none()
@@ -295,6 +331,7 @@ impl Pet {
         }
     }
 
+    /// Cross about it.
     fn wake_up(&mut self, r: Reply) -> Reply {
         (self.asleep, self.stirred) = (false, None);
         self.joy = add(self.joy, -FULL / 20);
@@ -330,7 +367,8 @@ impl Pet {
         for (i, w) in words.into_iter().enumerate() {
             b[4 + 4 * i..8 + 4 * i].copy_from_slice(&w.to_le_bytes());
         }
-        b[28] = self.asleep as u8;
+        // a save from before the nine lives has none lost
+        b[28] = self.asleep as u8 | self.lost << 1;
         for (i, w) in [self.starving, self.age, self.good].into_iter().enumerate() {
             b[29 + 4 * i..33 + 4 * i].copy_from_slice(&w.to_le_bytes());
         }
@@ -345,7 +383,7 @@ impl Pet {
         let w = |i: usize| u32::from_le_bytes([b[4 + 4 * i], b[5 + 4 * i], b[6 + 4 * i], b[7 + 4 * i]]);
         let stat = |i| (w(i) as i32).clamp(0, FULL);
         let (at, born) = (w(4), w(5));
-        Some(Pet { hunger: stat(0), joy: stat(1), clean: stat(2), energy: stat(3), asleep: b[28] == 1, at, born, pets: 0, pets_from: at, stirred: None, starving: long(0), age: long(1), good: long(2) })
+        Some(Pet { hunger: stat(0), joy: stat(1), clean: stat(2), energy: stat(3), asleep: b[28] & 1 == 1, at, born, pets: 0, pets_from: at, stirred: None, starving: long(0), age: long(1), good: long(2), lost: (b[28] >> 1).min(LIVES) })
     }
 }
 
@@ -408,8 +446,8 @@ mod tests {
     fn a_long_absence_and_a_clock_set_back() {
         let mut p = cat(1000);
         p.live(u32::MAX);
-        assert_eq!((p.hunger, p.joy, p.clean), (0, 0, 0));
-        assert!(p.skinny());
+        assert_eq!((p.joy, p.clean), (0, 0));
+        assert!((2..=3).contains(&p.lost), "a week at most: {}", p.lost);
         let mut p = cat(1000);
         let before = p.hunger;
         p.live(10);
@@ -527,6 +565,55 @@ mod tests {
         assert_eq!(p.act(Action::Feed), Reply::Saved);
         assert!(!p.skinny() && !p.asleep && p.hunger == FULL / 4);
         assert_eq!(p.act(Action::Feed), Reply::Eating);
+    }
+
+    #[test]
+    fn nine_lives_then_an_egg_that_waits() {
+        let start = Pet { hunger: HUNGER * 60, energy: FULL, good: 5, ..cat(0) };
+        let mut p = start;
+        p.live(60 + FATAL - 1);
+        assert_eq!((p.lost, p.skinny()), (0, true));
+        p.live(60 + FATAL);
+        assert_eq!((p.lost, p.lives(), p.skinny(), p.hunger), (1, 8, false, FULL / 2));
+        assert_eq!((p.stage(), p.good), (start.stage(), 5), "the same cat");
+        // fed in time it keeps the rest
+        let mut fed = p;
+        for _ in 0..60 {
+            fed.live(fed.at + 86_400);
+            fed.act(Action::Feed);
+        }
+        assert_eq!(fed.lost, 1);
+        let mut days = 0;
+        while !p.waits() {
+            let before = p.lost;
+            p.live(p.at + 86_400);
+            assert!(p.lost - before <= 1);
+            assert_eq!(Pet::decode(&p.encode()).unwrap().lost, p.lost);
+            days += 1;
+        }
+        assert!((16..28).contains(&days), "{days} days");
+        assert_eq!((p.stage(), p.age, p.lives()), (Stage::Egg, 0, 0));
+        p.live(p.at + 5 * 86_400);
+        assert_eq!((p.age, p.waits()), (0, true));
+        assert_eq!(p.act(Action::Feed), Reply::NotYet);
+        assert!(p.waits());
+        assert_eq!(p.act(Action::Pet), Reply::Warmed);
+        assert_eq!((p.lives(), p.waits()), (LIVES, false));
+        p.live(p.at + EGG);
+        assert_eq!(p.stage(), Stage::Baby);
+    }
+
+    #[test]
+    fn a_save_from_before_the_nine_lives() {
+        // starved for days when that cost nothing: one life, not several
+        let mut b = Pet { starving: 5 * 86_400, hunger: 0, ..cat(0) }.encode();
+        for asleep in [0, 1] {
+            b[28] = asleep;
+            let mut p = Pet::decode(&b).unwrap();
+            assert_eq!((p.lost, p.asleep), (0, asleep == 1));
+            p.live(60);
+            assert_eq!(p.lost, 1);
+        }
     }
 
     #[test]

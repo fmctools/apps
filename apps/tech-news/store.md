@@ -7,10 +7,11 @@ Long-press **Tech News** in Apps and choose **Add page** for the top three headl
 (tap it for the next three), or **Add widget** for a card with the top story's points and headline.
 
 The watch asks the phone when you open the app or the page and every 15 minutes while it's shown, and keeps the last
-headlines, so it opens at once without the phone and shows when they're from ("Stale" after an hour). Headlines
-refresh only while the app or its page is open: the widget card shows the last ones the app or its page got. They
-come from the public Hacker News search API at hn.algolia.com. Accents and typographic punctuation are shown as plain
-letters, quotes and dashes; characters the watch can't draw (emoji, other scripts) are left out.
+headlines, so it opens at once without the phone and shows when they're from ("Stale" after an hour), in the watch's
+12 or 24 hour time. Headlines refresh only while the app or its page is open: the widget card shows the last ones the
+app or its page got. They come from the public Hacker News search API at hn.algolia.com. Accents and typographic
+punctuation are shown as plain letters, quotes and dashes; characters the watch can't draw (emoji, other scripts) are
+left out.
 
 The first time, the watch says "Allow on phone": open FMC Companion, Apps, Tech News, and allow
 `http:hn.algolia.com`. The phone's prompt says the app wants to "read and change data" on that site because the

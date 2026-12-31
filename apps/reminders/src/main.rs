@@ -27,6 +27,7 @@ mod device {
     use crate::screen::{self, ConfirmView, ListView, ListsView};
     use cmf_wp2_app::lv::{Batch, Lv, Obj, ROOT};
     use cmf_wp2_app::{Api, BUTTON, LV, MESSAGE, MSG_MAX, PAUSE, RESUME};
+    use cmf_wp2_app::HourFormat;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -145,9 +146,29 @@ mod device {
             }
         }
 
+        /// The watch's 12 or 24 hour setting, which may have changed while the app was away: the screen follows.
+        fn follow_hours(&mut self) {
+            let hours = self.api.hour_format().unwrap_or(HourFormat::TwentyFour);
+            if hours != self.model.hours {
+                self.model.hours = hours;
+                match self.view {
+                    // `redraw` leaves "Done?" alone; its reminder may have moved in the list
+                    View::Confirm(v) => {
+                        let m = self.model.rows();
+                        match m.list[..m.n].iter().position(|r| r.id == v.id) {
+                            Some(i) => self.confirm(i),
+                            None => self.list(),
+                        }
+                    }
+                    _ => self.redraw(),
+                }
+                self.card();
+            }
+        }
+
         /// The card, when its text changes.
         fn card(&mut self) {
-            let v = model::card_value(&self.model.all, wall(self.api));
+            let v = model::card_value(&self.model.all, wall(self.api), self.model.hours);
             if v.as_str() != self.card.as_str() {
                 self.api.widget("Reminders", v.as_str());
                 self.card = v;
@@ -223,6 +244,7 @@ mod device {
         }
         model.ask_now(api.now());
         let placeholder = View::List(ListView { root: ROOT, rows: [ROOT; model::MAX], index: [0; model::MAX], n: 0 });
+        model.hours = api.hour_format().unwrap_or(HourFormat::TwentyFour);
         let mut app = App { api, lv, b, model, view: placeholder, shown: (0, 0), card: Line::new(), buzz_off: None };
         api.own_back(true); // the right swipe goes one screen back, not out (no-op before ABI 1.3)
         app.home();
@@ -258,6 +280,7 @@ mod device {
                 }
                 RESUME => {
                     paused = false;
+                    app.follow_hours();
                     app.model.ask_now(api.now());
                     app.tick();
                 }

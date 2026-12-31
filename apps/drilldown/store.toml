@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Drilldown"
+summary = "Brick breaker in rings: the crown moves a paddle round the rim of five sunburst charts"
+version = "0.1.0"
+author = "rolontloss"
+custom_ui = "game"
+screenshots = ["shots/start.png", "shots/chart.png", "shots/play.png", "shots/over.png"]

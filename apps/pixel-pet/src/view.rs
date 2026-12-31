@@ -120,6 +120,8 @@ enum Prop {
 #[derive(Clone, Copy, PartialEq)]
 struct Scene {
     stage: Stage,
+    /// a life going up, dim
+    ghost: bool,
     /// how far the egg is cracked, 0..=2
     cracks: u8,
     /// how far the skinny cat or the egg sways, if it is one
@@ -168,6 +170,10 @@ pub fn hit(x: i32, y: i32, pick: usize) -> Option<Touch> {
     (y >= SCENE.1).then_some(Touch::Act(Action::Pet))
 }
 
+/// Frames of a life going up; then the next one drops in.
+const GHOST: u32 = 10;
+const DROP: [i32; 6] = [44, 36, 26, 14, 0, 2];
+
 /// Frames of the saving bite; then it pops back into shape.
 const BITE: u32 = 5;
 
@@ -186,24 +192,34 @@ fn scene(ui: &Ui) -> Scene {
     let f = ui.show.frame;
     let step = (f / 2 % 6) as i32;
     let stage = ui.pet.stage();
+    let lost = ui.show.reply == Some(Reply::LostLife);
+    if lost && f < GHOST {
+        // skin and bones, whatever it was before
+        let (stage, sway) = (Stage::Adult(Kind::Normal), [0, 1, 0, -1][(f / 2 % 4) as usize]);
+        return Scene { stage, ghost: true, cracks: 0, skinny: Some(sway), face: 3, lean: 0, bob: 0, hop: f as i32 * 5, tail: false, prop: Prop::None };
+    }
     if stage == Stage::Egg {
         // it rocks now and then, and when touched
         let rock = [0, 1, 0, -1][(f % 4) as usize];
         let sway = if (ui.show.reply == Some(Reply::Warmed) && f < 10) || f % 24 > 19 { rock } else { 0 };
         let cracks = (ui.pet.age * 3 / EGG) as u8;
-        return Scene { stage, cracks, skinny: Some(sway), face: 0, lean: 0, bob: 0, hop: 0, tail: false, prop: Prop::None };
+        return Scene { stage, ghost: false, cracks, skinny: Some(sway), face: 0, lean: 0, bob: 0, hop: 0, tail: false, prop: Prop::None };
     }
     let bob = (f / 6 % 2) as i32;
+    if lost {
+        let hop = DROP.get((f - GHOST) as usize).copied().unwrap_or(0);
+        return Scene { stage, ghost: false, cracks: 0, skinny: None, face: 0, lean: 0, bob: 0, hop, tail: f / 4 % 2 == 1, prop: Prop::Sparks(step / 2) };
+    }
     let tail = f / 4 % 2 == 1;
     // the first bite still goes down the thin neck
     let skinny = (ui.pet.skinny() || (ui.show.reply == Some(Reply::Saved) && f < BITE)).then_some((f / 2 % 2) as i32);
     if ui.pet.asleep {
         let prop = if ui.show.reply == Some(Reply::Dreaming) { Prop::Hearts(step) } else { Prop::Zeds((f / 5 % 4) as i32) };
-        return Scene { stage, cracks: 0, skinny: skinny.map(|_| 0), face: 3, lean: 0, bob: (f / 10 % 2) as i32, hop: 0, tail: false, prop };
+        return Scene { stage, ghost: false, cracks: 0, skinny: skinny.map(|_| 0), face: 3, lean: 0, bob: (f / 10 % 2) as i32, hop: 0, tail: false, prop };
     }
     if ui.show.reply == Some(Reply::Dizzy) {
         let lean = [0, 1, 2, 2, 1, 0, -1, -2, -2, -1][(f % 10) as usize];
-        return Scene { stage, cracks: 0, skinny: skinny.map(|_| lean), face: 8 + (f / 3 % 2) as u8, lean, bob: 0, hop: 0, tail, prop: Prop::Stars((f % 16) as i32) };
+        return Scene { stage, ghost: false, cracks: 0, skinny: skinny.map(|_| lean), face: 8 + (f / 3 % 2) as u8, lean, bob: 0, hop: 0, tail, prop: Prop::Stars((f % 16) as i32) };
     }
     let idle = match stage {
         _ if ui.pet.need().is_some() => 4,
@@ -222,8 +238,12 @@ fn scene(ui: &Ui) -> Scene {
         None if skinny.is_some() => (1, 0, Prop::Dream),
         _ => (if f % 28 == 27 { 2 } else { idle }, 0, Prop::None),
     };
-    Scene { stage, cracks: 0, skinny, face, lean: 0, bob: if hop > 0 { 0 } else { bob }, hop, tail, prop }
+    Scene { stage, ghost: false, cracks: 0, skinny, face, lean: 0, bob: if hop > 0 { 0 } else { bob }, hop, tail, prop }
 }
+
+const LIVES_LEFT: [&str; 10] = [
+    "9 lives, all gone", "1 life left!", "2 lives left", "3 lives left", "4 lives left", "5 lives left", "6 lives left", "7 lives left", "8 lives left", "9 lives left",
+];
 
 /// What the bubble says.
 fn words(ui: &Ui) -> Option<&'static str> {
@@ -254,9 +274,11 @@ fn words(ui: &Ui) -> Option<&'static str> {
         },
         Some(Reply::Saved) => if ui.show.frame < BITE { "FOOD!!!" } else { "I'm back!" },
         Some(Reply::Dizzy) => "Whoa... dizzy!",
+        Some(Reply::LostLife) => LIVES_LEFT[ui.pet.lives() as usize],
         Some(Reply::Full) => "I'm full!",
         Some(Reply::Tired) => "Too sleepy...",
         Some(Reply::AlreadyClean) => "All clean already",
+        None if ui.pet.waits() => LIVES_LEFT[0],
         None if ui.pet.asleep => return None,
         None if ui.pet.skinny() => "So... hungry...",
         None => match ui.pet.need()? {
@@ -320,7 +342,7 @@ fn cell(s: &Scene, x: i32, y: i32) -> Rgb {
         let hx = if cy < 24 { cx - sway } else { cx };
         if lit(&SKINNY, hx, cy) {
             let face: &[u64] = if s.face >= 8 { DIZZY[s.face as usize & 1] } else if s.face == 3 { &SKINNY_SLEEP } else if s.face == 5 { &SKINNY_BITE } else { &SKINNY_FACE };
-            return if lit(face, hx - 7, cy - 7 - (s.face >= 8) as i32) { BLACK } else { INK };
+            return if lit(face, hx - 7, cy - 7 - (s.face >= 8) as i32) { BLACK } else if s.ghost { RIM } else { INK };
         }
     }
     let head = cy - s.bob;
@@ -517,7 +539,7 @@ mod tests {
         Pet { age: GROWN, ..Pet::new(now) }
     }
 
-    const REPLIES: [Option<Reply>; 20] = [
+    const REPLIES: [Option<Reply>; 21] = [
         None,
         Some(Reply::Playing),
         Some(Reply::Eating),
@@ -538,6 +560,7 @@ mod tests {
         Some(Reply::NotYet),
         Some(Reply::Grew),
         Some(Reply::Dizzy),
+        Some(Reply::LostLife),
     ];
 
     fn ui(pet: &Pet, reply: Option<Reply>, frame: u32, pick: usize) -> Ui<'_> {
@@ -589,6 +612,7 @@ mod tests {
         let thin = Pet { starving: 90_000, ..hungry };
         let asleep = Pet { asleep: true, ..cat(0) };
         let (egg, happy, teen) = (Pet::new(0), Pet { good: GROWN, ..cat(0) }, Pet { age: GROWN - 1, ..cat(0) });
+        assert!(LIVES_LEFT.iter().all(|t| font::width(t) + 28 <= BUBBLE.2));
         for p in [&hungry, &sleepy, &dirty, &bored, &thin, &asleep, &egg, &happy, &teen] {
             for r in REPLIES {
                 let Some(t) = words(&ui(p, r, 0, 0)) else { continue };

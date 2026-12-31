@@ -1,9 +1,13 @@
 A month calendar for the wrist. Today sits in an accent pill, and each day of the coming week with events gets a dot
 in its calendar's colour (up to three per day). Tap **<** and **>** to change the month; tap the
 month's name to come back to today. Tap a day with dots to see its events: time, calendar colour and title; tap an event for its whole title; swipe right to come back.
+Times are written the way the watch's clock is set, 12 or 24 hours.
 
 It can also live next to the watch face: long-press **Calendar** in Apps and choose **Add page** for today's events under this
 week (tap a day of the week for its events, the crown scrolls them), or **Add widget** for a card with the date and today's event count.
+
+A chip on the watch face runs down to the next event with a time, from 12 hours before it; tap it to open Calendar. The watch
+sets it when Calendar runs, so open the app in the morning or keep its page next to the face.
 
 The events come from your phone: the watch asks when you open the app and every 5 minutes while it runs, and keeps the
 last answer. The phone sends the next 7 days, so days further on have no dots.
@@ -16,5 +20,5 @@ The first time, the watch says "allow on your phone": allow Calendar in FMC Comp
 ## Requirements
 
 - The [patched firmware](/firmware) with the channel key (2026-11-13 or later) and the [App Loader](/firmware)
-  (2026-11-15 or later for the widget and the page).
+  (2026-11-15 or later for the widget and the page). The chip needs a Watch Pro 2 with firmware stub 46 and App Loader 8.
 - **FMC Companion** on the phone the watch is paired with (iOS or Android), with calendar access allowed.

@@ -1,0 +1,17 @@
+[package]
+name = "ask-claude"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+companion-rpc.workspace = true
+cmf-look.workspace = true
+
+[dev-dependencies]
+wp2-core.workspace = true
+
+[[bin]]
+name = "ask-claude"
+bench = false

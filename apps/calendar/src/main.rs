@@ -6,6 +6,7 @@
 //! - As the page next to the watch face (`app_features!(PAGE)`): the week and a day's events. A tap on the date
 //!   opens the month view, a tap on its title comes back.
 //! - The card left of the watch face (`app_features!(WIDGET)`): "Sun 15 Nov" and today's count.
+//! - A chip on the watch face that runs down to the next event with a time (`Api::ongoing`, no phone needed).
 //!
 //! Events for the coming week come from FMC Companion on the phone (`calendar.events`, the `companion-rpc` crate); the watch keeps
 //! the last answer (`model.rs`) and turns it into a count and calendar-coloured dots per day (`marks.rs`). Without
@@ -28,10 +29,11 @@ fn main() {}
 mod device {
     use crate::date::{Day, Month};
     use crate::marks::Marks;
-    use crate::model::{BLOB_MAX, Got, Model, wall_min};
+    use crate::model::{AHEAD_MIN, BLOB_MAX, Got, Model, wall_min};
     use crate::screen::{self, DayView, EventView, MonthView, WidgetView};
     use cmf_wp2_app::lv::{Batch, Lv, LvError};
-    use cmf_wp2_app::{Api, BUTTON, LV, MESSAGE, MSG_MAX, PAUSE, RESUME};
+    use cmf_wp2_app::{Api, BUTTON, LV, MESSAGE, MSG_MAX, Ongoing, PAUSE, RESUME};
+    use cmf_wp2_app::HourFormat;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
@@ -126,6 +128,10 @@ mod device {
         marks: Marks,
         view: View,
         today: Option<Day>,
+        /// The event the chip counts to ([`Model::next`]); the outer `None`: not set since the start.
+        chip: Option<Option<i32>>,
+        /// The watch's 12 or 24 hour setting, read on start and `RESUME`; 24 hours when the loader can't say.
+        hours: HourFormat,
     }
 
     impl App {
@@ -146,19 +152,20 @@ mod device {
                 }
             }
             let old = self.view.root();
-            let (m, w, today) = (&*self.model, wall(self.api).unwrap_or(0), self.today);
+            let (m, w, today, hours) = (&*self.model, wall(self.api).unwrap_or(0), self.today, self.hours);
             let r = screen::leave(&mut self.b, old).and_then(|_| match want {
                 Want::Month(m) => {
                     screen::month_view(&mut self.b, &mut flush, m, self.today, &self.marks).map(View::Month)
                 }
                 Want::Widget(d) => {
                     let t = self.today.unwrap_or(d);
-                    screen::widget_view(&mut self.b, &mut flush, t, d, &self.marks, events(m, w, today, d)).map(View::Widget)
+                    screen::widget_view(&mut self.b, &mut flush, t, d, &self.marks, events(m, w, today, d), hours)
+                        .map(View::Widget)
                 }
-                Want::Day(d) => screen::day_view(&mut self.b, &mut flush, d, events(m, w, today, d)).map(View::Day),
+                Want::Day(d) => screen::day_view(&mut self.b, &mut flush, d, events(m, w, today, d), hours).map(View::Day),
                 Want::Event(d, n, page) => match events(m, w, today, d).nth(n) {
-                    Some(e) => screen::event_view(&mut self.b, &mut flush, d, e, page).map(View::Event),
-                    None => screen::day_view(&mut self.b, &mut flush, d, events(m, w, today, d)).map(View::Day),
+                    Some(e) => screen::event_view(&mut self.b, &mut flush, d, e, page, hours).map(View::Event),
+                    None => screen::day_view(&mut self.b, &mut flush, d, events(m, w, today, d), hours).map(View::Day),
                 },
             });
             let r = match r {
@@ -203,6 +210,22 @@ mod device {
             }
         }
 
+        /// The chip on the face, when the next event is another one.
+        fn chip(&mut self) {
+            let Some(w) = wall(self.api) else { return };
+            let next = self.model.next(w);
+            if self.chip == Some(next) {
+                return;
+            }
+            self.chip = Some(next);
+            let past = self.api.time().map_or(0, |t| t.second as u32 * 1000 + t.millis as u32).min(59_999);
+            // -95 on the Watch 3 Pro, -22 on an older loader: no chip
+            self.api.ongoing(next.map(|at| Ongoing::Countdown {
+                total_ms: AHEAD_MIN as u32 * 60_000,
+                left_ms: (at - w) as u32 * 60_000 - past,
+            }));
+        }
+
         fn remark(&mut self) {
             if let (Some(d), Some(w)) = (self.today, wall(self.api)) {
                 self.marks = Marks::build(self.model, d, w);
@@ -212,6 +235,15 @@ mod device {
         fn poll(&mut self) {
             if let Some(req) = self.model.poll(self.api.now()) {
                 self.api.send(&req); // -107 with no phone: the retry timer covers it
+            }
+        }
+
+        /// The watch's 12 or 24 hour setting, which may have changed while the app was away: the screen follows.
+        fn follow_hours(&mut self) {
+            let hours = self.api.hour_format().unwrap_or(HourFormat::TwentyFour);
+            if hours != self.hours {
+                self.hours = hours;
+                self.refresh();
             }
         }
 
@@ -279,7 +311,8 @@ mod device {
             grid: cmf_wp2_app::lv::ROOT,
             cells: [cmf_wp2_app::lv::ROOT; crate::date::CELLS],
         });
-        let mut app = App { api, lv, b, model, marks: Marks::empty(), view: placeholder, today };
+        let hours = api.hour_format().unwrap_or(HourFormat::TwentyFour);
+        let mut app = App { api, lv, b, model, marks: Marks::empty(), view: placeholder, today, chip: None, hours };
         app.remark();
         let on_page = api.on_page();
         api.own_back(true); // the right swipe on a day goes back to its month, not out (no-op before ABI 1.3)
@@ -294,7 +327,10 @@ mod device {
             if !paused {
                 app.poll();
             }
-            let e = api.event(if paused { u32::MAX } else { app.model.wait(api.now()).min(TICK_MS) });
+            app.chip();
+            // the page behind the face wakes as an event begins, for the chip of the one after it
+            let begins = || Some(((app.chip?? - wall(api)?).max(1) as u32) * 60_000);
+            let e = api.event(if paused { begins().unwrap_or(u32::MAX) } else { app.model.wait(api.now()).min(TICK_MS) });
             if !paused {
                 app.tick();
             }
@@ -308,6 +344,7 @@ mod device {
                 PAUSE => paused = true,
                 RESUME => {
                     paused = false;
+                    app.follow_hours();
                     app.model.ask_now(api.now());
                     app.tick();
                 }

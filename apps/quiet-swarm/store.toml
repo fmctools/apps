@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Quiet Swarm"
+summary = "A swarm of bees copies your pulse: slow it down and they land on an almond branch"
+version = "0.1.0"
+author = "rolontloss"
+custom_ui = "game"
+screenshots = ["shots/swarm.png", "shots/landing.png", "shots/settled.png", "shots/start.png"]

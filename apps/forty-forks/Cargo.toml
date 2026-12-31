@@ -1,0 +1,17 @@
+[package]
+name = "forty-forks"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+# `fast` turns hours into seconds for emulator runs. The store build never has it.
+[features]
+fast = []
+
+[dependencies]
+cmf-wp2-app.workspace = true
+cmf-wp2-ui.workspace = true
+
+[[bin]]
+name = "forty-forks"
+bench = false

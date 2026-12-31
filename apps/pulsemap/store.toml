@@ -4,3 +4,11 @@ summary = "Wear OS / Galaxy Watch-style live street map over Vela n1 BLE with fl
 version = "0.1.0"
 author = "MOHD SAHIL"
 custom_ui = "drawing"
+screenshots = [
+  "shots/heading.png",
+  "shots/north.png",
+  "shots/off-route.png",
+  "shots/home-work.png",
+  "shots/arrived.png",
+  "shots/waiting.png",
+]

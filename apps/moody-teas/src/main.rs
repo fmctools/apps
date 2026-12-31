@@ -34,14 +34,12 @@ mod device {
     use cmf_wp2_app::lv::{Batch, Lv, LvError};
     use cmf_wp2_app::{Api, BUTTON, Column, LV, MSG_MAX, PAGE, PAUSE, RESUME, WIDGET, stock};
     use cmf_wp2_ui::haptic::{ALERT, DOUBLE, Motor};
+    use cmf_wp2_app::HourFormat;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
     cmf_wp2_app::bitmaps!();
-    /// The widget is a card of its own, the full size, on a watch that has one (the SDK's `WIDGET_FULL`, newer than
-    /// the SDK this repository pins).
-    const WIDGET_FULL: u8 = 4;
-    cmf_wp2_app::app_features!(WIDGET | PAGE | WIDGET_FULL);
+    cmf_wp2_app::app_features!(WIDGET | PAGE);
 
     /// Time to find the scanner at the register, or to pick a tea.
     const AWAKE_MS: u32 = 30_000;
@@ -86,6 +84,9 @@ mod device {
         offer: Offer,
         /// The part the finger went down on, until it lifts or something comes between.
         pressed: Option<i16>,
+        /// How market hours are written: the watch's setting, read on start and `RESUME`; 12 hours when the loader
+        /// can't say.
+        hour_format: HourFormat,
     }
 
     impl App {
@@ -152,7 +153,7 @@ mod device {
                 return;
             }
             let today = self.kept.markets.as_ref().map_or(Today::Unknown, |markets| markets.today(self.clock() / 86_400));
-            let _ = self.screen.market(&mut self.batch, today).and_then(|()| self.batch.submit(&self.lv));
+            let _ = self.screen.market(&mut self.batch, today, self.hour_format).and_then(|()| self.batch.submit(&self.lv));
         }
 
         /// Everything, as the app opens: the card first, or the timer when a tea is steeping.
@@ -275,6 +276,7 @@ mod device {
         /// On the screen again: the card may have changed, and the day may have turned.
         fn back(&mut self) {
             self.paused = false;
+            self.hour_format = self.api.hour_format().unwrap_or(HourFormat::Twelve);
             self.hello();
             self.fresh();
             self.draw_market();
@@ -371,7 +373,7 @@ mod device {
         }
         let single = paged.is_none();
         let screen = paged.unwrap_or_else(Screen::single);
-        let mut app = App { api, lv, batch, kept, screen, single, motor: Motor::new(api), touched: 0, awake: false, said: None, asked: false, shown: 0, alerts: 0, alerted: 0, paused: false, stale: false, offer: Offer::default(), pressed: None };
+        let mut app = App { api, lv, batch, kept, screen, single, motor: Motor::new(api), touched: 0, awake: false, said: None, asked: false, shown: 0, alerts: 0, alerted: 0, paused: false, stale: false, offer: Offer::default(), pressed: None, hour_format: api.hour_format().unwrap_or(HourFormat::Twelve) };
         // a steep that finished while the app was away is shown, not buzzed again
         app.said = app.kept.steep.map(|steep| steep.phase(app.clock()));
         app.alerts = ALERTS;

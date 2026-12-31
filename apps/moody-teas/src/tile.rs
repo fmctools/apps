@@ -1,7 +1,6 @@
 //! The card left of the watch face. On a watch whose stub draws the `code` record (stub 24) it is the member card:
-//! sage or gold, the code to scan, the name, the tier, the leaves and how many to go for a free drink; on a Watch 3
-//! Pro a round card the size of the screen (`WIDGET_FULL` in `main.rs`). On an older one it is leaves, how many to go
-//! for a free drink, and a drink that is ready, and before stub 10 two lines of text.
+//! sage or gold, the code to scan, the name, the tier, the leaves and how many to go for a free drink. On an older
+//! one it is leaves, how many to go for a free drink, and a drink that is ready, and before stub 10 two lines of text.
 //!
 //! The phone writes the same record while this app is closed (the stub's `PUSH`), so the bytes here are a contract:
 //! `code`, `columns` and `text` below, checked by the tests against the record the phone app's own tests hold.

@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Forty Forks"
+summary = "A story told in messages over five real days: answer your sister with one tap, then wait for her"
+version = "0.1.0"
+author = "rolontloss"
+custom_ui = "game"
+screenshots = ["shots/choices.png", "shots/away.png", "shots/back.png", "shots/ending.png"]

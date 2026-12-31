@@ -105,8 +105,13 @@ app also gets its own row at the top of the stock app list (stub 21), and the wa
 Alarms and notifications (Watch Pro 2 only; `-95` on the Watch 3 Pro, `-22` on a loader before 2026-12-22): `Api::alarm(ms)`
 is the app's one alarm. It wakes the watch, opens the app if it doesn't run and gives it `ALARM`. From stub 45 a reboot keeps
 it; before, set it again when the app opens. `ALARM` with `x` = 1 says that the watch rang over another app already: set the
-next alarm, don't ring again. `Api::notify(title, text)` shows a notification on the watch. `Api::hour_format()` is the
-watch's 12 or 24-hour setting, `None` on an older loader. SDK `docs/abi-1.4.md`, "Alarms"; its example `timer`.
+next alarm, don't ring again. `Api::notify(title, text)` shows a notification on the watch. SDK `docs/abi-1.4.md`,
+"Alarms"; its example `timer`.
+
+Times of day: the watch has its own 12 or 24 hour setting (Nothing X syncs it from the phone). Read it with
+`Api::hour_format()` when the app opens and on `RESUME`, and write times with `cmf_wp2_app::time_of_day` ("09:05" or
+"9:05 AM"; `hour` gives "9 AM" for a narrow label). `None` from an older loader: keep the app's own format. Don't add an
+app setting or a phone key for it. SDK `docs/hour-format.md`.
 
 Motion: `Api::accelerometer(true)` on both watches, `Api::gyroscope(true)` on the Watch 3 Pro only, then `MOTION`
 events and `Api::motion()` (SDK `docs/abi-1.4.md`, "Motion"; the loader with motion, not yet in the simulator).

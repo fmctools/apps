@@ -1,7 +1,7 @@
 For the daily things you do on autopilot and then wonder about: took your meds, fed the cat, locked the door, turned
 the stove off. Each one gets a screen with a big **Yes** or **No**. Tap it when you've done it and the watch keeps the
-time, so later it says "Yes, 8:14 AM" instead of leaving you guessing. Everything starts over at midnight; a thing not
-done today still shows when you last did it.
+time, so later it says "Yes, 8:14 AM" (or "08:14", as the watch's clock is set) instead of leaving you guessing.
+Everything starts over at midnight; a thing not done today still shows when you last did it.
 
 Turn the crown to go through the list. Tapping a Yes asks "Undo?" first, so a stray tap can't take it back; tap again
 to undo, or turn the crown to keep it. An undo takes back only today's Yes: the day you last did it before that is
