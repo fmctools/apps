@@ -1,3 +1,6 @@
+Category: Games
+Companion: FMC Companion
+
 Follow one NFL team on the wrist. Before a game the watch shows who they play, the day and kickoff time in the
 watch's own 12 or 24-hour clock, a countdown and the season record; the ring round the edge fills over the last week
 before kickoff.
