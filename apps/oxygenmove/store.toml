@@ -1,4 +1,5 @@
-name = "oxygenmove"
+name = "OxygenMove"
 summary = "Gyroscope air mouse for your PC with L/M/R clicks, crown scroll, and wrist gestures"
 version = "0.1.0"
 author = "icantbelieveitsazulene"
+screenshots = ["shots/main.png", "shots/sensitivity.png", "shots/settings.png"]

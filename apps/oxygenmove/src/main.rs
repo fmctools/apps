@@ -1,10 +1,10 @@
 #![cfg_attr(any(target_os = "none", wp2_sim), no_main, cfg_attr(target_os = "none", no_std))]
 
 #[cfg(any(target_os = "none", wp2_sim))]
-cmf_wp2_app::bitmaps!();
+cmf_wp2_app::app_features!(0, cmf_wp2_app::MODEL_WP3);
 #[cfg_attr(not(target_os = "none"), allow(dead_code))]
 mod model;
-#[cfg(any(target_os = "none", wp2_sim))]
+#[cfg(any(test,target_os = "none", wp2_sim))]
 mod screen;
 
 #[cfg(not(any(target_os = "none", wp2_sim)))]
@@ -301,3 +301,8 @@ mod device {
         0
     }
 }
+
+#[cfg(any(test,wp2_sim))]
+cmf_look::glyph_slots!(1);
+
+
