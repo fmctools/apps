@@ -38,5 +38,6 @@ of work changes. Write capabilities, the loader date they need, and pointers int
 
 ## 4. PR
 
-The SDK bump is a PR of its own (no app changes in it). Body: the commit range, what's new in one line each, and
+The SDK bump is a PR of its own (no app changes in it), unless a maintainer updates the apps for a changed API: then
+both go in one PR. Body: the commit range, what's new in one line each, and
 "all apps build and pass on <new hash>".

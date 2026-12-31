@@ -86,7 +86,7 @@ name = "My App"                       # the store's title, at most 60 characters
 summary = "What it does, in one line" # at most 140
 version = "0.1.0"                     # MAJOR.MINOR.PATCH, each part at most 999
 author = "Your Name"                  # at most 60
-screenshots = ["shots/main.png"]      # optional, at most 8; png, jpeg, webp or svg, 2 MB each
+screenshots = ["shots/main.png"]      # a new app needs one, at most 8; png, jpeg, webp or svg, 2 MB each
 ```
 
 `store.md`, the app page: Markdown, at most 8000 characters. Say what the app does, then what it needs under

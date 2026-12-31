@@ -99,5 +99,6 @@ ran where, with a screenshot.
 
 ## 6. PR
 
-One app per PR, on a branch. A change to an existing app raises `version` in its `store.toml`. Don't list the app in
-README.md: the store and `apps/` are the list. Nothing built, nothing personal in the diff.
+One app per PR, on a branch, described as the skill `pr-description` says. A change to
+an existing app raises `version` in its `store.toml`. Don't list the app in README.md: the store and `apps/` are the
+list. Nothing built, nothing personal in the diff.

@@ -1,0 +1,25 @@
+name: Idea
+description: A new app, or something an app should do
+labels: [enhancement]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is it about
+      options: [A new app, An app in the store, figOS itself]
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What you'd use it for and what the watch would show. For an app in the store, name it.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Will you build it?
+      options: ["No, it's an idea for someone else", "Yes, I'll open a pull request"]
+    validations:
+      required: true

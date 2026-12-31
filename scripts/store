@@ -5,7 +5,8 @@ which fetches the pinned SDK first and puts llvm-objcopy on PATH.
 
   scripts/store changed BASE      apps to build-check for a change since BASE: the ones it touches, all of them
                                   when it touches the SDK pin or the build tooling
-  scripts/store bumps BASE        fail unless every app touched since BASE raised its version (a new app: any)
+  scripts/store bumps BASE        fail unless every app touched since BASE raised its version (a new app: any version, but at least
+                                  one screenshot)
   scripts/store native BASE       fail when an app that is new since BASE draws its own interface instead of using the
                                   components of docs/components.md and its store.toml has no `custom_ui`
   scripts/store owns BASE LOGIN    fail unless LOGIN added every app removed since BASE (GH_TOKEN)
@@ -122,13 +123,17 @@ def changed(base):
 
 
 def bumps(base):
-    """An app's files change only together with a higher version; a version never goes down."""
+    """An app's files change only together with a higher version; a version never goes down. A new app has a screenshot."""
     files = touched(base)
     if files is None:
         raise ValueError(f"can't diff against {base}")
     errors = []
     for name in apps():
-        old, new = version_at(base, name), version(listing(name)[0]["version"])
+        meta, _, shots = listing(name)
+        old, new = version_at(base, name), version(meta["version"])
+        if old is None and not shots:
+            errors.append(f"{name}: a new app needs a screenshot: put it in {where(name)}/shots/ and list it in "
+                          'store.toml, screenshots = ["shots/main.png"]')
         if old is not None and new < old:
             errors.append(f"{name}: version went down, {'.'.join(map(str, old))} -> {'.'.join(map(str, new))}")
         elif old is not None and new == old and any(f.startswith(f"{where(name)}/") for f in files) \

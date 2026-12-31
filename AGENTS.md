@@ -187,6 +187,7 @@ Step-by-step recipes in `.claude/skills/` (plain Markdown, any agent can follow 
 
 - `watch-app`: a new app or a change to one, from choosing its surfaces to the PR.
 - `sdk-update`: move `WP2_APPS_REV` to a newer cmf-watch-sdk and teach this file what it brought.
+- `pr-description`: the title and description of a PR or an issue. Read it every time before `gh pr create`.
 
 ## Hard rules
 
@@ -195,9 +196,14 @@ Step-by-step recipes in `.claude/skills/` (plain Markdown, any agent can follow 
 2. No prebuilt `.wp2app`, `.bin`, ELF or firmware in commits; no personal data (MAC, serial, pairing secret, keys,
    GPS tracks, notification text). Placeholder MAC: `AA:BB:CC:DD:EE:FF`.
 3. Nothing from cmf-watch-utils (AGPL-3.0) is copied here; this repository is MIT.
-4. One app per PR. Every change to an app raises `version` in its `store.toml`, or CI fails (a change to
-   `settings.html` alone doesn't). An SDK bump is a PR of its own.
+4. One app per PR, except the same small change in several of the author's own apps, or a maintainer's change to many
+   apps at once (an API changed). Any maintainer may change any app without asking its author; they tag the author.
+   Every change to an app raises `version` in its `store.toml`, or CI fails (a change to `settings.html` alone
+   doesn't). An SDK bump is a PR of its own, unless a maintainer's change to many apps needs it.
 5. The app stays inside the `Api` table: nothing keeps the motor, the screen or a sensor on after it exits.
+6. A PR's description follows `.claude/skills/pr-description/SKILL.md`: the template filled in (`gh pr create --body`
+   doesn't add it), under 150 words outside the checklist, screenshots for an app. Never tick a box for something the
+   person hasn't done; ask them.
 
 ## Apps that talk to a phone
 

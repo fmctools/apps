@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Firmware, App Loader or SDK
+    url: https://github.com/fmctools/cmf-watch-sdk/issues
+    about: Updating the watch, installing apps, the FMC, Cinder and Ember firmwares, the API
+  - name: FMC Companion
+    url: https://github.com/fmctools/companion/issues
+    about: The phone app
