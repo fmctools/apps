@@ -1,3 +1,6 @@
+Category: Productivity & Utilities
+Companion: FMC Companion
+
 Up to 10 things from your Home Assistant, as tiles. Tap a tile to switch it, run a scene or open a door sensor's
 state. Tap a light, a fan, blinds or a thermostat to open a dial, and turn the crown to set it.
 
