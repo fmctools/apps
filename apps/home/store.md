@@ -1,3 +1,6 @@
+Category: Productivity & Utilities
+Companion: FMC Companion
+
 Your iPhone's Home on the watch. The app opens on your rooms, with how many lights and switches are on in each, and
 **Scenes** on top. In a room, lights, switches, outlets, fans and blinds have a switch, and every other accessory
 shows its state under its name.
@@ -27,6 +30,6 @@ asked the first time you change one.
 
 ## Requirements
 
-- An **iPhone** with Home set up and an **FMC Companion** with Home (Android has no Home, so there the app only says
+- An **iPhone** with Home set up and an [FMC Companion](https://github.com/fmctools/companion) with Home (Android has no Home, so there the app only says
   "Home needs an iPhone with the Home app set up").
 - The [patched firmware](/firmware) with the channel key (2026-11-13 or later) and the [App Loader](/firmware).
