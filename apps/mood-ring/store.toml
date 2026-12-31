@@ -4,3 +4,4 @@ summary = "A watch face ring that glows from settled blue to keyed-up red, with 
 version = "0.1.0"
 author = "rolontloss"
 custom_ui = "face"
+screenshots = ["shots/settled.png", "shots/mood.png", "shots/picker.png"]

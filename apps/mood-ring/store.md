@@ -1,4 +1,5 @@
 Category: Watch faces
+Companion: Standalone
 
 A mood ring that is honest about what it measures. Your body can tell the watch how wound up or settled you are. It
 can't tell it whether that is joy or worry, so you tell it that part with one tap.
