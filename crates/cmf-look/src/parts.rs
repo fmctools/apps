@@ -10,6 +10,8 @@ pub const ICON_X: i32 = 34;
 pub const ICON_TEXT_X: i32 = 98;
 /// Height of a [`button_row`].
 pub const BUTTON_H: i32 = 88;
+/// Side of a [`mic_action`], as [`recording_face`] makes it.
+pub const MIC: i32 = 200;
 /// Height of a [`slider_row`].
 pub const SLIDER_H: i32 = 192;
 
@@ -101,6 +103,65 @@ pub fn note(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
     b.style(l, Prop::TextFont, 0, NOTE_FONT as i32)?;
     b.align(l, Align::TopLeft, TEXT_X as i16, 0)?;
     Ok(l)
+}
+
+/// Text to read in a list, white, wrapped, as high as its text: an answer, a message's body. At most 128 bytes a
+/// paragraph; a longer text is several. Black behind it, so it covers the time when it scrolls up, as cards do.
+/// Returns the label.
+pub fn paragraph(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
+    let o = plain(b, parent, CONTENT)?;
+    b.style(o, Prop::BgColor, 0, BLACK)?;
+    b.style(o, Prop::BgOpa, 0, 255)?;
+    let l = label(b, o, text, WHITE)?;
+    b.size(l, CARD_W - 2 * TEXT_X, CONTENT)?;
+    b.align(l, Align::TopLeft, TEXT_X as i16, 0)?;
+    Ok(l)
+}
+
+/// Side of a [`message`]'s circle.
+pub const MESSAGE_ICON: i32 = 96;
+
+/// The empty state for the top of a list that has rows under it (an error with Try again and Back): a grey circle
+/// with a glyph, white text centred under it. [`empty`] is the same on a layer. Returns the text's label.
+pub fn message(b: &mut Batch, parent: Obj, g: Glyph, text: &str) -> Result<Obj, LvError> {
+    let o = centred(b, parent)?;
+    let c = b.create(Class::Obj, o)?;
+    b.size(c, MESSAGE_ICON, MESSAGE_ICON)?;
+    clear_pads(b, c)?;
+    b.style(c, Prop::Radius, 0, stock::CIRCLE)?;
+    b.style(c, Prop::BgColor, 0, RAISED)?;
+    b.style(c, Prop::BgOpa, 0, 255)?;
+    b.flags(c, &[], &[Flag::Clickable, Flag::Scrollable])?;
+    icon(b, c, g, RAISED, ICON)?;
+    centred_text(b, o, text)
+}
+
+/// The column of a [`message`] or a [`busy`]: its children centred, one under the other.
+fn centred(b: &mut Batch, parent: Obj) -> Result<Obj, LvError> {
+    let o = plain(b, parent, CONTENT)?;
+    b.style(o, Prop::PadRow, 0, 16)?;
+    b.flex(o, Flow::Column, FlexAlign::Start, FlexAlign::Center, FlexAlign::Center)?;
+    Ok(o)
+}
+
+fn centred_text(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
+    let l = label(b, parent, text, WHITE)?;
+    b.size(l, ASK_W, CONTENT)?;
+    b.style(l, Prop::TextAlign, 0, 2)?;
+    Ok(l)
+}
+
+/// A wait of unknown length: a [`message`] with a turning ring in place of its circle. Turn it with [`turn`].
+/// Returns (text, ring).
+pub fn busy(b: &mut Batch, parent: Obj, text: &str, accent: i32) -> Result<(Obj, Obj), LvError> {
+    let o = centred(b, parent)?;
+    let r = ring(b, o, MESSAGE_ICON, 10, 25, accent)?;
+    Ok((centred_text(b, o, text)?, r))
+}
+
+/// One step of a [`busy`] ring: about ten a second.
+pub fn turn(b: &mut Batch, ring: Obj, step: u32) -> Result<(), LvError> {
+    b.angles(ring, 0, 360, (step % 12 * 30) as u16)
 }
 
 /// The new value when `e` says the user changed `o` (a slider's value, a roller's row).
@@ -234,8 +295,17 @@ mod tests {
         submit(&mut b, "fact");
         note(&mut b, l, "Open FMC Companion on your phone to allow this.").unwrap();
         submit(&mut b, "note");
+        paragraph(&mut b, l, "Mount Everest is the tallest, at 8,849 meters above sea level.").unwrap();
+        submit(&mut b, "paragraph");
+        message(&mut b, l, Glyph::Alert, "Can't reach your phone. Open FMC Companion.").unwrap();
+        submit(&mut b, "message");
+        let (_, r) = busy(&mut b, l, "What is the tallest mountain?", ACCENT).unwrap();
+        turn(&mut b, r, 13).unwrap();
+        submit(&mut b, "busy, turn");
         let (_, s) = slider_row(&mut b, l, "Volume", "40", (0, 100, 40), ACCENT).unwrap();
         submit(&mut b, "slider_row");
+        mic_action(&mut b, l, "Tap or hold to talk", ACCENT).unwrap();
+        submit(&mut b, "mic_action");
         show(&mut b, page, false).unwrap();
         submit(&mut b, "hide");
         let layer = layer(&mut b).unwrap();
@@ -281,6 +351,21 @@ pub fn recording_face(b: &mut Batch, parent: Obj, label: Obj, accent: i32) -> Re
     b.angles(cradle, 0, 180, 0)?;
     b.style(cradle, Prop::ArcColor, 0, color)?;
     b.align(cradle, Align::Center, 0, -5)
+}
+
+/// The big round microphone of a voice app's first screen: a [`round_action`] with its [`recording_face`], centred in
+/// a row of a list, `text` in grey under it (`""` for none). Subscribe the returned button to press and release for
+/// a hold gesture.
+pub fn mic_action(b: &mut Batch, parent: Obj, text: &str, accent: i32) -> Result<Obj, LvError> {
+    let row = plain(b, parent, MIC + if text.is_empty() { CARD_GAP } else { 2 * CARD_GAP + LINE_H })?;
+    let (button, label) = round_action(b, row, "", accent)?;
+    recording_face(b, button, label, accent)?;
+    b.align(button, Align::TopMid, 0, 0)?;
+    if !text.is_empty() {
+        let l = hint(b, row, text)?;
+        b.align(l, Align::BottomMid, 0, 0)?;
+    }
+    Ok(button)
 }
 
 /// A compact button for a fixed bottom action, or one of a pair. Position it with `align`.

@@ -11,6 +11,7 @@ use cmf_wp2_ui::{C, SIZE, Surface, font, text};
 const TOP: i32 = 118;
 const PITCH: i32 = 62;
 const ROW: (i32, i32, i32) = (76, 314, 54);
+const LIVES_LEFT: [&str; 10] = ["", "1 life", "2 lives", "3 lives", "4 lives", "5 lives", "6 lives", "7 lives", "8 lives", "9 lives"];
 const NAMES: [&str; 4] = ["Alerts", "Quiet at night", "From", "Until"];
 
 /// Whether a touch is on the name.
@@ -58,10 +59,14 @@ pub fn draw(sf: &mut impl Surface, a: &Alerts, p: &Pet, name: &str, focus: Optio
         }
         let mut b = [0; 11];
         let day = text::int((p.age / 86_400 + 1) as i32, &mut b);
-        let w = font::width(stage_name(p)) + font::width(", day ") + font::width(day);
+        let lives = if p.is_egg() { "" } else { LIVES_LEFT[p.lives() as usize] };
+        let gap = if p.is_egg() { "" } else { ", " };
+        let w = [stage_name(p), ", day ", day, gap, lives].into_iter().map(font::width).sum::<i32>();
         let x = font::draw(sf, C - w / 2, 76, stage_name(p), RIM.rgb565());
         let x = font::draw(sf, x, 76, ", day ", RIM.rgb565());
-        font::draw(sf, x, 76, day, RIM.rgb565());
+        let x = font::draw(sf, x, 76, day, RIM.rgb565());
+        let x = font::draw(sf, x, 76, gap, RIM.rgb565());
+        font::draw(sf, x, 76, lives, RIM.rgb565());
     }
     for (i, name) in NAMES.into_iter().enumerate() {
         let live = able && (i == 0 || (a.on && (i == 1 || a.quiet)));
@@ -128,6 +133,9 @@ mod tests {
             draw(&mut Fb::new(&mut q), &a, &pet, "Pixel", f, able, true);
             assert!(p == q, "row {i}");
         }
+        // the longest line under the name
+        let old = Pet { age: 999 * 86_400, ..pet };
+        draw(&mut Fb::new(&mut p), &a, &old, "Pixel", None, true, true);
         for (i, c) in p.iter().enumerate() {
             let (x, y) = (i as i32 % SIZE - C, i as i32 / SIZE - C);
             assert!(*c == 0 || x * x + y * y < 228 * 228);

@@ -47,10 +47,23 @@ struct Thing {
     kind: u8,
 }
 
+/// The best scores in the save: the low bytes first, which is all there was before 0.2.0.
+pub const BEST: usize = 4;
+
+pub fn encode(best: [u16; 2]) -> [u8; BEST] {
+    let [[a, x], [b, y]] = best.map(u16::to_le_bytes);
+    [a, b, x, y]
+}
+
+pub fn decode(b: &[u8]) -> [u16; 2] {
+    let at = |i: usize| b.get(i).copied().unwrap_or(0);
+    [0, 1].map(|i| u16::from_le_bytes([at(i), at(i + 2)]))
+}
+
 pub struct Game {
     /// 0 Catch, 1 Jump
     pub kind: usize,
-    pub score: u8,
+    pub score: u16,
     pub lives: u8,
     pub over: bool,
     ticks: u32,
@@ -276,7 +289,7 @@ fn put(bits: u64, x: i32) -> u128 {
 /// What the screen shows of a game, so only what changed is painted.
 pub struct Board {
     rows: [(u128, u128); ROWS as usize],
-    head: Option<(u8, u8)>,
+    head: Option<(u16, u8)>,
 }
 
 impl Board {
@@ -297,7 +310,7 @@ impl Board {
         }
         let head = (g.score, if g.kind == 0 { g.lives } else { 0 });
         if self.head.map(|h| h.0) != Some(head.0) {
-            sf.rect(C - 40, 40, 80, 28, 0);
+            sf.rect(C - 60, 40, 120, 28, 0); // five digits
             number(sf, g.score, 40, 3, INK.rgb565());
         }
         if g.kind == 0 && self.head.map(|h| h.1) != Some(head.1) {
@@ -330,14 +343,14 @@ impl Board {
     }
 }
 
-fn number(sf: &mut impl Surface, n: u8, y: i32, scale: i32, c: u16) {
+fn number(sf: &mut impl Surface, n: u16, y: i32, scale: i32, c: u16) {
     let mut b = [0; 11];
     let s = text::int(n as i32, &mut b);
     text::big(sf, C - text::big_width(s, scale) / 2, y, s, scale, c);
 }
 
 /// After a round.
-pub fn draw_over(sf: &mut impl Surface, g: &Game, best: u8, record: bool) {
+pub fn draw_over(sf: &mut impl Surface, g: &Game, best: u16, record: bool) {
     sf.rect(0, 0, SIZE, SIZE, 0);
     text::centre(sf, C, 96, if record { "New best!" } else { NAMES[g.kind] }, if record { RED } else { INK }.rgb565());
     number(sf, g.score, 150, 10, INK.rgb565());
@@ -360,7 +373,7 @@ pub fn hit(x: i32, y: i32) -> Option<usize> {
 }
 
 /// Which game?
-pub fn draw_menu(sf: &mut impl Surface, pick: usize, best: [u8; 2], all: bool) {
+pub fn draw_menu(sf: &mut impl Surface, pick: usize, best: [u16; 2], all: bool) {
     if all {
         sf.rect(0, 0, SIZE, SIZE, 0);
         font::centre(sf, C, 76, "Let's play!", INK.rgb565());
@@ -392,7 +405,7 @@ mod tests {
     use cmf_wp2_ui::Fb;
 
     /// Plays round `seed` as somebody quick would, up to `most` points.
-    fn play(kind: usize, seed: u32, most: u8, mut each: impl FnMut(&Game)) -> Game {
+    fn play(kind: usize, seed: u32, most: u16, mut each: impl FnMut(&Game)) -> Game {
         let mut g = Game::new(kind, seed.wrapping_mul(2_654_435_761));
         for _ in 0..30_000 {
             if kind == 0 {
@@ -451,12 +464,42 @@ mod tests {
     }
 
     #[test]
+    fn scores_beyond_a_byte() {
+        for kind in 0..2 {
+            assert_eq!(play(kind, 5, 300, |_| {}).score, 300);
+        }
+        for best in [[0, 0], [255, 256], [300, 65_535]] {
+            assert_eq!(decode(&encode(best)), best);
+        }
+        assert_eq!((decode(&[200, 7]), decode(&[])), ([200, 7], [0, 0]), "older saves");
+    }
+
+    /// Going from more digits to fewer, and in the round panel.
+    #[test]
+    fn big_scores_fit() {
+        let (mut p, mut q) = (vec![0; (SIZE * SIZE) as usize], vec![0; (SIZE * SIZE) as usize]);
+        let (mut g, mut board) = (Game::new(0, 1), Board::new());
+        for score in [65_535, 1000, 7] {
+            g.score = score;
+            board.draw(&mut Fb::new(&mut p), &g);
+            Board::new().draw(&mut Fb::new(&mut q), &g);
+            assert!(p == q, "{score}");
+        }
+        g.score = 65_535;
+        draw_over(&mut Fb::new(&mut p), &g, 65_535, true);
+        for (i, c) in p.iter().enumerate() {
+            let (x, y) = (i as i32 % SIZE - C, i as i32 / SIZE - C);
+            assert!(*c == 0 || x * x + y * y < 230 * 230, "({x},{y})");
+        }
+    }
+
+    #[test]
     fn menu() {
         assert_eq!((hit(233, 150), hit(233, 280), hit(233, 60), hit(10, 150)), (Some(0), Some(1), None, None));
         let (mut p, mut q) = (vec![0; (SIZE * SIZE) as usize], vec![0; (SIZE * SIZE) as usize]);
-        draw_menu(&mut Fb::new(&mut p), 0, [255, 3], true);
-        draw_menu(&mut Fb::new(&mut p), 1, [255, 3], false);
-        draw_menu(&mut Fb::new(&mut q), 1, [255, 3], true);
+        draw_menu(&mut Fb::new(&mut p), 0, [65_535, 3], true);
+        draw_menu(&mut Fb::new(&mut p), 1, [65_535, 3], false);
+        draw_menu(&mut Fb::new(&mut q), 1, [65_535, 3], true);
         assert!(p == q);
     }
 }

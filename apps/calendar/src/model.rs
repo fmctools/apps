@@ -5,6 +5,8 @@ use companion_rpc::{self as rpc, Call, Event};
 
 /// Events asked for (the week from today, at most this many; the RPC sends 32 at most).
 pub const MAX: usize = 32;
+/// How far ahead the chip on the watch face counts: its full ring, so it reads like a clock face.
+pub const AHEAD_MIN: i32 = 12 * 60;
 /// Poll while running.
 pub const PERIOD_MS: u32 = 300_000;
 /// While the phone asks the user: look again soon, the grant may come any moment.
@@ -176,6 +178,16 @@ impl Model {
         let start = day * 1440 + e.start as i32;
         (day, start, start + e.duration as i32)
     }
+
+    /// The start of the next event with a time, as a local minute from 1970, when it is [`AHEAD_MIN`] away at most.
+    pub fn next(&self, wall: i32) -> Option<i32> {
+        let today = wall - wall.rem_euclid(1440);
+        (0..self.n)
+            .filter(|&i| self.events[i].flags & Event::ALL_DAY == 0)
+            .map(|i| today + self.span(i, wall).1)
+            .filter(|at| (1..=AHEAD_MIN).contains(&(at - wall)))
+            .min()
+    }
 }
 
 #[cfg(test)]
@@ -234,6 +246,24 @@ mod tests {
         junk.load(&blob[..n - 1]);
         junk.load(b"C2\0\0\0\0\0");
         assert_eq!((junk.n, junk.fetched), (0, None));
+    }
+
+    #[test]
+    fn the_next_event_with_a_time() {
+        let mut m = Model::new();
+        m.ask_now(0);
+        m.poll(0).unwrap();
+        // all day, running since 7:30, 10:00, tomorrow 0:30
+        for (i, r) in [rec(0, 0, 1440, 1, ""), rec(0, 450, 60, 0, ""), rec(0, 600, 30, 0, ""), rec(1, 30, 30, 0, "")].iter().enumerate() {
+            m.reply(&msg(1, 0, i as u8, 4, r), 0, WALL);
+        }
+        let day = WALL - 480;
+        assert_eq!(m.n, 4);
+        assert_eq!(m.next(WALL), Some(day + 600));
+        assert_eq!(m.next(day + 600), None); // begun, and the next one is over 12 hours away
+        assert_eq!(m.next(day + 750), Some(day + 1470));
+        assert_eq!(m.next(day + 1445), Some(day + 1470)); // yesterday's answer
+        assert_eq!(m.next(day + 1470), None);
     }
 
     #[test]

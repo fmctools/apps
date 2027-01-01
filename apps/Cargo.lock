@@ -51,6 +51,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ask-claude"
+version = "0.1.0"
+dependencies = [
+ "cmf-look",
+ "cmf-wp2-app 0.1.0",
+ "companion-rpc",
+ "wp2-core",
+]
+
+[[package]]
 name = "authenticator"
 version = "0.1.0"
 dependencies = [
@@ -777,6 +787,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pure-pixel"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "companion-rpc",
+ "face-kit",
+]
+
+[[package]]
 name = "quiet-swarm"
 version = "0.1.0"
 dependencies = [
@@ -916,6 +936,14 @@ dependencies = [
 
 [[package]]
 name = "show-this"
+version = "0.1.0"
+dependencies = [
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+]
+
+[[package]]
+name = "signal-run"
 version = "0.1.0"
 dependencies = [
  "cmf-wp2-app 0.1.0",
@@ -1149,9 +1177,7 @@ dependencies = [
 name = "watch-replies-x"
 version = "0.1.0"
 dependencies = [
- "cmf-look",
  "cmf-wp2-app 0.1.0",
- "wp2-core",
 ]
 
 [[package]]

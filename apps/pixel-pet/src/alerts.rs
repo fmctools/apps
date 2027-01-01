@@ -139,13 +139,13 @@ mod tests {
         let (mut p, mut a) = (cat(NOON), loud());
         let mut calls = [0; 16];
         let mut n = 0;
-        while let Some(at) = a.next(&p) {
+        while let Some(at) = a.next(&p).filter(|_| n < 4) {
             p.live(at);
             a.called(&p);
             calls[n] = at;
             n += 1;
         }
-        assert_eq!(n, 4, "food, fun, a wash, skin and bones: then it gives up");
+        assert_eq!(n, 4, "food, fun, a wash, skin and bones");
         assert!(calls[..n].windows(2).all(|w| w[1] - w[0] >= GAP));
         assert!(p.skinny());
         // fed: the next time it is hungry it calls again
@@ -154,6 +154,20 @@ mod tests {
         }
         a.told(&p);
         assert!(a.next(&p).is_some());
+    }
+
+    #[test]
+    fn gives_up_after_nine_lives() {
+        let (mut p, mut a) = (cat(NOON), Alerts::new());
+        let mut n = 0;
+        while let Some(at) = a.next(&p) {
+            p.live(at);
+            a.called(&p);
+            n += 1;
+            assert!(n < 100);
+        }
+        assert!(p.waits(), "the last call is the new egg");
+        assert!((15..=25).contains(&n), "{n} calls in {} days", (p.at - NOON) / DAY);
     }
 
     #[test]

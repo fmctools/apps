@@ -43,9 +43,9 @@ mod device {
     /// Then the screen is only brought up to date this often.
     const STILL_MS: u32 = 20_000;
 
-    /// The save: the pet, the alerts, the name (its index + 1, 0 = none yet) and the best score of each game.
+    /// The save: the pet, the alerts, the name (its index + 1, 0 = none yet) and the best scores.
     const NAME_AT: usize = SAVED + alerts::SAVED;
-    const ALL: usize = NAME_AT + 3;
+    const ALL: usize = NAME_AT + 1 + game::BEST;
 
     /// One tick of a game.
     const TICK_MS: u32 = 33;
@@ -71,12 +71,12 @@ mod device {
     }
 
     /// Saves, and sets the alarm to match: the app can be ended without notice, so on every change.
-    fn keep(api: &Api, pet: &Pet, alerts: &Alerts, name: Option<usize>, best: [u8; 2]) {
+    fn keep(api: &Api, pet: &Pet, alerts: &Alerts, name: Option<usize>, best: [u16; 2]) {
         let mut b = [0; ALL];
         b[..SAVED].copy_from_slice(&pet.encode());
         b[SAVED..NAME_AT].copy_from_slice(&alerts.encode());
         b[NAME_AT] = name.map_or(0, |n| n as u8 + 1);
-        b[NAME_AT + 1..].copy_from_slice(&best);
+        b[NAME_AT + 1..].copy_from_slice(&game::encode(best));
         api.save(&b);
         let next = clock(api).and_then(|now| Some(alerts.next(pet)?.saturating_sub(now).max(1) * 1000));
         alarm(api, next.unwrap_or(0));
@@ -117,7 +117,7 @@ mod device {
     }
 
     /// The menu of games and the rounds. `keep` saves; its flag: the alarm went off meanwhile.
-    fn play(api: &'static Api, motor: &mut Motor, pet: &mut Pet, best: &mut [u8; 2], mut keep: impl FnMut(&Pet, [u8; 2], bool)) -> Played {
+    fn play(api: &'static Api, motor: &mut Motor, pet: &mut Pet, best: &mut [u16; 2], mut keep: impl FnMut(&Pet, [u16; 2], bool)) -> Played {
         static mut BOARD: Board = Board::new(); // too big for the stack
         let board = unsafe { &mut *core::ptr::addr_of_mut!(BOARD) };
         let mut screen = api;
@@ -244,11 +244,14 @@ mod device {
         let mut alerts = Alerts::decode(blob.get(SAVED..NAME_AT).or(blob.get(SAVED..)).unwrap_or(&[]));
         // a save from before the names has none: it is asked for
         let mut name = blob.get(NAME_AT).and_then(|&n| (n as usize).checked_sub(1)).filter(|&n| n < NAMES.len());
-        let mut best = [1, 2].map(|i| blob.get(NAME_AT + i).copied().unwrap_or(0));
+        let mut best = game::decode(blob.get(NAME_AT + 1..).unwrap_or(&[]));
         let mut pet = saved.unwrap_or_else(|| Pet::new(clock(api).unwrap_or(0)));
         // what it grew into while the app was closed is news too
-        let mut stage = pet.stage();
+        let (mut stage, mut lost) = (pet.stage(), pet.lost);
         live(api, &mut pet);
+        if pet.waits() {
+            name = None; // the next cat gets its own
+        }
         // the clock runs from here on: the pet ages from its first launch even if nothing else is saved
         let alarms = alarm(api, 0);
         let able = alarms == 0 || cfg!(wp2_sim);
@@ -278,12 +281,17 @@ mod device {
             if due(now, next) {
                 let still = !lit && due(now, input_at.wrapping_add(IDLE_MS));
                 live(api, &mut pet);
-                if pet.stage() != stage {
+                if pet.waits() {
+                    name = None;
+                }
+                if pet.stage() != stage || pet.lost > lost {
+                    let reply = if pet.lost > lost { Reply::LostLife } else { Reply::Grew };
                     stage = pet.stage();
                     seen = None; // an egg has another name
-                    show = Show { reply: Some(Reply::Grew), note: None, frame: 0 };
+                    show = Show { reply: Some(reply), note: None, frame: 0 };
                     keep(api, &pet, &alerts, name, best);
                 }
+                lost = pet.lost; // less again once the new egg is touched
                 if (show.reply.is_some() || show.note.is_some()) && show.frame >= REPLY_FRAMES {
                     show = Show { reply: None, note: None, frame: 0 };
                 }

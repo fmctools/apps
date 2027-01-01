@@ -75,11 +75,15 @@ A batch holds 2048 bytes. A row takes 200 to 500, so submit after every four or 
 | `delete_row(b, list, name, value, accent)` | a name in the accent | delete, reset. Its tap opens `confirm` |
 | `round_action(b, parent, name, accent)` | circular text action | subscribe to press and release on the same button |
 | `recording_face(b, button, label, accent)` | microphone on the enlarged button | replaces the label once without losing the hold gesture |
+| `busy(b, list, text, accent)`, `turn(b, ring, step)` | `message` with a turning ring instead of the circle | a wait of unknown length |
+| `mic_action(b, list, text, accent)` | a big round button with a microphone, centred, a hint under it | the first screen of an app you talk to: tap, or hold to talk |
 | `footer_button(b, parent, name, paired)` | compact single or paired pill | anchor final actions below scrolling content |
 | `hint(b, parent, text)` | short caption in the note font | secondary instructions |
 | `button_row(b, list, name)` | a lower card, its name centred | Back, Cancel or More, as the last row |
 | `fact(b, list, name, value)` | two lines, no card | something to read |
 | `note(b, list, text)` | grey text over several lines | an explanation, up to 128 bytes |
+| `paragraph(b, list, text)` | white text over several lines, on black | text to read: an answer, a message's body. Up to 128 bytes each |
+| `message(b, list, glyph, text)` | `empty`'s circle and text, for a list | an error or empty state with rows under it (Try again, Back) |
 
 A long name ends in dots. An icon is a 44×44 `bitmaps/name.png` on the card's color; at most 8 images, button glyphs
 included, exist at once.

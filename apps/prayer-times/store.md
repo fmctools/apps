@@ -1,6 +1,7 @@
 Islamic prayer times, worked out on the watch itself. The location comes from your phone through FMC Companion and
 is refreshed about once a day; from it the app computes Fajr, sunrise, Dhuhr, Asr, Maghrib and Isha for every day from
 the sun's position, so the times keep working without the phone nearby.
+Times are written the way the watch's clock is set, 12 or 24 hours.
 
 - **Main screen**: the next prayer with a big dot-matrix countdown (`1:12`), then the day's six times: the ones that
   have passed dimmed, the next one highlighted. After Isha it shows tomorrow's times, counting down to Fajr. Below:
@@ -9,7 +10,7 @@ the sun's position, so the times keep working without the phone nearby.
   League, Umm al-Qura, ISNA, Karachi), the **Asr** school (Shafi'i or Hanafi), the **high-latitude** rule for places
   where twilight lasts all night in summer (angle-based, a seventh of the night, or the middle of the night), the
   **Hijri** date moved by up to two days to match your local sighting, a ± minute adjustment for each time, the
-  location, its town and when it was updated, and **Update location** to ask the phone now. Tap the title or turn
+  **alerts**, the location, its town and when it was updated, and **Update location** to ask the phone now. Tap the title or turn
   the crown back to return.
 - **First start**: the app asks FMC Companion for your location. The first time, the phone shows a notification:
   open FMC Companion, **Apps**, **Prayer Times** and allow **location**. The watch says what it is waiting for
@@ -23,9 +24,11 @@ It can also live next to the watch face: long-press **Prayer Times** in Apps and
 prayer, the countdown and the day's remaining times one swipe from the face, or **Add widget** for a card with the
 next prayer and the two after it (for example `Asr 15:26`, then `Maghrib 17:57` and `Isha 19:14`).
 
-While the app or its page is on screen, the watch gives one short buzz when a prayer time comes. **There is no
-prayer-time alert otherwise:** a watch app can't wake itself up, so the times show when you open the app or its page.
-The widget card is brought up to date whenever the app or its page runs.
+**Alerts**: at each prayer time the watch wakes up and shows a notification with the prayer's name; do-not-disturb
+keeps it from vibrating. Until then a chip on the watch face runs down to the next prayer; tap it to open the app. Open the
+app once to start this, and turn **Alerts** off in its settings if you want neither. On the Watch 3 Pro, or with an older
+firmware, there is only one short buzz while the app or its page is on screen. The widget card is brought up to date at
+each prayer, and whenever the app or its page runs.
 
 The times follow the method of PrayTimes.org and Aladhan; tested against Aladhan for ten cities over the year, they
 agree to the minute (Asr within a minute; two in London and Oslo). Local mosques and printed timetables may add a few minutes
@@ -42,6 +45,8 @@ Companion answer, the location travels over Bluetooth readable by devices nearby
   paired with the watch. In its Apps tab, allow **location** for Prayer Times.
 - The [patched firmware](/firmware) with the channel key (2026-11-13 or later) and the [App Loader](/firmware)
   (2026-11-13 or later; 2026-11-15 or later for the page and the widget).
+- For the alerts: a Watch Pro 2 with firmware stub 28 or later; the countdown on the watch face needs stub 46 and App
+  Loader 8.
 - The watch's time zone, which it gets when it syncs with the Nothing X app on your phone. Until then the app asks
   you to set it.
 - Open it from the **Apps** row at the end of the watch's app list (list style, not the waterfall).

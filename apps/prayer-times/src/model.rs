@@ -8,6 +8,7 @@
 use crate::astro::{self, HighLat, Params, ASR, DHUHR, FAJR, ISHA, MAGHRIB, METHODS, N};
 use crate::hijri;
 use crate::text::{hhmm, place_ok, Place, Text, PLACE_MAX};
+use cmf_wp2_app::HourFormat;
 
 pub const NAMES: [&str; N] = ["Fajr", "Sunrise", "Dhuhr", "Asr", "Maghrib", "Isha"];
 /// The five prayers (sunrise is shown, never "next").
@@ -26,6 +27,8 @@ pub struct Settings {
     pub hanafi: bool,
     /// 0 angle-based, 1 a seventh of the night, 2 middle of the night.
     pub high_lat: u8,
+    /// No alarm at a prayer and no countdown on the watch face.
+    pub quiet: bool,
     /// Days added to the tabular Hijri date.
     pub hijri: i8,
     /// Minutes added to each time, Fajr .. Isha.
@@ -33,7 +36,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub const DEFAULT: Settings = Settings { method: 0, hanafi: false, high_lat: 0, hijri: 0, tune: [0; N] };
+    pub const DEFAULT: Settings = Settings { method: 0, hanafi: false, high_lat: 0, quiet: false, hijri: 0, tune: [0; N] };
 
     pub fn params(&self, ramadan: bool) -> Params {
         Params {
@@ -165,7 +168,7 @@ impl Stored {
         b[8..12].copy_from_slice(&loc.set_min.to_le_bytes());
         let s = &self.settings;
         b[12] = s.method;
-        b[13] = s.hanafi as u8;
+        b[13] = s.hanafi as u8 | (s.quiet as u8) << 1; // builds before 0.2 wrote 0 or 1: their alerts are on
         b[14] = s.high_lat;
         b[15] = s.hijri as u8;
         for i in 0..N {
@@ -203,9 +206,9 @@ impl Stored {
         for i in 0..N {
             tune[i] = b[16 + i] as i8;
         }
-        let s = Settings { method: b[12], hanafi: b[13] == 1, high_lat: b[14], hijri: b[15] as i8, tune };
+        let s = Settings { method: b[12], hanafi: b[13] & 1 != 0, quiet: b[13] & 2 != 0, high_lat: b[14], hijri: b[15] as i8, tune };
         let ok = (s.method as usize) < METHODS.len()
-            && b[13] <= 1
+            && b[13] <= 3
             && (s.high_lat as usize) < HIGH_LAT_NAMES.len()
             && s.hijri.abs() <= HIJRI_MAX
             && tune.iter().all(|t| t.abs() <= TUNE_MAX);
@@ -266,6 +269,8 @@ pub struct Plan {
     pub after: [Event; 2],
     /// Minutes until the next prayer, ≥ 1.
     pub left: i32,
+    /// Minutes between the prayer before it and the next one, ≥ `left`.
+    pub gap: i32,
 }
 
 impl Plan {
@@ -293,22 +298,41 @@ pub fn plan(s: &Settings, loc: &Location, c: &Clock) -> Option<Plan> {
     let next = ev[n];
     let after = [ev.get(n + 1).copied().unwrap_or(next), ev.get(n + 2).copied().unwrap_or(next)];
     let list = days[(next.day + 1) as usize];
+    // yesterday's five are in the list, so one always lies before; a tune may put two at the same minute
+    let gap = next.at - ev[n.saturating_sub(1)].at.min(c.min);
     let mut passed = [false; N];
     for i in 0..N {
         passed[i] = next.day as i32 * 1440 + list[i] <= c.min;
     }
-    Some(Plan { list_day: next.day, list, passed, next, after, left: next.at - c.min })
+    Some(Plan { list_day: next.day, list, passed, next, after, left: next.at - c.min, gap })
 }
 
-/// "Asr 15:26" (at most 15 chars: the stock card cuts longer lines).
-pub fn event_line(e: &Event) -> Text<16> {
+/// A prayer this long ago still rings: the alarm comes a moment late, or when the app that was open is gone.
+const RING_MIN: i32 = 3;
+
+/// The prayer that has just come: its minute from 1970 local, and which it is.
+pub fn came(s: &Settings, loc: &Location, c: &Clock) -> Option<(i64, usize)> {
+    let next = plan(s, loc, &Clock { min: c.min - RING_MIN, ..*c })?.next;
+    (next.at <= c.min).then_some((c.days * 1440 + next.at as i64, next.idx))
+}
+
+/// "Asr 15:26" or "Asr 3:26 PM" (at most 15 chars: the stock card cuts longer lines, so "Maghrib 10:05PM").
+pub fn event_line(e: &Event, hours: HourFormat) -> Text<16> {
+    let at = hhmm(e.at, hours);
     let mut t = Text::new();
-    t.push(NAMES[e.idx]).push(" ").push(hhmm(e.at).as_str());
+    t.push(NAMES[e.idx]).push(" ");
+    if NAMES[e.idx].len() + 1 + at.as_str().len() > 15 {
+        for part in at.as_str().split(' ') {
+            t.push(part);
+        }
+    } else {
+        t.push(at.as_str());
+    }
     t
 }
 
 /// The widget card: the next prayer as the title, the two after it below.
-pub fn widget(p: Option<&Plan>, stored: &Stored, zone_known: bool) -> (Text<24>, Text<40>) {
+pub fn widget(p: Option<&Plan>, stored: &Stored, zone_known: bool, hours: HourFormat) -> (Text<24>, Text<40>) {
     let mut v = Text::<40>::new();
     let title = match p {
         _ if stored.location.is_none() => {
@@ -324,8 +348,8 @@ pub fn widget(p: Option<&Plan>, stored: &Stored, zone_known: bool) -> (Text<24>,
             Text::from("Prayer Times")
         }
         Some(p) => {
-            v.push(event_line(&p.after[0]).as_str()).push("\n").push(event_line(&p.after[1]).as_str());
-            Text::from(event_line(&p.next).as_str())
+            v.push(event_line(&p.after[0], hours).as_str()).push("\n").push(event_line(&p.after[1], hours).as_str());
+            Text::from(event_line(&p.next, hours).as_str())
         }
     };
     (title, v)
@@ -344,7 +368,7 @@ mod tests {
     #[test]
     fn storage_round_trip() {
         let s = Stored {
-            settings: Settings { method: 2, hanafi: true, high_lat: 1, hijri: -2, tune: [-30, 0, 1, 2, 3, 30] },
+            settings: Settings { method: 2, hanafi: true, high_lat: 1, quiet: true, hijri: -2, tune: [-30, 0, 1, 2, 3, 30] },
             location: Some(Location { lat_d10: -339, lon_d10: 184, set_min: 20_000 * 1440 + 754, place: Place::from("Cape Town") }),
         };
         assert_eq!(Stored::decode(&s.encode()), Some(s));
@@ -363,7 +387,7 @@ mod tests {
         assert_eq!(Stored::decode(&good[..22]), None);
         assert_eq!(Stored::decode(b""), None);
         assert_eq!(Stored::decode(b"PT"), None);
-        for (i, v) in [(0, b'X'), (2, 0), (2, 4), (3, 2), (12, 5), (13, 2), (14, 3), (15, 3), (16, 31), (21, 0xE1), (22, 33), (23, 0xC3), (24, b'\n')] {
+        for (i, v) in [(0, b'X'), (2, 0), (2, 4), (3, 2), (12, 5), (13, 4), (14, 3), (15, 3), (16, 31), (21, 0xE1), (22, 33), (23, 0xC3), (24, b'\n')] {
             let mut b = good;
             b[i] = v;
             assert_eq!(Stored::decode(&b), None, "byte {i} = {v}");
@@ -395,7 +419,7 @@ mod tests {
         assert_eq!(s.location, Some(Location { set_min: 20_789 * 1440, ..CAIRO }));
         assert_eq!(s.location.unwrap().place.as_str(), "");
         assert_eq!(s.location.unwrap().set_day(), 20_789);
-        assert_eq!(s.settings, Settings { method: 2, hanafi: true, high_lat: 1, hijri: -1, tune: [5, 0, 0, 0, 0, 0] });
+        assert_eq!(s.settings, Settings { method: 2, hanafi: true, high_lat: 1, quiet: false, hijri: -1, tune: [5, 0, 0, 0, 0, 0] });
         assert!(stale(s.location.as_ref(), Some(20_790 * 1440 + 600)));
         // saved again, it is version 3
         assert_eq!(s.encode()[2], 3);
@@ -414,6 +438,27 @@ mod tests {
         let mut long = [0u8; BLOB];
         long[..22].copy_from_slice(&old_blob(2, 0));
         assert_eq!(Stored::decode(&long), None);
+    }
+
+    #[test]
+    fn rings_for_the_prayer_that_came() {
+        let s = Settings::DEFAULT;
+        let day = 20_517 * 1440;
+        // Asr is at 15:27, Isha at 19:14 (Cairo, 5 March 2026)
+        let asr = Some((day + 15 * 60 + 27, 3));
+        let at = |h, m| came(&s, &CAIRO, &clock(h, m));
+        assert_eq!((at(15, 26), at(15, 27), at(15, 29), at(15, 30)), (None, asr, asr, None));
+        let p = plan(&s, &CAIRO, &clock(15, 27)).unwrap();
+        assert_eq!((p.next.idx, p.gap, p.left), (4, p.left, p.left));
+        let p = plan(&s, &CAIRO, &clock(23, 0)).unwrap();
+        assert_eq!(p.gap - p.left, 23 * 60 - (19 * 60 + 14));
+        // at any minute of the day, midnight too, the ring is within the countdown
+        for m in 0..1440 {
+            let c = clock(m / 60, m % 60);
+            let p = plan(&s, &CAIRO, &c).unwrap();
+            assert!((1..=p.gap).contains(&p.left), "{m}");
+            assert!(came(&s, &CAIRO, &c).is_none_or(|(at, _)| (0..RING_MIN as i64).contains(&(c.abs() - at))), "{m}");
+        }
     }
 
     fn named(l: Location, name: &str) -> Location {
@@ -563,13 +608,22 @@ mod tests {
     /// The stock card wraps a line over 15 chars and cuts it with "…": every line of every card stays within.
     #[test]
     fn widget_lines_fit_the_card() {
+        for hours in [HourFormat::TwentyFour, HourFormat::Twelve] {
+            widget_lines_fit_the_card_in(hours);
+        }
+        let e = Event { day: 0, idx: MAGHRIB, at: 22 * 60 + 5 };
+        assert_eq!(event_line(&e, HourFormat::Twelve).as_str(), "Maghrib 10:05PM");
+        assert_eq!(event_line(&Event { day: 0, idx: MAGHRIB, at: 17 * 60 }, HourFormat::Twelve).as_str(), "Maghrib 5:00 PM");
+    }
+
+    fn widget_lines_fit_the_card_in(hours: HourFormat) {
         let s = Settings::DEFAULT;
         let stored = Stored { settings: s, location: Some(CAIRO) };
         let mut seen = 0;
         for h in 0..24 {
             for m in [0, 30] {
                 let p = plan(&s, &CAIRO, &clock(h, m));
-                let (t, v) = widget(p.as_ref(), &stored, true);
+                let (t, v) = widget(p.as_ref(), &stored, true, hours);
                 assert!(t.len() <= 23 && v.len() <= 39);
                 assert_eq!(lines(v.as_str()).len(), 2);
                 for l in core::iter::once(t.as_str()).chain(lines(v.as_str())) {
@@ -580,17 +634,18 @@ mod tests {
         }
         assert!(seen > 100);
         for (p, st, zone) in [(None, Stored::EMPTY, true), (None, stored, false), (None, stored, true)] {
-            let (t, v) = widget(p, &st, zone);
+            let (t, v) = widget(p, &st, zone, hours);
             for l in core::iter::once(t.as_str()).chain(lines(v.as_str())) {
                 assert!(l.chars().count() <= 15, "{l:?}");
             }
         }
         // the longest name with a time
         let e = Event { day: 0, idx: MAGHRIB, at: 23 * 60 + 59 };
-        assert_eq!(event_line(&e).as_str(), "Maghrib 23:59");
+        let longest = if hours == HourFormat::Twelve { "Maghrib 11:59PM" } else { "Maghrib 23:59" };
+        assert_eq!(event_line(&e, hours).as_str(), longest);
         let p = plan(&s, &CAIRO, &clock(14, 14)).unwrap();
-        let (t, v) = widget(Some(&p), &stored, true);
-        assert_eq!(t.as_str(), event_line(&p.next).as_str());
+        let (t, v) = widget(Some(&p), &stored, true, hours);
+        assert_eq!(t.as_str(), event_line(&p.next, hours).as_str());
         assert!(t.as_str().starts_with("Asr "));
         assert!(v.as_str().starts_with("Maghrib ") && v.as_str().contains("\nIsha "));
     }

@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Signal Run"
+summary = "Four signal lamps light up in a run that grows by one each round: tap it back"
+version = "0.1.0"
+author = "rolontloss"
+custom_ui = "game"
+screenshots = ["shots/watch.png", "shots/turn.png", "shots/result.png", "shots/start.png"]

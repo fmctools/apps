@@ -35,8 +35,8 @@ you leave keeps its time and is still right when you come back.
 
 ## Market today
 
-The third page asks "At a market today?" and answers Yes or No. On a market day it names the market and its hours.
-On other days it names the next market and its date.
+The third page asks "At a market today?" and answers Yes or No. On a market day it names the market and its hours, in the
+watch's 12 or 24 hour time. On other days it names the next market and its date.
 
 The phone gives the watch the market days for the week ahead whenever it updates your card, and the watch answers
 from those with its own clock. If the phone has not updated it for more than a week, the page asks you to open Moody

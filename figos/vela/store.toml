@@ -1,0 +1,5 @@
+name = "Vela Nav"
+summary = "Follow Vela on Android with a heading-up map, turn alerts and Home and Work shortcuts"
+version = "0.1.3"
+author = "arunk140"
+screenshots = ["shots/turn.png", "shots/shortcuts.png", "shots/arrived.png", "shots/waiting.png"]
