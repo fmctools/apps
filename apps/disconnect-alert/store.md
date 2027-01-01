@@ -1,3 +1,6 @@
+Category: Productivity & Utilities
+Companion: Standalone
+
 Never leave your phone behind. **Disconnect Alert** controls the Watch Pro 2 firmware's built-in phone-disconnect alert (stub 31+).
 
 When turned **On**, your watch plays a distinct double vibration and shows a `"Bluetooth — Phone disconnected"` notification popup the moment the Bluetooth link to your phone drops. Alerts are automatically silenced while **Do Not Disturb** (all-day or scheduled) is active.
