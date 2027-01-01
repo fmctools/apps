@@ -45,3 +45,7 @@ opt-level = "z"
 # Metrolist carries the Disc player, audio ring and artwork model; size-opt it like the other tight apps.
 [profile.release.package.metrolist]
 opt-level = "z"
+
+# Chicago Transit carries every bus stop for "Near me"; size-opt it like the other tight apps.
+[profile.release.package.chicago-transit]
+opt-level = "z"

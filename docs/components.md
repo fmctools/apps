@@ -57,6 +57,7 @@ A batch holds 2048 bytes. A row takes 200 to 500, so submit after every four or 
 | `confirm(b, question, accent)` | the question, an X and a check | before anything that can't be undone |
 | `empty(b, layer, glyph, text)` | a circle with a glyph and a line under it | nothing here yet; with `Glyph::Alert`, an error |
 | `pager`, `hpager` | full-screen pages with dots, vertical or horizontal | two to five read-outs of equal weight |
+| `list_in(b, page)`, `titled_list_in(b, page, text, color)` | a list or a titled list on a page of `pager` or `hpager`; the second also returns the title, to change | pages that each scroll: one place, team or day per page |
 | `music` | the stock music page | phone music controls |
 | `show(b, (root, bar), on)` | hides a list or brings it back with the crown | going to a sub-page and back; `b.del(root)` removes the sub-page |
 
@@ -80,6 +81,7 @@ A batch holds 2048 bytes. A row takes 200 to 500, so submit after every four or 
 | `footer_button(b, parent, name, paired)` | compact single or paired pill | anchor final actions below scrolling content |
 | `hint(b, parent, text)` | short caption in the note font | secondary instructions |
 | `button_row(b, list, name)` | a lower card, its name centred | Back, Cancel or More, as the last row |
+| `sign_row(b, list, mark, name, value, (big, unit))`, `set_hot` | a color mark, a name and its value, and a big value on the right with a unit under it, as a departure sign | the next train of a line, a team's score. `set_hot` draws the news in the accent |
 | `fact(b, list, name, value)` | two lines, no card | something to read |
 | `note(b, list, text)` | grey text over several lines | an explanation, up to 128 bytes |
 | `paragraph(b, list, text)` | white text over several lines, on black | text to read: an answer, a message's body. Up to 128 bytes each |
