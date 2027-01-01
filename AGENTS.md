@@ -56,6 +56,10 @@ y = 4, about 72 px wide, over every app: keep titles clear of the top ~30 px (`a
 
 ## Settings pages
 
+For native pages using only `fmc.get`, `fmc.set` and `fmc.haptic`, run `make sideload APP=<name>` and open
+`target/sideload/<name>-sideload.wp2app` in a compatible Companion. Keep the plain package for the watch.
+See [Sideload a settings page](docs/companion.md#sideload-a-settings-page).
+
 What can't be typed on the watch goes on a page on the phone, `apps/<name>/settings.html` or `figos/<id>/settings.html`.
 Start it with `make settings APP=<name>` and build it from the kit's web components; `docs/settings.md` has the
 attributes and what each one stores. The same markup looks like iOS on an iPhone and like Material 3 on Android; the kit
@@ -143,6 +147,12 @@ The user adds a widget or a page on the watch: long press on the app's row in Ap
 A face the same way: long press → "Watch face" (the row then says "Is the watch face"; the same row gives the stock
 face back). Details: `app-guide.md`, "Widget", "Page" and "Watch face". A "full-screen widget" means a page. A
 package with `FACE` installs on any loader; an older one just doesn't offer "Watch face".
+
+## Exercise and weather
+
+On Watch Pro 2 with the 2026-12-31 loader, the `Api::exercise_*` methods
+access workouts and `Api::weather()` reads the stock forecast. Handle missing data and older loaders.
+Test these calls in the emulator. See SDK `docs/abi-1.4.md`, “Exercise” and “Weather”.
 
 ## Memory and direct display
 

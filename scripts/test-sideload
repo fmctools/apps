@@ -29,7 +29,7 @@ for app in ("accent", "before-i-go", "did-i-already", "wallet"):
     make("build", app)
     assert plain.read_bytes() == watch and not bundle.exists(), app
 
-for app in ("fall-alert", "claude-usage", "home-assistant"):
+for app in ("ask-claude", "fall-alert", "claude-usage", "home-assistant"):
     make("sideload", app, "need the store page")
     assert not Path(f"target/sideload/{app}-sideload.wp2app").exists(), app
 
