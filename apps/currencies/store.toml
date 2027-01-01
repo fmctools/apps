@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Currencies"
+summary = "An amount in up to eight currencies at once, picked and ordered on your phone, with a widget card"
+version = "0.1.0"
+author = "Egor Kolesnikov"
+screenshots = ["shots/list.png", "shots/amount.png", "shots/card.png"]
