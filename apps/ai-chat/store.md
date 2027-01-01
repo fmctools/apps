@@ -1,4 +1,4 @@
-Category: Utilities
+Category: Communication & Assistants
 Companion: Companion Needed
 Companion link: https://github.com/IC-0n417/cmf-ai-chat
 

@@ -3,3 +3,4 @@ summary = "Chat with DeepSeek directly from your wrist. Type, dictate questions 
 version = "3.4.0"
 author = "IC-0n417"
 screenshots = ["shots/menu.png", "shots/keyboard.png", "shots/chat.png"]
+published = true
