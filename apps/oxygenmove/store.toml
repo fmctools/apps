@@ -3,3 +3,4 @@ summary = "Gyroscope air mouse for your PC with L/M/R clicks, crown scroll, and 
 version = "0.1.0"
 author = "icantbelieveitsazulene"
 screenshots = ["shots/main.png", "shots/sensitivity.png", "shots/settings.png"]
+published = "true"
