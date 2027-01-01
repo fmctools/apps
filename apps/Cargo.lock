@@ -649,6 +649,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "log-bridge"
+version = "0.1.0"
+dependencies = [
+ "cmf-look",
+ "cmf-wp2-app 0.1.0",
+ "wp2-core",
+]
+
+[[package]]
 name = "magic-8-ball"
 version = "0.1.0"
 dependencies = [
