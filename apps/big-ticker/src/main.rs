@@ -100,7 +100,7 @@ mod device {
         let Some(lv) = api.lv() else { return -95 };
         let _ = api.status_bar(false); // the app draws its own time (the watch face must)
         let Some(mut b) = Batch::new() else { return -1 };
-        if look::font(&mut b).and_then(|_| b.submit(&lv)).is_err() {
+        if look::font_layer(&mut b).and_then(|_| b.submit(&lv)).is_err() {
             return 1;
         }
         let m = unsafe { &mut *addr_of_mut!(MODEL) };

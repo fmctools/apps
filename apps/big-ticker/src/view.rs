@@ -1,7 +1,7 @@
 //! The big price screen, from `cmf-look`'s native components: time and ticker on top, huge dot-matrix price in the
-//! middle, change in green or red, phone status and a short hint below. On the watch face's always-on display it
-//! keeps the time, ticker, price and change in grey and hides the status and hint. Drawn whole on a reply, a crown
-//! turn, a tap or a minute change.
+//! middle, the percent change in green or red, phone status and a small hint below. On the watch face's always-on
+//! display it keeps the time, ticker, price and change in grey and hides the status and hint. Drawn whole on a
+//! reply, a crown turn, a tap or a minute change.
 
 use crate::model::{self, Buf, Model};
 use cmf_look::{self as look, Readout, dots};
@@ -17,11 +17,11 @@ pub const BIG_PX: usize = dots::room((BIG_W * dots::height(MAX_PITCH)) as usize)
 pub const UP: i32 = 0x3E0D;
 pub const DOWN: i32 = 0xF885;
 
-const SYMBOL_Y: i16 = 52;
-const PRICE_Y: i16 = 132;
-const CHANGE_Y: i16 = 232;
-const STATUS_Y: i16 = 312;
-const HINT_Y: i16 = 366;
+const SYMBOL_Y: i16 = 83;
+const PRICE_Y: i16 = 163;
+const CHANGE_Y: i16 = 263;
+const STATUS_Y: i16 = 343;
+const HINT_Y: i16 = 397;
 const LABEL_W: i32 = 418;
 
 pub struct Screen {
@@ -47,7 +47,7 @@ impl Screen {
         b.align(change, Align::TopMid, 0, CHANGE_Y)?;
         let status = look::small_caption(b, layer, "")?;
         b.align(status, Align::TopMid, 0, STATUS_Y)?;
-        let hint = look::small_caption(b, layer, "Tap: refresh  Crown: ticker")?;
+        let hint = look::tiny_caption(b, layer, "Tap: refresh  Crown: ticker")?;
         b.align(hint, Align::TopMid, 0, HINT_Y)?;
         Ok(Screen { layer, time, symbol, price, change, status, hint, ambient: false })
     }
@@ -166,7 +166,7 @@ mod tests {
             }
             b.clear();
         };
-        assert!(look::font(&mut b).is_ok());
+        assert!(look::font_layer(&mut b).is_ok());
         submit(&mut b);
         let px: &'static mut [u16] = Box::leak(Box::new([0u16; BIG_PX]));
         let mut s = Screen::new(&mut b, px).unwrap();

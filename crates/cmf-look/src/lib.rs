@@ -35,6 +35,8 @@ pub use parts::*;
 /// The system font (its own batch, first) and every label in it, white (first in the screen batch).
 pub use cmf_wp2_app::stock::theme;
 
+/// Font slot of [`tiny_caption`]'s 18 px font, opened by [`font_layer`] in place of the system font.
+pub const TINY_FONT: u8 = 0;
 /// Font slot of the clock's smaller font.
 pub const SMALL_FONT: u8 = 1;
 /// Font slot of [`big_text`]'s font, the largest the firmware has.
@@ -46,6 +48,16 @@ pub const NOTE_FONT: u8 = 3;
 /// all an app gets at once. Submit it as a batch of its own, before the screen.
 pub fn font(b: &mut Batch) -> Result<(), LvError> {
     stock::font(b)?;
+    b.font(SMALL_FONT, StockFont::F28M)?;
+    b.font(BIG_FONT, StockFont::F48M)?;
+    b.font(NOTE_FONT, StockFont::F24M)
+}
+
+/// Opens the fonts for a screen built only from layer components that also uses [`tiny_caption`]: slot 0 is the
+/// 18 px font ([`TINY_FONT`]), and [`SMALL_FONT`], [`BIG_FONT`] and [`NOTE_FONT`] are as in [`font`]. Submit it as a
+/// batch of its own, before the screen. Use [`font`] on any screen with stock rows or the system font.
+pub fn font_layer(b: &mut Batch) -> Result<(), LvError> {
+    b.font(TINY_FONT, StockFont::F18M)?;
     b.font(SMALL_FONT, StockFont::F28M)?;
     b.font(BIG_FONT, StockFont::F48M)?;
     b.font(NOTE_FONT, StockFont::F24M)
@@ -425,6 +437,16 @@ pub fn small_caption(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvEr
     let l = label(b, parent, text, GREY)?;
     b.style(l, Prop::TextFont, 0, NOTE_FONT as i32)?;
     b.size(l, CARD_W, NOTE_H)?;
+    b.style(l, Prop::TextAlign, 0, 2)?;
+    Ok(l)
+}
+
+/// An even smaller grey centred line in [`TINY_FONT`] (18 px), for a hint under a status line. Returns the label;
+/// place it with `b.align(l, Align::TopMid, 0, y)`. Open the fonts with [`font_layer`].
+pub fn tiny_caption(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
+    let l = label(b, parent, text, GREY)?;
+    b.style(l, Prop::TextFont, 0, i32::from(TINY_FONT))?;
+    b.size(l, CARD_W, 24)?;
     b.style(l, Prop::TextAlign, 0, 2)?;
     Ok(l)
 }
@@ -914,6 +936,13 @@ mod tests {
         empty(&mut b, l, Glyph::Plus, "No sets yet").unwrap();
         pill(&mut b, l, Fill::Grey, Glyph::Confirm).unwrap();
         caption(&mut b, l, "Weight").unwrap();
+        assert_eq!(lvcmd::validate(b.bytes(), &Table::new(), 0b1111), Ok(()));
+        let mut f = batch();
+        font_layer(&mut f).unwrap();
+        assert_eq!(lvcmd::validate(f.bytes(), &Table::new(), 0), Ok(()));
+        let mut b = batch();
+        let l = layer(&mut b).unwrap();
+        tiny_caption(&mut b, l, "Tap: refresh  Crown: ticker").unwrap();
         assert_eq!(lvcmd::validate(b.bytes(), &Table::new(), 0b1111), Ok(()));
     }
 

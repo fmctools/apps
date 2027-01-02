@@ -276,10 +276,6 @@ impl<const N: usize> Buf<N> {
     pub fn as_str(&self) -> &str {
         core::str::from_utf8(&self.buf[..self.len.min(N)]).unwrap_or("")
     }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
 }
 
 /// Formats a price (cents) with two decimals, e.g. `345.67`.
@@ -295,29 +291,17 @@ pub fn price_text<const N: usize>(price: i64, out: &mut Buf<N>) {
     out.push(b'0' + (p % 10) as u8);
 }
 
-/// Formats the change line: `+$3.10 (+0.95%)`, `+0.95%`, or `No change data`.
+/// Formats the change line: `+0.95%`, `-0.95%`, or `No change data`.
 pub fn change_text(quote: &Quote, out: &mut Buf<32>) {
-    if let Some(c) = quote.change {
-        out.push(if c > 0 { b'+' } else if c < 0 { b'-' } else { b' ' });
-        out.push(b'$');
-        let mut tmp = Buf::<16>::new();
-        price_text(c.abs(), &mut tmp);
-        out.str(tmp.as_str());
-    }
     if let Some(pct) = quote.pct {
-        let parens = !out.is_empty();
-        if parens {
-            out.str(" (");
-        }
         out.push(if pct > 0 { b'+' } else if pct < 0 { b'-' } else { b' ' });
         out.int((pct.unsigned_abs() / 100) as i64);
         out.push(b'.');
         let frac = pct.unsigned_abs() % 100;
         out.push(b'0' + (frac / 10) as u8);
         out.push(b'0' + (frac % 10) as u8);
-        out.str(if parens { "%)" } else { "%" });
-    }
-    if out.is_empty() {
+        out.push(b'%');
+    } else {
         out.str("No change data");
     }
 }
@@ -353,11 +337,16 @@ pub struct Model {
     url: Buf<123>,
     /// Wall minute when settings were last loaded.
     settings_at: i32,
+    /// When the crown last switched tickers, for the turn cooldown.
+    last_turn: Option<u32>,
     /// A quote changed in the round still in progress.
     round_fresh: bool,
     fresh: bool,
     dirty: bool,
 }
+
+/// Minimum gap between crown turns that switch tickers: a quick spin moves one ticker at a time.
+pub const TURN_COOLDOWN_MS: u32 = 400;
 
 /// Storage: magic, version, active, count, provider, period_s, symbols, quotes.
 const MAGIC: &[u8; 2] = b"BT";
@@ -397,6 +386,7 @@ impl Model {
             settings_expect: 0,
             url: Buf::new(),
             settings_at: 0,
+            last_turn: None,
             round_fresh: false,
             fresh: false,
             dirty: false,
@@ -610,14 +600,21 @@ impl Model {
         }
     }
 
-    /// Turn the crown to another ticker. Returns true if the active symbol changed.
+    /// Turn the crown to another ticker. Returns true if the active symbol changed. Turns within
+    /// [`TURN_COOLDOWN_MS`] of the last switch are ignored, so a quick spin moves one ticker at a time.
     pub fn turn(&mut self, delta: i16, now: u32) -> bool {
         let n = self.settings.count;
-        if n < 2 {
+        if n < 2 || delta == 0 {
             return false;
+        }
+        if let Some(last) = self.last_turn {
+            if now.wrapping_sub(last) < TURN_COOLDOWN_MS {
+                return false;
+            }
         }
         let step = if delta > 0 { 1isize } else { -1isize };
         self.settings.active = ((self.settings.active as isize + step).rem_euclid(n as isize)) as usize;
+        self.last_turn = Some(now);
         self.dirty = true;
         self.refresh(now);
         true
@@ -872,11 +869,31 @@ mod tests {
         let q = Quote { price: 34_567, change: Some(310), pct: Some(95), at: 100, exchange_min: Some(960) };
         let mut b = Buf::<32>::new();
         change_text(&q, &mut b);
-        assert_eq!(b.as_str(), "+$3.10 (+0.95%)");
+        assert_eq!(b.as_str(), "+0.95%");
         let pct_only = Quote { change: None, pct: Some(-95), ..q };
         let mut b = Buf::<32>::new();
         change_text(&pct_only, &mut b);
         assert_eq!(b.as_str(), "-0.95%");
+        let no_pct = Quote { change: Some(310), pct: None, ..q };
+        let mut b = Buf::<32>::new();
+        change_text(&no_pct, &mut b);
+        assert_eq!(b.as_str(), "No change data");
+    }
+
+    #[test]
+    fn crown_turns_wait_for_the_cooldown() {
+        let mut m = Model::new();
+        m.settings.set_symbols(b"SPY\nQQQ\nVIX");
+        assert!(m.turn(1, 1_000));
+        assert_eq!(m.settings.active, 1);
+        assert!(!m.turn(1, 1_200));
+        assert_eq!(m.settings.active, 1);
+        assert!(!m.turn(-1, 1_399));
+        assert!(m.turn(-1, 1_400));
+        assert_eq!(m.settings.active, 0);
+        assert!(!m.turn(1, 1_500));
+        assert!(m.turn(1, 1_800));
+        assert_eq!(m.settings.active, 1);
     }
 
     #[test]

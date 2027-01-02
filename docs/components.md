@@ -33,6 +33,9 @@ use cmf_look::{self as look, Batch, LvError, WHITE};
 look::font(&mut b)?;                       // the four fonts, once, in a batch of their own
 b.submit(&lv)?;
 
+// On a layer-only screen that uses tiny_caption, look::font_layer(&mut b)? opens the 18 px font in slot 0 instead
+// of the system font; SMALL_FONT, BIG_FONT and NOTE_FONT are unchanged.
+
 let accent = look::accent(api);            // the user's color; ask again on RESUME
 look::theme(&mut b)?;                      // first in the first screen's batch
 let (list, bar) = look::titled_list(&mut b, "Timer", accent)?;
@@ -92,6 +95,7 @@ included, exist at once.
 |---|---|---|
 | `caption(b, layer, text)` | a grey line at the top | what the screen is about |
 | `small_caption(b, layer, text)` | a smaller grey centred line, placed with `align` | a status or hint under a big readout |
+| `tiny_caption(b, layer, text)` | an 18 px grey centred line, placed with `align` | the smallest hint under a layer screen; open fonts with `font_layer` |
 | `clock_label(b, layer)` | the small white time at the top, written with `clock_text` | a screen or face that hides the loader status bar and shows its own time |
 | `big_text(b, layer, text, w)` | 48 px text, centred, wrapped | a message read from a distance |
 | `Readout` | a number in the stock's round dots | a countdown, the value a picker sets |
