@@ -20,7 +20,7 @@ pub const DOWN: i32 = 0xF885;
 const SYMBOL_Y: i16 = 83;
 const PRICE_Y: i16 = 163;
 const CHANGE_Y: i16 = 263;
-const STATUS_Y: i16 = 343;
+const STATUS_Y: i16 = 360;
 const HINT_Y: i16 = 397;
 const LABEL_W: i32 = 418;
 

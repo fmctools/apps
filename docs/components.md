@@ -33,8 +33,8 @@ use cmf_look::{self as look, Batch, LvError, WHITE};
 look::font(&mut b)?;                       // the four fonts, once, in a batch of their own
 b.submit(&lv)?;
 
-// On a layer-only screen that uses tiny_caption, look::font_layer(&mut b)? opens the 18 px font in slot 0 instead
-// of the system font; SMALL_FONT, BIG_FONT and NOTE_FONT are unchanged.
+// On a layer-only screen that uses tiny_caption and a larger clock, look::font_layer(&mut b)? opens the 18 px font
+// in slot 0 instead of the system font and the 36 px clock font in SMALL_FONT; BIG_FONT and NOTE_FONT are unchanged.
 
 let accent = look::accent(api);            // the user's color; ask again on RESUME
 look::theme(&mut b)?;                      // first in the first screen's batch

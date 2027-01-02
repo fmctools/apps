@@ -37,7 +37,7 @@ pub use cmf_wp2_app::stock::theme;
 
 /// Font slot of [`tiny_caption`]'s 18 px font, opened by [`font_layer`] in place of the system font.
 pub const TINY_FONT: u8 = 0;
-/// Font slot of the clock's smaller font.
+/// Font slot of the clock's font: 28 px in [`font`], 36 px in [`font_layer`].
 pub const SMALL_FONT: u8 = 1;
 /// Font slot of [`big_text`]'s font, the largest the firmware has.
 pub const BIG_FONT: u8 = 2;
@@ -53,12 +53,13 @@ pub fn font(b: &mut Batch) -> Result<(), LvError> {
     b.font(NOTE_FONT, StockFont::F24M)
 }
 
-/// Opens the fonts for a screen built only from layer components that also uses [`tiny_caption`]: slot 0 is the
-/// 18 px font ([`TINY_FONT`]), and [`SMALL_FONT`], [`BIG_FONT`] and [`NOTE_FONT`] are as in [`font`]. Submit it as a
-/// batch of its own, before the screen. Use [`font`] on any screen with stock rows or the system font.
+/// Opens the fonts for a screen built only from layer components that uses [`tiny_caption`] and a larger clock:
+/// slot 0 is the 18 px font ([`TINY_FONT`]), [`SMALL_FONT`] is the 36 px clock font, and [`BIG_FONT`] and
+/// [`NOTE_FONT`] are as in [`font`]. Submit it as a batch of its own, before the screen. Use [`font`] on any screen
+/// with stock rows or the system font.
 pub fn font_layer(b: &mut Batch) -> Result<(), LvError> {
     b.font(TINY_FONT, StockFont::F18M)?;
-    b.font(SMALL_FONT, StockFont::F28M)?;
+    b.font(SMALL_FONT, StockFont::F36M)?;
     b.font(BIG_FONT, StockFont::F48M)?;
     b.font(NOTE_FONT, StockFont::F24M)
 }
