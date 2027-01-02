@@ -35,7 +35,9 @@ pub use parts::*;
 /// The system font (its own batch, first) and every label in it, white (first in the screen batch).
 pub use cmf_wp2_app::stock::theme;
 
-/// Font slot of the clock's smaller font.
+/// Font slot of [`tiny_caption`]'s 18 px font, opened by [`font_layer`] in place of the system font.
+pub const TINY_FONT: u8 = 0;
+/// Font slot of the clock's font: 28 px in [`font`], 36 px in [`font_layer`].
 pub const SMALL_FONT: u8 = 1;
 /// Font slot of [`big_text`]'s font, the largest the firmware has.
 pub const BIG_FONT: u8 = 2;
@@ -47,6 +49,17 @@ pub const NOTE_FONT: u8 = 3;
 pub fn font(b: &mut Batch) -> Result<(), LvError> {
     stock::font(b)?;
     b.font(SMALL_FONT, StockFont::F28M)?;
+    b.font(BIG_FONT, StockFont::F48M)?;
+    b.font(NOTE_FONT, StockFont::F24M)
+}
+
+/// Opens the fonts for a screen built only from layer components that uses [`tiny_caption`] and a larger clock:
+/// slot 0 is the 18 px font ([`TINY_FONT`]), [`SMALL_FONT`] is the 36 px clock font, and [`BIG_FONT`] and
+/// [`NOTE_FONT`] are as in [`font`]. Submit it as a batch of its own, before the screen. Use [`font`] on any screen
+/// with stock rows or the system font.
+pub fn font_layer(b: &mut Batch) -> Result<(), LvError> {
+    b.font(TINY_FONT, StockFont::F18M)?;
+    b.font(SMALL_FONT, StockFont::F36M)?;
     b.font(BIG_FONT, StockFont::F48M)?;
     b.font(NOTE_FONT, StockFont::F24M)
 }
@@ -419,6 +432,26 @@ pub fn caption(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
     Ok(l)
 }
 
+/// A smaller grey centred line in [`NOTE_FONT`], for a status or hint under a big readout. Returns the label;
+/// place it with `b.align(l, Align::TopMid, 0, y)`. Unlike [`note`], it has no tappable or scrollable wrapper.
+pub fn small_caption(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
+    let l = label(b, parent, text, GREY)?;
+    b.style(l, Prop::TextFont, 0, NOTE_FONT as i32)?;
+    b.size(l, CARD_W, NOTE_H)?;
+    b.style(l, Prop::TextAlign, 0, 2)?;
+    Ok(l)
+}
+
+/// An even smaller grey centred line in [`TINY_FONT`] (18 px), for a hint under a status line. Returns the label;
+/// place it with `b.align(l, Align::TopMid, 0, y)`. Open the fonts with [`font_layer`].
+pub fn tiny_caption(b: &mut Batch, parent: Obj, text: &str) -> Result<Obj, LvError> {
+    let l = label(b, parent, text, GREY)?;
+    b.style(l, Prop::TextFont, 0, i32::from(TINY_FONT))?;
+    b.size(l, CARD_W, 24)?;
+    b.style(l, Prop::TextAlign, 0, 2)?;
+    Ok(l)
+}
+
 /// The stock confirm screen: the question in white, centred, and a pair of round buttons, the grey cancel (X) on
 /// the left and the accent confirm (check) on the right. It covers what is under it until `del(root)`.
 #[derive(Clone, Copy, Debug)]
@@ -645,6 +678,15 @@ impl Live {
     }
 }
 
+/// The small white time at the top of the screen ("04:08", glyphs at y 9..29), as [`Clock`] draws it. Use it on a
+/// screen that hides the loader's status bar and shows its own time (a watch face).
+pub fn clock_label(b: &mut Batch, parent: Obj) -> Result<Obj, LvError> {
+    let l = label(b, parent, "", WHITE)?;
+    b.style(l, Prop::TextFont, 0, i32::from(SMALL_FONT))?;
+    b.align(l, Align::TopMid, 0, CLOCK_Y)?;
+    Ok(l)
+}
+
 /// The time at the top of the screen, as the stock screens of the Watch 3 Pro show it ("04:08", white, its glyphs at
 /// y 9..29): the loader draws no status bar there. The Watch Pro 2's loader draws its own over every app, so there
 /// the clock stays empty. One label per screen that shows it, made before what scrolls over it (a list's cards cover
@@ -668,9 +710,7 @@ impl Clock {
         if !self.on || self.count == self.labels.len() {
             return Ok(());
         }
-        let l = label(b, parent, "", WHITE)?;
-        b.style(l, Prop::TextFont, 0, i32::from(SMALL_FONT))?;
-        b.align(l, Align::TopMid, 0, CLOCK_Y)?;
+        let l = clock_label(b, parent)?;
         self.labels[self.count] = l;
         self.count += 1;
         self.shown = None;
@@ -703,7 +743,7 @@ impl Clock {
 const CLOCK_Y: i16 = 7;
 
 /// "04:08": two digits each, as the stock screens write it.
-fn clock_text(hour: u8, minute: u8) -> [u8; 5] {
+pub fn clock_text(hour: u8, minute: u8) -> [u8; 5] {
     [b'0' + hour / 10 % 10, b'0' + hour % 10, b':', b'0' + minute / 10 % 10, b'0' + minute % 10]
 }
 
@@ -897,6 +937,13 @@ mod tests {
         empty(&mut b, l, Glyph::Plus, "No sets yet").unwrap();
         pill(&mut b, l, Fill::Grey, Glyph::Confirm).unwrap();
         caption(&mut b, l, "Weight").unwrap();
+        assert_eq!(lvcmd::validate(b.bytes(), &Table::new(), 0b1111), Ok(()));
+        let mut f = batch();
+        font_layer(&mut f).unwrap();
+        assert_eq!(lvcmd::validate(f.bytes(), &Table::new(), 0), Ok(()));
+        let mut b = batch();
+        let l = layer(&mut b).unwrap();
+        tiny_caption(&mut b, l, "Tap: refresh  Crown: ticker").unwrap();
         assert_eq!(lvcmd::validate(b.bytes(), &Table::new(), 0b1111), Ok(()));
     }
 

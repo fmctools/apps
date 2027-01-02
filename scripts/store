@@ -145,7 +145,7 @@ def raw_ui(folder):
     ponytail: a text search, not a parser; a reviewer sees what gets around it."""
     found = [f"{p.relative_to(ROOT)}: a font of its own" for p in sorted(folder.rglob("*")) if p.suffix.lower() in FONTS]
     for source in sorted(folder.rglob("*.rs")):
-        for n, line in enumerate(source.read_text().splitlines(), 1):
+        for n, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
             if match := RAW_UI.search(line.split("//")[0]):
                 found.append(f"{source.relative_to(ROOT)}:{n}: {match.group()}")
     return found
@@ -176,7 +176,7 @@ def only_dropped_published(base, name, files):
         return False
     old = store_toml_at(base, name)
     old.pop("published", None)
-    return old == tomllib.loads((ROOT / where(name) / "store.toml").read_text())
+    return old == tomllib.loads((ROOT / where(name) / "store.toml").read_text(encoding="utf-8"))
 
 
 def api(method, path, ok=True):
@@ -257,15 +257,15 @@ def listing(name):
         source = folder / f"{name}.c"
         if not source.is_file():
             raise ValueError(f"{name}: figos/{name}/{name}.c is missing")
-        manifest = figos_id(source.read_text())
+        manifest = figos_id(source.read_text(encoding="utf-8"))
         if manifest != name:
             raise ValueError(f"{name}: FIG_APP in figos/{name}/{name}.c says id {manifest!r}; "
                              f"it must be the folder's name, {name!r}")
     else:
-        cargo = tomllib.loads((folder / "Cargo.toml").read_text())
+        cargo = tomllib.loads((folder / "Cargo.toml").read_text(encoding="utf-8"))
         if cargo["package"]["name"] != name:
             raise ValueError(f"{name}: the crate in apps/{name}/Cargo.toml must be named {name!r}")
-    meta = tomllib.loads((folder / "store.toml").read_text())
+    meta = tomllib.loads((folder / "store.toml").read_text(encoding="utf-8"))
     for key, value in meta.items():
         if key not in KEYS:
             raise ValueError(f"{name}/store.toml: unknown key {key!r}")
@@ -280,7 +280,7 @@ def listing(name):
     if meta.get("custom_ui", CUSTOM_UI[0]) not in CUSTOM_UI:
         raise ValueError(f"{name}/store.toml: custom_ui must be one of {', '.join(CUSTOM_UI)}")
     version(meta["version"])
-    description = (folder / "store.md").read_text() if (folder / "store.md").exists() else ""
+    description = (folder / "store.md").read_text(encoding="utf-8") if (folder / "store.md").exists() else ""
     if len(description) > 8000:
         raise ValueError(f"{name}/store.md is longer than 8000 characters")
     if is_figos(name) and not re.search(r"^## Requirements\s*\n(?:(?!^## ).)*figOS firmware", description, re.M | re.S):
