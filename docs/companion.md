@@ -22,6 +22,7 @@ phone answers `UNAVAILABLE` and `caps` doesn't list it. Request and record layou
 | `audio.transcribe` | `transcription` | both | transcribe a recording with the user's speech settings |
 | `documents.list/read/create/write/append/delete` | `documents` | both | manage text files in a folder the user chooses for this app |
 | `http.get`, `http.request` | `http:<host>` | both | an HTTPS request to that host, body ≤ 2048 B |
+| `http.saved` | `saved:<host>` | both | a request the settings page saved, sent by name with a few values (below) |
 | `notifications` | `notifications` | Android | the notifications shown now |
 | `notify` | `notify` | both | a notification on the phone, or "find my phone" |
 | `storage.get`, `.put`, `.delete` | none | both | 64 KiB of the app's own data on the phone |
@@ -101,14 +102,19 @@ The page reaches the phone only through `fmc`. Every call returns a Promise:
 | `fmc.set(key, value)` | saves it; `""` deletes the key. A key is 1-16 of `A-Za-z0-9._-`, a value 1-512 bytes of UTF-8, no control characters but `\n` (a list, one item a line) |
 | `fmc.setHeader(host, name, value)` | a header for the app's requests to that host; `""` removes it. The host has no scheme, port or path |
 | `fmc.headers(host)` | the names of the headers set for that host. Nothing reads a value back |
-| `fmc.request(method, url, body)` | asks an allowed host, with its headers: `{status, body}`, at most 256 KiB |
+| `fmc.setQuery(host, name, value)` | a key the phone adds to the address of every request to that host (`?name=value`), for a service that takes it only there; `""` removes it |
+| `fmc.queries(host)` | the names of those keys |
+| `fmc.request(method, url, body, {keep})` | asks an allowed host, with its headers: `{status, body}`, at most 256 KiB. `keep: ["state"]` cuts a longer JSON reply to those fields |
+| `fmc.saveRequests({name: request})` | saves web requests for the watch to send by name (below); `null` deletes one |
+| `fmc.savedRequests()` | the names of the saved requests |
+| `fmc.allow(host)` | asks the user to allow the saved requests to that host |
 | `fmc.login(host, {authorize, token, client, scope})` | opens the host's sign-in and keeps the token as its `Authorization` header |
 | `fmc.logout(host)` | forgets that sign-in |
 
 A refused call throws an Error whose message is `invalid`, `token` (a token given to `set`), `full`,
 `denied` (the user said no) or `failed` (no answer). Turn it into a sentence that says what to do; the kit does.
 
-- **A secret goes to `setHeader`, never to `set`.** Everything in the store goes to the watch over Bluetooth, and anyone
+- **A secret goes to `setHeader` or `setQuery`, never to `set`.** Everything in the store goes to the watch over Bluetooth, and anyone
   nearby can read it there. Say so on the page. A header stays on the phone, in the Keychain or SecureStore.
 - **The user still has to allow the host.** After `setHeader` it's on the app's page with a switch; tell them to go back
   and turn it on.
@@ -126,6 +132,34 @@ release. A change to `settings.html` alone needs no new `version`. When the page
 keep the new page working with the old app too.
 
 To try one in a browser: `make settings APP=<name>`.
+
+### Requests the phone keeps
+
+When the watch asks a service for a few fixed things, save those requests on the phone. The watch then sends only a name
+and the values, so the address, the ids and the keys never cross Bluetooth, and the user allows these requests instead of
+any request to the host.
+
+```js
+await fmc.saveRequests({
+  dim1: {
+    method: "POST", url: url + "/api/services/light/turn_on",
+    body: { entity_id: light, brightness_pct: "$1" },
+    params: [{ type: "number", min: 1, max: 100 }], keep: [],
+  },
+})
+await fmc.allow(new URL(url).hostname)
+```
+
+```rust
+let msg = companion_rpc::http_saved(id, "dim1", &["40"]);
+```
+
+`$1` to `$9` are the watch's values. `keep` cuts a JSON reply to the fields the watch draws, `[]` to the status alone. On
+`NOT_FOUND` nothing is saved on this phone yet: show "Open Settings in FMC Companion". All the fields and
+limits: [apps.md](https://github.com/fmctools/companion/blob/main/docs/apps.md), "Saved requests".
+
+`setQuery`, `saveRequests`, `allow` and `keep` need FMC Companion 0.1.64 on Android, and on iOS a build from after
+2027-01-02. Check for `fmc.saveRequests` or `fmc.setQuery` and ask for an update when it's missing.
 
 ### Sideload a settings page
 

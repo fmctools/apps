@@ -76,6 +76,7 @@ pub mod method {
     pub const HTTP_GET: u8 = 0x40;
     pub const HTTP_REQUEST: u8 = 0x41;
     pub const AUDIO_TRANSCRIBE: u8 = 0x42;
+    pub const HTTP_SAVED: u8 = 0x43;
     pub const NOTIFICATIONS: u8 = 0x50;
     pub const NOTIFY: u8 = 0x51;
     pub const STORAGE_GET: u8 = 0x60;
@@ -274,6 +275,24 @@ pub fn weather(id: u8, days: u8, hours: u8) -> Msg {
 /// `http.get` of an `https://` URL of at most 123 bytes.
 pub fn http_get(id: u8, url: &str) -> Option<Msg> {
     request(id, method::HTTP_GET, url.as_bytes())
+}
+
+/// `http.saved`: the web request the app's settings page saved on the phone under `name` (`fmc.saveRequests`), with
+/// `values` for its `$1`, `$2` … as text (`"40"`, `"21.5"`), up to 9. The address, the ids and the keys in it stay on the
+/// phone. Same reply as `http.get`. [`NOT_FOUND`]: the page saved no such request on this phone. [`BAD_REQUEST`]: a
+/// value the request doesn't take, or a companion without the method. `None`: not a name, or over one message.
+pub fn http_saved(id: u8, name: &str, values: &[&str]) -> Option<Msg> {
+    if !storage_key_ok(name.as_bytes()) || values.len() > 9 {
+        return None;
+    }
+    let (mut args, mut n) = ([0u8; ARGS_MAX], 0);
+    for v in core::iter::once(&name).chain(values) {
+        let to = args.get_mut(n..n + 1 + v.len())?;
+        to[0] = v.len() as u8;
+        to[1..].copy_from_slice(v.as_bytes());
+        n += 1 + v.len();
+    }
+    request(id, method::HTTP_SAVED, &args[..n])
 }
 
 /// `notifications`: at most `limit` (1-10), Android only.
@@ -1120,6 +1139,11 @@ mod tests {
         assert_eq!(http_get(1, &long).unwrap().len(), MSG_MAX);
         assert!(http_get(1, &(long + "a")).is_none());
         assert!(notify(1, 0, &"x".repeat(65), "").is_none());
+        let long = "a".repeat(ARGS_MAX - 5);
+        assert_eq!(http_saved(1, "dim", &[&long]).unwrap().len(), MSG_MAX);
+        assert!(http_saved(1, "dim1", &[&long]).is_none());
+        assert!(http_saved(1, "dim", &["1"; 10]).is_none());
+        assert!(http_saved(1, "", &[]).is_none());
         assert!(storage_get(1, "a/b").is_none());
         let mut out = [0u8; JOINED_MAX];
         assert!(http_request(1, http::GET, "https://e.com", b"x", &mut out).is_none());

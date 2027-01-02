@@ -539,6 +539,33 @@ fn http() {
     }
 }
 
+/// Every filled request; of the refused ones, those with a name and values the watch can send.
+#[test]
+fn http_saved_requests() {
+    let v = vectors();
+    let mut sent = 0;
+    for r in v.get("saved").get("calls").arr() {
+        let (msg, note) = (r.get("message").hex(), r.get("note").str());
+        let mut parts = Vec::new();
+        let mut rest = &msg[5..];
+        while let Some((n, r)) = rest.split_first().filter(|(n, r)| r.len() >= **n as usize) {
+            let (part, r) = r.split_at(*n as usize);
+            parts.push(part);
+            rest = r;
+        }
+        let text: Option<Vec<&str>> = parts.iter().map(|p| std::str::from_utf8(p).ok()).collect();
+        let refused = !matches!(r.get("status"), J::Null);
+        let Some(text) = text.filter(|t| rest.is_empty() && t.first().is_some_and(|n| !n.is_empty())) else {
+            assert!(refused, "{note}");
+            continue;
+        };
+        let m = http_saved(msg[3], text[0], &text[1..]).unwrap();
+        assert_eq!(m.as_bytes(), msg, "{note}");
+        sent += 1;
+    }
+    assert!(sent >= 7);
+}
+
 #[test]
 fn notifications() {
     for r in vectors().get("notifications").arr() {
