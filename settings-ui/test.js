@@ -75,6 +75,21 @@ addEventListener("load", async () => {
     is("header", await fmc.headers("a.example"), ["Authorization"])
     is("secret gone", [token.value, token.placeholder], ["", "Saved"])
 
+    // the address and its secret are one save: another host needs the secret again, and the old host's goes
+    el("url").value = "https://b.example/x"
+    is("secret asked again", await save(), "Enter the token again: the saved one is for a.example.")
+    is("nothing moved", [await fmc.get("url"), await fmc.headers("a.example")], ["https://a.example/x", ["Authorization"]])
+    token.value = "def"
+    is("moved", await save(), "")
+    is("secret moved", [await fmc.get("url"), await fmc.headers("a.example"), await fmc.headers("b.example")], ["https://b.example/x", [], ["Authorization"]])
+    // hosts only a companion with phone-only values keeps a secret for: this pretend phone has none
+    for (const bad of ["https://my_host.example", "https://[::1]"]) {
+      el("url").value = bad
+      is(`${bad} refused`, (await save()).startsWith("Update FMC Companion"), true)
+      is(`${bad} not stored`, await fmc.get("url"), "https://b.example/x")
+    }
+    el("url").value = "https://b.example/x"
+
     // rows: the arrow keys and a drag give `items` the new order, twice, so Svelte and the page agree on the rows
     const order = () => [cards.items.map(c => c.title), [...cards.querySelectorAll(".row > :last-child")].map(b => b.firstChild.textContent.trim())]
     const both = (what, ...titles) => is(what, order(), [titles, titles])

@@ -387,10 +387,28 @@ fn parts_limit(id: u8, method: u8, payload: &[u8], max: usize) -> Option<Parts<'
 }
 
 /// `method ‖ url_len ‖ url ‖ body` into `out`; its length.
+/// A URL the phone takes: `https://…`, or one that starts with a phone-only value, `$_key$` then `/` or nothing, which
+/// the phone puts in front (companion miniapp-rpc, "Phone-only values"; a companion without them answers
+/// `BAD_REQUEST`). The address then never reaches the watch.
+pub fn url_ok(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("$_") else {
+        return false;
+    };
+    let Some(end) = rest.find('$') else {
+        return false;
+    };
+    end > 0
+        && storage_key_ok(&url.as_bytes()[1..end + 2])
+        && matches!(rest.as_bytes().get(end + 1), None | Some(b'/'))
+}
+
 fn http_payload(out: &mut [u8], method: u8, url: &str, body: &[u8]) -> Option<usize> {
     if method > http::DELETE
         || url.len() > 255
-        || !url.starts_with("https://")
+        || !url_ok(url)
         || (method == http::GET && !body.is_empty())
     {
         return None;
@@ -1125,6 +1143,31 @@ mod tests {
         assert!(http_request(1, http::GET, "https://e.com", b"x", &mut out).is_none());
         assert!(http_request(1, 5, "https://e.com", b"", &mut out).is_none());
         assert!(http_request(1, http::GET, "http://e.com", b"", &mut out).is_none());
+        for ok in [
+            "https://e.com",
+            "$_ha$/api/states/$_e1$#keep=state",
+            "$_base$",
+            "$_a.b-c$/x",
+        ] {
+            assert!(
+                http_request(1, http::GET, ok, b"", &mut out).is_some(),
+                "{ok}"
+            );
+        }
+        for bad in [
+            "$_$/x",
+            "$_ha/x",
+            "$ha$/x",
+            "$_ha$x",
+            "$_h a$/x",
+            "$_abcdefghijklmnop$/x",
+            "/api",
+        ] {
+            assert!(
+                http_request(1, http::GET, bad, b"", &mut out).is_none(),
+                "{bad}"
+            );
+        }
         assert!(
             storage_put(1, "k", &[0; JOINED_MAX - 2], &mut out).is_some_and(|p| p.total() == 9)
         );

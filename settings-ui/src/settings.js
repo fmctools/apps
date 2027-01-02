@@ -46,8 +46,13 @@ window.settings = (() => {
     let u
     try { u = new URL(f.value.trim()) } catch { fail("This isn't an address. It starts with https://", f) }
     if (u.protocol != "https:") fail("The address must start with https://", f)
-    if (!/^[a-z0-9.-]+$/.test(u.hostname)) fail("The address needs a host name, such as example.net.", f)
-    if (u.username || u.password) fail("Take the user name and password out of the address: it goes over Bluetooth.", f)
+    // an IPv6 address or a name with _ (some local names): only a companion with phone-only values keeps a token for one
+    const ipv6 = u.hostname.startsWith("[")
+    if (ipv6 && !fmc.phoneOnly) fail("Update FMC Companion to use an IPv6 address, or use the host's name or its IPv4 address.", f)
+    if (u.hostname.includes("_") && !fmc.phoneOnly) fail("Update FMC Companion to use a host name with _ in it, or use the host's IP address.", f)
+    if (!ipv6 && (u.hostname.length > 253 || !u.hostname.split(".").every(l => /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?$/.test(l))))
+      fail("The address needs a host name, such as example.net.", f)
+    if (u.username || u.password) fail("Take the user name and password out of the address.", f)
     u.hash = ""
     return u.href
   }
@@ -91,22 +96,26 @@ window.settings = (() => {
     b.textContent = f.value + (f.dataset.unit ?? "")
     f.style.setProperty("--at", (f.value - min) / ((f.max || 100) - min))
   }
-  const host = f => { try { return new URL(document.getElementsByName(f.dataset.for)[0]?.value ?? "").hostname } catch { return f.dataset.host } }
+  const hostOf = url => { try { return new URL(url).hostname } catch { return "" } }
+  const host = f => f.dataset.for ? hostOf(document.getElementsByName(f.dataset.for)[0]?.value ?? "") : f.dataset.host
+  const has = async (h, f) => !!h && (await fmc.headers(h)).some(n => n.toLowerCase() == f.dataset.header.toLowerCase())
 
   const load = async () => {
     const kept = await Promise.all([...stored()].map(async ([key, fs]) => [fs, await fmc.get(key)]))
     kept.forEach(([fs, v]) => write(fs, v))
     all(DRAWN).forEach(f => f.dispatchEvent(new Event("show")))
     for (const f of secrets()) {
-      const names = host(f) ? await fmc.headers(host(f)) : []
       f.value = ""
-      f.placeholder = names.some(n => n.toLowerCase() == f.dataset.header.toLowerCase()) ? "Saved" : "Not set"
+      f.placeholder = await has(host(f), f) ? "Saved" : "Not set"
     }
     ready = true
     return kit.loaded?.()
   }
 
   const save = async () => {
+    // a key that starts with _ stays on this phone: an older companion would hand it to the watch
+    const phoneOnly = [...stored()].find(([key, fs]) => key.startsWith("_") && fs[0].value.trim())
+    if (phoneOnly && !fmc.phoneOnly) fail("Update FMC Companion first: this version would send settings meant for this phone to the watch.", phoneOnly[1][0])
     const values = [...stored()].map(([key, fs]) => {
       let v = read(fs)
       try { v = check[key]?.(v) ?? v } catch (e) { fail(e.message, fs[0]) }
@@ -115,15 +124,38 @@ window.settings = (() => {
       if (bytes(v) > 512) fail("This is too much for the watch: 512 bytes at most.", fs[0])
       return [key, v, fs]
     })
-    const heads = secrets().filter(f => f.value.trim()).map(f => {
+    // the address and its token are one save: a token for a new host first, then the values (put back if one
+    // fails), and last the old host's token goes, so the phone never keeps a token for an address no longer saved
+    const before = new Map(await Promise.all(values.map(async ([key]) => [key, await fmc.get(key)])))
+    const heads = [], drops = []
+    for (const f of secrets()) {
       const pre = f.dataset.prefix ?? "", v = f.value.trim(), url = values.find(([k]) => k == f.dataset.for)?.[1]
+      const now = f.dataset.for ? hostOf(url) : f.dataset.host, was = f.dataset.for ? hostOf(before.get(f.dataset.for)) : now
+      const had = await has(was, f)
+      if (had && was != now) drops.push([was, f.dataset.header, ""])
+      if (!v) {
+        if (had && now && was != now) fail(`Enter the token again: the saved one is for ${was}.`, f)
+        continue
+      }
       const bare = pre && v.toLowerCase().startsWith(pre.toLowerCase()) ? v.slice(pre.length).trim() : v
       if (!/^[!-~]+$/.test(bare) || bare.length > 4000) fail("This isn't a token. Copy it again.", f)
       if (f.dataset.for && !url) fail("Enter the address the token is for.", document.getElementsByName(f.dataset.for)[0])
-      return [url ? new URL(url).hostname : f.dataset.host, f.dataset.header, pre + bare]
-    })
-    for (const [key, v, fs] of values) try { await fmc.set(key, v) } catch (e) { fail(e.message, fs[0]) }
-    for (const h of heads) await fmc.setHeader(...h)
+      heads.push([now, f.dataset.header, pre + bare, was != now])
+    }
+    const set = [], put = []
+    try {
+      for (const [h, n, v, fresh] of heads) { await fmc.setHeader(h, n, v); if (fresh) put.push([h, n, ""]) }
+      for (const [key, v, fs] of values) {
+        if (v == (before.get(key) ?? "")) continue
+        try { await fmc.set(key, v) } catch (e) { fail(e.message, fs[0]) }
+        set.push(key)
+      }
+    } catch (e) {
+      for (const key of set) await fmc.set(key, before.get(key) ?? "").catch(() => {})
+      for (const h of put) await fmc.setHeader(...h).catch(() => {})
+      throw e
+    }
+    for (const h of drops) await fmc.setHeader(...h)
     const text = await load()
     if (text) return text
     const ask = heads.length ? ` Then allow requests to ${heads[0][0]} on the app's page.` : ""
@@ -241,7 +273,9 @@ window.settings = (() => {
     document.addEventListener("change", e => /checkbox|radio|color/.test(e.target.type) && feel("tick"))
     document.addEventListener("input", e => e.target.ariaInvalid && clear(e.target))
     // only where something can be typed that isn't for everyone
-    const text = secrets().length ? "The token stays here. The rest goes over Bluetooth."
+    // a field whose key starts with _ stays on the phone too (save, above)
+    const text = document.querySelector(NAMED.replace("[name]", "[name^=_]")) ? "Some of this stays on this phone. The rest goes over Bluetooth."
+      : secrets().length ? "The token stays here. The rest goes over Bluetooth."
       : document.querySelector("input:not([type]), [type=text], [type=url], textarea") && "Goes over Bluetooth, where others could read it."
     if (text) (button?.closest("details") ?? form()).append(Object.assign(document.createElement("p"), { textContent: text }))
     if (/^#[0-9a-f]{6}$/i.test(form().dataset.accent)) paint(form().dataset.accent)

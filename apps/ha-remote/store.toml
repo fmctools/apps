@@ -1,6 +1,8 @@
 name = "Home Assistant"
-summary = "Control up to ten Home Assistant entities from your watch, with brightness sliders"
-version = "0.3.2"
+summary = "Control up to ten Home Assistant entities you pick, with brightness sliders"
+version = "0.5.1"
 author = "CMF Tech Community"
 screenshots = ["shots/watch.jpg"]
 
+# companion: left out until an FMC Companion for Android release has phone-only values; then its version here
+# and in store.md, "Requirements" (README.md, "store.toml"). iOS has no release number: the page checks fmc.phoneOnly.
