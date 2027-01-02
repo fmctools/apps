@@ -17,6 +17,11 @@ cmf_wp2_app::app_features!(FACE, cmf_wp2_app::MODEL_WP2);
 cmf_wp2_app::app_icon!();
 #[cfg(not(any(target_os = "none", wp2_sim)))]
 fn main() {}
+const PALETTE: [u16; 6] = [0xf900, 0xe340, 0x0468, 0x125c, 0x893a, 0xd053];
+static BAND: core::sync::atomic::AtomicU16 = core::sync::atomic::AtomicU16::new(PALETTE[0]);
+fn band_color() -> u16 {
+    BAND.load(core::sync::atomic::Ordering::Relaxed)
+}
 const WHITE: u16 = 0xffde;
 const MASK: [[u8; 5]; 10] = [
     [7, 5, 5, 5, 7],
@@ -39,7 +44,7 @@ fn background(a: &Api, left: i32, right: i32, top: i32, bottom: i32, half: i32) 
     }
     for (lo, hi, c) in [
         (86, 233 - half, 0),
-        (233 - half, 233 + half, 0xf900),
+        (233 - half, 233 + half, band_color()),
         (233 + half, 466, 0),
     ] {
         let y = top.max(lo);
@@ -190,17 +195,25 @@ fn caption(a: &Api, cx: i16, cy: i16, word: &[u8]) {
 
 fn settings(a: &Api, fps: u32, animate: bool) {
     a.rect(0, 0, 466, 466, 0);
-    caption(a, 233, 68, b"FRAME RATE");
-    caption(a, 233, 208, b"RETURN ANIM");
+    caption(a, 233, 53, b"FRAME RATE");
+    caption(a, 233, 160, b"RETURN ANIM");
     for (x, right) in [(151, false), (315, true)] {
-        let color = |selected| if selected { 0xf900 } else { 0x2104 };
-        a.rect(x - 78, 96, 156, 76, color((fps == 60) == right));
-        caption(a, x, 134, if right { b"60 FPS" } else { b"24 FPS" });
-        a.rect(x - 78, 236, 156, 76, color(animate == right));
-        caption(a, x, 274, if right { b"ON" } else { b"OFF" });
+        let color = |selected| if selected { band_color() } else { 0x2104 };
+        a.rect(x - 74, 76, 148, 60, color((fps == 60) == right));
+        caption(a, x, 106, if right { b"60 FPS" } else { b"24 FPS" });
+        a.rect(x - 74, 182, 148, 60, color(animate == right));
+        caption(a, x, 212, if right { b"ON" } else { b"OFF" });
     }
-    a.rect(142, 345, 182, 68, 0x4208);
-    caption(a, 233, 379, b"DONE");
+    caption(a, 233, 266, b"BAND COLOR");
+    for (index, &color) in PALETTE.iter().enumerate() {
+        let x = 83 + index as i16 * 60;
+        if color == band_color() {
+            a.rect(x - 28, 288, 56, 56, WHITE);
+        }
+        a.rect(x - 24, 292, 48, 48, color);
+    }
+    a.rect(142, 363, 182, 58, 0x4208);
+    caption(a, 233, 392, b"DONE");
     a.show();
 }
 
@@ -621,6 +634,7 @@ fn firework(a: &Api, age: i32, seed: u32) {
 fn run(a: &'static Api) -> i32 {
     a.status_bar(false);
     let (mut ambient, mut paused, mut seconds) = (false, false, false);
+    let mut ambient_refresh: Option<u32> = None;
     let mut last = [255; 4];
     let mut start = a.now();
     let mut moving = [true; 4];
@@ -634,9 +648,18 @@ fn run(a: &'static Api) -> i32 {
     let mut seed = 0u32;
     let mut last_shake = None;
     let mut returning = false;
-    let mut prefs = [0; 2];
+    let mut prefs = [0; 3];
     let loaded = a.load(&mut prefs);
-    let mut animate = loaded != 2 || prefs[1] != 0;
+    let mut selected = if loaded == 3 && (prefs[2] as usize) < PALETTE.len() {
+        prefs[2]
+    } else {
+        0
+    };
+    BAND.store(
+        PALETTE[selected as usize],
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    let mut animate = loaded < 2 || prefs[1] != 0;
     let mut fps = if loaded > 0 && matches!(prefs[0], 24 | 60) {
         prefs[0] as u32
     } else {
@@ -708,6 +731,7 @@ fn run(a: &'static Api) -> i32 {
                     start = now.wrapping_sub(500);
                 }
                 let ms = now.wrapping_sub(start).min(1000) as usize;
+                let animating = !ambient && (pulling || ms < 500);
                 let first_frame = instant || ms == 0;
                 let half = if entering {
                     sample(&[2, 5, 16, 39, 60, 65, 57, 51, 53, 54], ms * 24) as i16
@@ -725,7 +749,7 @@ fn run(a: &'static Api) -> i32 {
                             a.rect(0, 0, 466, 86, 0);
                             label(a, 0, 0xff26, &[b"JACKPOT"]);
                             previous_day = 0;
-                            a.rect(0, 179, 466, 108, 0xf900);
+                            a.rect(0, 179, 466, 108, band_color());
                         }
                     } else if (entering && first_frame) || previous_day != t.day {
                         a.rect(0, 0, 466, 86, 0);
@@ -738,7 +762,7 @@ fn run(a: &'static Api) -> i32 {
                             let top = if first_frame { 86 } else { 168 };
                             let bottom = if first_frame { 466 } else { 298 };
                             a.rect(left, top, width, (233 - half - top) as u16, 0);
-                            a.rect(left, 233 - half, width, (half * 2) as u16, 0xf900);
+                            a.rect(left, 233 - half, width, (half * 2) as u16, band_color());
                             a.rect(left, 233 + half, width, (bottom - 233 - half) as u16, 0);
                         }
                     }
@@ -891,6 +915,9 @@ fn run(a: &'static Api) -> i32 {
                     switch_from = None;
                 }
                 a.show();
+                if ambient && ambient_refresh.is_some_and(|at| a.now().wrapping_sub(at) >= 400) {
+                    ambient_refresh = None;
+                }
                 if crown.spinning() && landed < 4 && elapsed >= 2250 + landed * GAP {
                     let duty = [180, 280, 400, 550][landed as usize];
                     landed += 1;
@@ -898,7 +925,7 @@ fn run(a: &'static Api) -> i32 {
                         pulse = Some((a.now(), 26));
                     }
                 }
-                delay = if pulling || (!ambient && ms < 500) {
+                delay = if animating {
                     // Anchor all animation phases to one clock, including successive crown events.
                     let origin = cadence.map_or(now, |(origin, _)| origin);
                     let elapsed_ms = now.wrapping_sub(origin);
@@ -923,6 +950,13 @@ fn run(a: &'static Api) -> i32 {
                 };
             } else {
                 delay = 1000
+            }
+        }
+        // Re-publish the dim frame after the panel changes mode. Stop on wake.
+        if ambient && !paused {
+            if let Some(at) = ambient_refresh {
+                let age = a.now().wrapping_sub(at);
+                delay = delay.min(400u32.saturating_sub(age).max(80));
             }
         }
         // A motor deadline can fall between frames. Wait only until the earlier deadline.
@@ -974,13 +1008,14 @@ fn run(a: &'static Api) -> i32 {
             }
             if menu {
                 if e.kind == TOUCH_UP && held.take().is_some() {
-                    let old = (fps, animate);
+                    let old = (fps, animate, selected);
                     match (e.x, e.y) {
-                        (73..=228, 96..=171) => fps = 24,
-                        (237..=392, 96..=171) => fps = 60,
-                        (73..=228, 236..=311) => animate = false,
-                        (237..=392, 236..=311) => animate = true,
-                        (142..=323, 345..=412) => {
+                        (73..=228, 76..=135) => fps = 24,
+                        (237..=392, 76..=135) => fps = 60,
+                        (73..=228, 182..=241) => animate = false,
+                        (237..=392, 182..=241) => animate = true,
+                        (53..=412, 286..=348) => selected = ((e.x - 53) / 60) as u8,
+                        (142..=323, 363..=420) => {
                             menu = false;
                             entering = true;
                             returning = false;
@@ -991,8 +1026,12 @@ fn run(a: &'static Api) -> i32 {
                         }
                         _ => continue,
                     }
-                    if old != (fps, animate) {
-                        a.save(&[fps as u8, animate as u8]);
+                    if old != (fps, animate, selected) {
+                        a.save(&[fps as u8, animate as u8, selected]);
+                        BAND.store(
+                            PALETTE[selected as usize],
+                            core::sync::atomic::Ordering::Relaxed,
+                        );
                         settings(a, fps, animate);
                     }
                 }
@@ -1030,6 +1069,7 @@ fn run(a: &'static Api) -> i32 {
                 BUTTON => return 0,
                 PAUSE => paused = true,
                 RESUME => {
+                    ambient_refresh = ambient.then(|| a.now());
                     switch_from = None;
                     entering = true;
                     paused = false;
@@ -1038,6 +1078,7 @@ fn run(a: &'static Api) -> i32 {
                 AOD => {
                     switch_from = None;
                     ambient = e.delta != 0;
+                    ambient_refresh = ambient.then(|| a.now());
                     entering = !ambient;
                     paused = false;
                     last = [255; 4]
