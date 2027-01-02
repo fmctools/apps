@@ -92,6 +92,7 @@ included, exist at once.
 |---|---|---|
 | `caption(b, layer, text)` | a grey line at the top | what the screen is about |
 | `small_caption(b, layer, text)` | a smaller grey centred line, placed with `align` | a status or hint under a big readout |
+| `clock_label(b, layer)` | the small white time at the top, written with `clock_text` | a screen or face that hides the loader status bar and shows its own time |
 | `big_text(b, layer, text, w)` | 48 px text, centred, wrapped | a message read from a distance |
 | `Readout` | a number in the stock's round dots | a countdown, the value a picker sets |
 | `Digits` | dot digits, one of them turned by the crown | an amount set digit by digit |

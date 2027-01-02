@@ -1,7 +1,9 @@
 //! Big Ticker: one stock price, huge on the wrist, from FMC Companion's `http.get` on the phone.
 //!
-//! - Menu app / page (`WIDGET | PAGE`): the ticker, a huge dot-matrix price, the change in green or red, and how
-//!   fresh the quote is. Turn the crown to switch tickers, tap the screen to ask the phone now. BUTTON exits.
+//! - Menu app / page / watch face (`WIDGET | PAGE | FACE`): the time, the ticker, a huge dot-matrix price, the change
+//!   in green or red, and how fresh the quote is. Turn the crown to switch tickers, tap the screen to ask the phone
+//!   now. BUTTON exits from Apps; as the watch face the button stays with the watch.
+//! - Always-on display (`AOD`): the face draws only the time in grey and pauses quote requests until wake.
 //! - Widget card: the active ticker's price and change, written whenever they change.
 //!
 //! Settings (tickers, provider, refresh interval, optional Alpaca headers) are read from the phone's store with
@@ -25,17 +27,26 @@ cmf_look::glyph_slots!(0);
 mod device {
     use crate::model::{BLOB_MAX, Buf, Got, Model, wall_min};
     use crate::view::{BIG_PX, Screen};
-    use cmf_look::{self as look, Clock, Taps, dots};
+    use cmf_look::{self as look, Taps, dots};
     use cmf_wp2_app::lv::{Batch, Lv};
-    use cmf_wp2_app::{Api, BUTTON, CROWN, LV, PAUSE, RESUME};
+    use cmf_wp2_app::{AOD, Api, BUTTON, CROWN, LV, PAUSE, RESUME};
     use core::ptr::addr_of_mut;
 
     cmf_wp2_app::entry!(main);
     cmf_wp2_app::app_icon!();
-    cmf_wp2_app::app_features!(cmf_wp2_app::WIDGET | cmf_wp2_app::PAGE);
+    cmf_wp2_app::app_features!(cmf_wp2_app::WIDGET | cmf_wp2_app::PAGE | cmf_wp2_app::FACE);
 
     /// How often to look at the clock: the status line ages and quotes go stale.
     const TICK_MS: u32 = 30_000;
+
+    /// Milliseconds until the next minute starts, at least 1.
+    fn minute_wait(api: &Api) -> u32 {
+        api.time().map_or(60_000, |t| {
+            let s = u32::from(t.second.min(59));
+            let ms = u32::from(t.millis.min(999));
+            ((60 - s) * 1000).saturating_sub(ms).max(1)
+        })
+    }
 
     static mut MODEL: Model = Model::new();
     static mut BLOB: [u8; BLOB_MAX] = [0; BLOB_MAX];
@@ -52,16 +63,17 @@ mod device {
         lv: Lv,
         b: Batch,
         s: Screen,
-        clock: Clock,
         m: &'static mut Model,
         card: Option<(Buf<23>, Buf<39>)>,
+        ambient: bool,
     }
 
     impl App {
         fn draw(&mut self) {
-            let shown = self.s.update(&mut self.b, self.m, wall(self.api));
-            let clock = self.clock.tick(&mut self.b, self.api);
-            if shown.and_then(|_| clock).is_ok() {
+            let wall = wall(self.api);
+            let time = self.api.time().map(|t| (t.hour, t.minute));
+            let shown = self.s.update(&mut self.b, self.m, wall, time, self.ambient);
+            if shown.is_ok() {
                 let _ = self.b.submit(&self.lv);
             }
             self.b.clear();
@@ -83,6 +95,7 @@ mod device {
 
     fn main(api: &'static Api) -> i32 {
         let Some(lv) = api.lv() else { return -95 };
+        let _ = api.status_bar(false); // the app draws its own time (the watch face must)
         let Some(mut b) = Batch::new() else { return -1 };
         if look::font(&mut b).and_then(|_| b.submit(&lv)).is_err() {
             return 1;
@@ -100,24 +113,28 @@ mod device {
         if Screen::tappable(&mut b, s.layer()).is_err() {
             return 3;
         }
-        let mut clock = Clock::new(api);
-        if clock.add(&mut b, cmf_look::ROOT).is_err() {
-            return 4;
-        }
         if b.submit(&lv).is_err() {
             return 5;
         }
         b.clear();
-        let mut app = App { api, lv, b, s, clock, m, card: None };
+        let mut app = App { api, lv, b, s, m, card: None, ambient: false };
         app.draw();
         let mut paused = false;
         let mut settings_pending = false;
         let mut taps = Taps::new();
         let mut msg = [0u8; cmf_wp2_app::MSG_MAX];
+        let mut shown_min: Option<(u8, u8)> = None;
         loop {
-            let wait = if paused { u32::MAX } else { app.m.wait(api.now()).min(TICK_MS).min(app.clock.wait(api).unwrap_or(u32::MAX)) };
+            let wait = if paused {
+                u32::MAX
+            } else if app.ambient {
+                minute_wait(api)
+            } else {
+                app.m.wait(api.now()).min(TICK_MS)
+            };
             let e = api.event(wait);
-            if !paused {
+            let awake = !paused && !app.ambient;
+            if awake {
                 if let Some(req) = app.m.poll(api.now()) {
                     let _ = api.send(&req);
                 }
@@ -129,19 +146,29 @@ mod device {
                     settings_changed = true;
                     settings_pending = true;
                 }
-                if !paused && app.m.reply(r, api.now(), wall(api)) == Got::Changed {
+                if awake && app.m.reply(r, api.now(), wall(api)) == Got::Changed {
                     app.draw();
                 }
             }
-            if settings_changed && !paused {
+            if settings_changed && awake {
                 app.m.start(api.now());
                 settings_pending = false;
             }
             let Some(e) = e else {
                 if !paused {
-                    app.draw();
+                    if app.ambient {
+                        let now_min = api.time().map(|t| (t.hour, t.minute));
+                        if now_min.is_some() && now_min != shown_min {
+                            shown_min = now_min;
+                            app.draw();
+                        }
+                    } else {
+                        app.draw();
+                    }
                 }
-                app.keep();
+                if !app.ambient {
+                    app.keep();
+                }
                 continue;
             };
             match e.kind {
@@ -156,6 +183,8 @@ mod device {
                 }
                 RESUME => {
                     paused = false;
+                    app.ambient = false;
+                    shown_min = None;
                     if settings_pending {
                         settings_pending = false;
                         app.m.start(api.now());
@@ -164,13 +193,33 @@ mod device {
                     }
                     app.draw();
                 }
-                CROWN if !paused => {
+                AOD if !paused => {
+                    let ambient = e.delta != 0;
+                    if ambient != app.ambient {
+                        if ambient {
+                            app.keep();
+                            app.ambient = true;
+                            shown_min = api.time().map(|t| (t.hour, t.minute));
+                        } else {
+                            app.ambient = false;
+                            shown_min = None;
+                            if settings_pending {
+                                settings_pending = false;
+                                app.m.start(api.now());
+                            } else {
+                                app.m.resume(api.now(), wall(api));
+                            }
+                        }
+                        app.draw();
+                    }
+                }
+                CROWN if awake => {
                     if app.m.turn(e.delta, api.now()) {
                         taps.cancel();
                         app.draw();
                     }
                 }
-                LV if !paused => {
+                LV if awake => {
                     if let Some(obj) = taps.event(&e, api.now()) {
                         if obj == app.s.layer() {
                             app.m.refresh(api.now());
@@ -180,7 +229,9 @@ mod device {
                 }
                 _ => {}
             }
-            app.keep();
+            if !app.ambient {
+                app.keep();
+            }
         }
     }
 }

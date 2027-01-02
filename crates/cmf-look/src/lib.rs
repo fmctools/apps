@@ -655,6 +655,15 @@ impl Live {
     }
 }
 
+/// The small white time at the top of the screen ("04:08", glyphs at y 9..29), as [`Clock`] draws it. Use it on a
+/// screen that hides the loader's status bar and shows its own time (a watch face).
+pub fn clock_label(b: &mut Batch, parent: Obj) -> Result<Obj, LvError> {
+    let l = label(b, parent, "", WHITE)?;
+    b.style(l, Prop::TextFont, 0, i32::from(SMALL_FONT))?;
+    b.align(l, Align::TopMid, 0, CLOCK_Y)?;
+    Ok(l)
+}
+
 /// The time at the top of the screen, as the stock screens of the Watch 3 Pro show it ("04:08", white, its glyphs at
 /// y 9..29): the loader draws no status bar there. The Watch Pro 2's loader draws its own over every app, so there
 /// the clock stays empty. One label per screen that shows it, made before what scrolls over it (a list's cards cover
@@ -678,9 +687,7 @@ impl Clock {
         if !self.on || self.count == self.labels.len() {
             return Ok(());
         }
-        let l = label(b, parent, "", WHITE)?;
-        b.style(l, Prop::TextFont, 0, i32::from(SMALL_FONT))?;
-        b.align(l, Align::TopMid, 0, CLOCK_Y)?;
+        let l = clock_label(b, parent)?;
         self.labels[self.count] = l;
         self.count += 1;
         self.shown = None;
@@ -713,7 +720,7 @@ impl Clock {
 const CLOCK_Y: i16 = 7;
 
 /// "04:08": two digits each, as the stock screens write it.
-fn clock_text(hour: u8, minute: u8) -> [u8; 5] {
+pub fn clock_text(hour: u8, minute: u8) -> [u8; 5] {
     [b'0' + hour / 10 % 10, b'0' + hour % 10, b':', b'0' + minute / 10 % 10, b'0' + minute % 10]
 }
 

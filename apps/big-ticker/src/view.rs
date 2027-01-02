@@ -1,5 +1,6 @@
-//! The big price screen, from `cmf-look`'s native components: ticker on top, huge dot-matrix price in the middle,
-//! change in green or red, phone status and a short hint below. Drawn whole on a reply, a crown turn or a tap.
+//! The big price screen, from `cmf-look`'s native components: time and ticker on top, huge dot-matrix price in the
+//! middle, change in green or red, phone status and a short hint below. On the watch face's always-on display it
+//! draws only the time in grey. Drawn whole on a reply, a crown turn, a tap or a minute change.
 
 use crate::model::{self, Buf, Model};
 use cmf_look::{self as look, Readout, dots};
@@ -24,16 +25,21 @@ const LABEL_W: i32 = 418;
 
 pub struct Screen {
     layer: Obj,
+    time: Obj,
     symbol: Obj,
     price: Readout,
     change: Obj,
     status: Obj,
+    hint: Obj,
+    aod_time: Obj,
+    ambient: bool,
 }
 
 impl Screen {
     pub fn new(b: &mut Batch, px: &'static mut [u16]) -> Result<Screen, LvError> {
         look::theme(b)?;
         let layer = look::layer(b)?;
+        let time = look::clock_label(b, layer)?;
         let symbol = look::big_text(b, layer, "", LABEL_W)?;
         b.align(symbol, Align::TopMid, 0, SYMBOL_Y)?;
         let price = Readout::new(b, layer, px, BIG_W)?;
@@ -43,14 +49,57 @@ impl Screen {
         b.align(status, Align::TopMid, 0, STATUS_Y)?;
         let hint = look::small_caption(b, layer, "Tap: refresh  Crown: ticker")?;
         b.align(hint, Align::TopMid, 0, HINT_Y)?;
-        Ok(Screen { layer, symbol, price, change, status })
+        let aod_time = look::big_text(b, layer, "", LABEL_W)?;
+        look::ink(b, aod_time, look::GREY)?;
+        b.flags(aod_time, &[Flag::Hidden], &[])?;
+        Ok(Screen { layer, time, symbol, price, change, status, hint, aod_time, ambient: false })
     }
 
     pub fn layer(&self) -> Obj {
         self.layer
     }
 
-    pub fn update(&mut self, b: &mut Batch, m: &Model, wall: i32) -> Result<(), LvError> {
+    fn show_mode(&mut self, b: &mut Batch) -> Result<(), LvError> {
+        let normal = [self.time, self.symbol, self.change, self.status, self.hint];
+        if self.ambient {
+            for o in normal {
+                b.flags(o, &[Flag::Hidden], &[])?;
+            }
+            b.flags(self.price.img, &[Flag::Hidden], &[])?;
+            b.flags(self.aod_time, &[], &[Flag::Hidden])
+        } else {
+            for o in normal {
+                b.flags(o, &[], &[Flag::Hidden])?;
+            }
+            b.flags(self.price.img, &[], &[Flag::Hidden])?;
+            b.flags(self.aod_time, &[Flag::Hidden], &[])
+        }
+    }
+
+    /// Draws the full screen, or only the grey time on the always-on display.
+    pub fn update(
+        &mut self,
+        b: &mut Batch,
+        m: &Model,
+        wall: i32,
+        time: Option<(u8, u8)>,
+        ambient: bool,
+    ) -> Result<(), LvError> {
+        if ambient != self.ambient {
+            self.ambient = ambient;
+            self.show_mode(b)?;
+        }
+        if ambient {
+            if let Some((hour, minute)) = time {
+                let text = look::clock_text(hour, minute);
+                b.text(self.aod_time, core::str::from_utf8(&text).unwrap_or(""))?;
+            }
+            return Ok(());
+        }
+        if let Some((hour, minute)) = time {
+            let text = look::clock_text(hour, minute);
+            b.text(self.time, core::str::from_utf8(&text).unwrap_or(""))?;
+        }
         let mut title = Buf::<24>::new();
         title.str(m.settings.symbol(m.settings.active));
         title.str(" USD");
@@ -125,13 +174,20 @@ mod tests {
         let mut s = Screen::new(&mut b, px).unwrap();
         submit(&mut b);
         let mut m = Model::new();
-        s.update(&mut b, &m, 1000).unwrap();
+        s.update(&mut b, &m, 1000, Some((10, 42)), false).unwrap();
         submit(&mut b);
         m.quotes[0] = Some(Quote { price: 34_567, change: Some(310), pct: Some(95), at: 1000, exchange_min: Some(960) });
-        s.update(&mut b, &m, 1005).unwrap();
+        s.update(&mut b, &m, 1005, Some((10, 42)), false).unwrap();
+        submit(&mut b);
+        // Always-on display: the grey time alone, then the full face again on wake.
+        s.update(&mut b, &m, 1005, Some((10, 43)), true).unwrap();
+        submit(&mut b);
+        s.update(&mut b, &m, 1006, Some((10, 43)), true).unwrap();
+        submit(&mut b);
+        s.update(&mut b, &m, 1006, Some((10, 43)), false).unwrap();
         submit(&mut b);
         m.quotes[0] = Some(Quote { price: 1_234_567, change: Some(-310), pct: Some(-95), at: 1000, exchange_min: None });
-        s.update(&mut b, &m, 1005).unwrap();
+        s.update(&mut b, &m, 1005, Some((10, 44)), false).unwrap();
         submit(&mut b);
         let _ = Settings::default_settings();
     }

@@ -6,6 +6,8 @@ The first time, the watch says "Allow on phone": open FMC Companion, Apps, Big T
 
 Add a page next to the watch face (long-press Big Ticker in Apps → Add page) for a one-swipe big price, or Add widget for a card with the price and change.
 
+Make it the watch face too (long-press Big Ticker in Apps → Watch face): the face shows the time, the active ticker and its price, and with Always-on display on it dims to just the time in grey until you wake the watch. Watch face and always-on display need patched firmware stub 27 and a matching App Loader; on older firmware the app still works as an app, page and widget.
+
 ## Requirements
 
 The [patched firmware](/firmware), the [App Loader](/firmware), and [FMC Companion](https://fmc.tools) running next to Nothing X on your phone.
