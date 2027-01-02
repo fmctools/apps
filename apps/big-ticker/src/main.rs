@@ -3,7 +3,8 @@
 //! - Menu app / page / watch face (`WIDGET | PAGE | FACE`): the time, the ticker, a huge dot-matrix price, the change
 //!   in green or red, and how fresh the quote is. Turn the crown to switch tickers, tap the screen to ask the phone
 //!   now. BUTTON exits from Apps; as the watch face the button stays with the watch.
-//! - Always-on display (`AOD`): the face draws only the time in grey and pauses quote requests until wake.
+//! - Always-on display (`AOD`): the face dims time, ticker, price and change to grey and keeps asking the phone for
+//!   quotes at the refresh interval, redrawing as answers arrive.
 //! - Widget card: the active ticker's price and change, written whenever they change.
 //!
 //! Settings (tickers, provider, refresh interval, optional Alpaca headers) are read from the phone's store with
@@ -85,10 +86,12 @@ mod device {
                 let n = self.m.save(blob);
                 self.api.save(&blob[..n]);
             }
-            let card = self.m.widget(wall(self.api));
-            if self.card != Some(card) {
-                let _ = self.api.widget(card.0.as_str(), card.1.as_str());
-                self.card = Some(card);
+            if !self.ambient {
+                let card = self.m.widget(wall(self.api));
+                if self.card != Some(card) {
+                    let _ = self.api.widget(card.0.as_str(), card.1.as_str());
+                    self.card = Some(card);
+                }
             }
         }
     }
@@ -128,13 +131,14 @@ mod device {
             let wait = if paused {
                 u32::MAX
             } else if app.ambient {
-                minute_wait(api)
+                app.m.wait(api.now()).min(minute_wait(api))
             } else {
                 app.m.wait(api.now()).min(TICK_MS)
             };
             let e = api.event(wait);
-            let awake = !paused && !app.ambient;
-            if awake {
+            let running = !paused;
+            let awake = running && !app.ambient;
+            if running {
                 if let Some(req) = app.m.poll(api.now()) {
                     let _ = api.send(&req);
                 }
@@ -146,16 +150,16 @@ mod device {
                     settings_changed = true;
                     settings_pending = true;
                 }
-                if awake && app.m.reply(r, api.now(), wall(api)) == Got::Changed {
+                if running && app.m.reply(r, api.now(), wall(api)) == Got::Changed {
                     app.draw();
                 }
             }
-            if settings_changed && awake {
+            if settings_changed && running {
                 app.m.start(api.now());
                 settings_pending = false;
             }
             let Some(e) = e else {
-                if !paused {
+                if running {
                     if app.ambient {
                         let now_min = api.time().map(|t| (t.hour, t.minute));
                         if now_min.is_some() && now_min != shown_min {
@@ -166,9 +170,7 @@ mod device {
                         app.draw();
                     }
                 }
-                if !app.ambient {
-                    app.keep();
-                }
+                app.keep();
                 continue;
             };
             match e.kind {
@@ -200,6 +202,7 @@ mod device {
                             app.keep();
                             app.ambient = true;
                             shown_min = api.time().map(|t| (t.hour, t.minute));
+                            app.m.refresh(api.now());
                         } else {
                             app.ambient = false;
                             shown_min = None;
@@ -229,9 +232,7 @@ mod device {
                 }
                 _ => {}
             }
-            if !app.ambient {
-                app.keep();
-            }
+            app.keep();
         }
     }
 }

@@ -1,6 +1,7 @@
 //! The big price screen, from `cmf-look`'s native components: time and ticker on top, huge dot-matrix price in the
 //! middle, change in green or red, phone status and a short hint below. On the watch face's always-on display it
-//! draws only the time in grey. Drawn whole on a reply, a crown turn, a tap or a minute change.
+//! keeps the time, ticker, price and change in grey and hides the status and hint. Drawn whole on a reply, a crown
+//! turn, a tap or a minute change.
 
 use crate::model::{self, Buf, Model};
 use cmf_look::{self as look, Readout, dots};
@@ -31,7 +32,6 @@ pub struct Screen {
     change: Obj,
     status: Obj,
     hint: Obj,
-    aod_time: Obj,
     ambient: bool,
 }
 
@@ -49,10 +49,7 @@ impl Screen {
         b.align(status, Align::TopMid, 0, STATUS_Y)?;
         let hint = look::small_caption(b, layer, "Tap: refresh  Crown: ticker")?;
         b.align(hint, Align::TopMid, 0, HINT_Y)?;
-        let aod_time = look::big_text(b, layer, "", LABEL_W)?;
-        look::ink(b, aod_time, look::GREY)?;
-        b.flags(aod_time, &[Flag::Hidden], &[])?;
-        Ok(Screen { layer, time, symbol, price, change, status, hint, aod_time, ambient: false })
+        Ok(Screen { layer, time, symbol, price, change, status, hint, ambient: false })
     }
 
     pub fn layer(&self) -> Obj {
@@ -60,23 +57,17 @@ impl Screen {
     }
 
     fn show_mode(&mut self, b: &mut Batch) -> Result<(), LvError> {
-        let normal = [self.time, self.symbol, self.change, self.status, self.hint];
         if self.ambient {
-            for o in normal {
-                b.flags(o, &[Flag::Hidden], &[])?;
-            }
-            b.flags(self.price.img, &[Flag::Hidden], &[])?;
-            b.flags(self.aod_time, &[], &[Flag::Hidden])
+            b.flags(self.status, &[Flag::Hidden], &[])?;
+            b.flags(self.hint, &[Flag::Hidden], &[])?;
         } else {
-            for o in normal {
-                b.flags(o, &[], &[Flag::Hidden])?;
-            }
-            b.flags(self.price.img, &[], &[Flag::Hidden])?;
-            b.flags(self.aod_time, &[Flag::Hidden], &[])
+            b.flags(self.status, &[], &[Flag::Hidden])?;
+            b.flags(self.hint, &[], &[Flag::Hidden])?;
         }
+        Ok(())
     }
 
-    /// Draws the full screen, or only the grey time on the always-on display.
+    /// Draws the full screen, or the dimmed time, ticker, price and change on the always-on display.
     pub fn update(
         &mut self,
         b: &mut Batch,
@@ -89,13 +80,9 @@ impl Screen {
             self.ambient = ambient;
             self.show_mode(b)?;
         }
-        if ambient {
-            if let Some((hour, minute)) = time {
-                let text = look::clock_text(hour, minute);
-                b.text(self.aod_time, core::str::from_utf8(&text).unwrap_or(""))?;
-            }
-            return Ok(());
-        }
+        let neutral = if ambient { look::GREY } else { look::WHITE };
+        look::ink(b, self.time, neutral)?;
+        look::ink(b, self.symbol, neutral)?;
         if let Some((hour, minute)) = time {
             let text = look::clock_text(hour, minute);
             b.text(self.time, core::str::from_utf8(&text).unwrap_or(""))?;
@@ -115,10 +102,14 @@ impl Screen {
             .into_iter()
             .find(|&p| dots::width(text.as_str(), p) <= BIG_W)
             .unwrap_or(6);
-        let ink = match q.and_then(|q| q.pct) {
-            Some(p) if p > 0 => UP,
-            Some(p) if p < 0 => DOWN,
-            _ => look::WHITE,
+        let ink = if ambient {
+            look::GREY
+        } else {
+            match q.and_then(|q| q.pct) {
+                Some(p) if p > 0 => UP,
+                Some(p) if p < 0 => DOWN,
+                _ => look::WHITE,
+            }
         };
         self.price.show(b, text.as_str(), pitch, ink, None)?;
         let y = PRICE_Y + ((dots::height(MAX_PITCH) - dots::height(pitch)) / 2) as i16;
@@ -127,19 +118,27 @@ impl Screen {
         if let Some(q) = q {
             let mut c = Buf::<32>::new();
             model::change_text(q, &mut c);
-            let c_ink = match q.pct.or(q.change.map(|_| 1)) {
-                Some(p) if p > 0 => UP,
-                Some(p) if p < 0 => DOWN,
-                _ => look::WHITE,
+            let c_ink = if ambient {
+                look::GREY
+            } else {
+                match q.pct.or(q.change.map(|_| 1)) {
+                    Some(p) if p > 0 => UP,
+                    Some(p) if p < 0 => DOWN,
+                    _ => look::WHITE,
+                }
             };
             b.text(self.change, c.as_str())?;
             look::ink(b, self.change, c_ink)?;
         } else {
             b.text(self.change, "")?;
         }
-        let mut s = Buf::<64>::new();
-        m.status_line(wall, &mut s);
-        b.text(self.status, s.as_str())
+        if ambient {
+            b.text(self.status, "")
+        } else {
+            let mut s = Buf::<64>::new();
+            m.status_line(wall, &mut s);
+            b.text(self.status, s.as_str())
+        }
     }
 
     /// The layer takes taps to refresh, even on the empty space between labels.
@@ -179,12 +178,15 @@ mod tests {
         m.quotes[0] = Some(Quote { price: 34_567, change: Some(310), pct: Some(95), at: 1000, exchange_min: Some(960) });
         s.update(&mut b, &m, 1005, Some((10, 42)), false).unwrap();
         submit(&mut b);
-        // Always-on display: the grey time alone, then the full face again on wake.
+        // Always-on display: dimmed grey time, ticker, price and change; quotes refresh there too.
         s.update(&mut b, &m, 1005, Some((10, 43)), true).unwrap();
         submit(&mut b);
-        s.update(&mut b, &m, 1006, Some((10, 43)), true).unwrap();
+        m.quotes[0] = Some(Quote { price: 35_000, change: Some(-120), pct: Some(-34), at: 1005, exchange_min: Some(960) });
+        s.update(&mut b, &m, 1005, Some((10, 43)), true).unwrap();
         submit(&mut b);
-        s.update(&mut b, &m, 1006, Some((10, 43)), false).unwrap();
+        s.update(&mut b, &m, 1006, Some((10, 44)), true).unwrap();
+        submit(&mut b);
+        s.update(&mut b, &m, 1006, Some((10, 44)), false).unwrap();
         submit(&mut b);
         m.quotes[0] = Some(Quote { price: 1_234_567, change: Some(-310), pct: Some(-95), at: 1000, exchange_min: None });
         s.update(&mut b, &m, 1005, Some((10, 44)), false).unwrap();

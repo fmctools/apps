@@ -353,6 +353,8 @@ pub struct Model {
     url: Buf<123>,
     /// Wall minute when settings were last loaded.
     settings_at: i32,
+    /// A quote changed in the round still in progress.
+    round_fresh: bool,
     fresh: bool,
     dirty: bool,
 }
@@ -395,6 +397,7 @@ impl Model {
             settings_expect: 0,
             url: Buf::new(),
             settings_at: 0,
+            round_fresh: false,
             fresh: false,
             dirty: false,
         }
@@ -482,7 +485,7 @@ impl Model {
                 }
                 Phase::Quotes(cursor) => {
                     self.body.clear();
-                    self.finish_quote(now, cursor, status_of(st))
+                    self.finish_quote(now, cursor, status_of(st), false)
                 }
             },
             rpc::Got::Record { index, total, record, last } => match self.phase {
@@ -523,20 +526,25 @@ impl Model {
                     self.body.put(index, total, record);
                     if last {
                         let code = self.body.head.map(|h| h.code);
+                        let mut active_changed = false;
                         let st = match self.body.ok().and_then(|b| match self.settings.provider {
                             Provider::Yahoo => parse::yahoo(b),
                             Provider::Alpaca => parse::alpaca(b),
                             Provider::Tasty => parse::tasty(b),
                         }) {
                             Some(Parsed { price, change, pct, exchange_min }) => {
-                                self.quotes[cursor] = Some(Quote { price, change, pct, at: wall, exchange_min });
-                                self.fresh = true;
+                                let q = Quote { price, change, pct, at: wall, exchange_min };
+                                if cursor == self.settings.active && self.quotes[cursor].as_ref() != Some(&q) {
+                                    active_changed = true;
+                                }
+                                self.quotes[cursor] = Some(q);
+                                self.round_fresh = true;
                                 Status::Ok
                             }
                             None => if matches!(code, Some(401 | 403)) { Status::Expired } else { Status::Failed },
                         };
                         self.body.clear();
-                        self.finish_quote(now, cursor, st)
+                        self.finish_quote(now, cursor, st, active_changed)
                     } else {
                         Got::Nothing
                     }
@@ -557,14 +565,18 @@ impl Model {
         Got::Changed
     }
 
-    fn finish_quote(&mut self, now: u32, cursor: usize, st: Status) -> Got {
-        let changed = self.status != st || self.quotes.get(cursor).is_some();
+    fn finish_quote(&mut self, now: u32, cursor: usize, st: Status, active_changed: bool) -> Got {
+        let changed = self.status != st || active_changed;
         self.status = st;
         if cursor + 1 < self.settings.count {
             self.phase = Phase::Quotes(cursor + 1);
             self.call.after(now, PACE_MS);
         } else {
             self.phase = Phase::Quotes(0);
+            if self.round_fresh {
+                self.round_fresh = false;
+                self.fresh = true;
+            }
             let delay = match st {
                 Status::Ask => ASK_AGAIN_MS,
                 Status::Denied | Status::Expired | Status::Failed => FAIL_AGAIN_MS,
@@ -577,6 +589,10 @@ impl Model {
 
     /// Ask for a fresh quote right now.
     pub fn refresh(&mut self, now: u32) {
+        if self.round_fresh {
+            self.round_fresh = false;
+            self.fresh = true;
+        }
         self.body.clear();
         self.status = Status::Waiting;
         self.phase = Phase::Quotes(0);
