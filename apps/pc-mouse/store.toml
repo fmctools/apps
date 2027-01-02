@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "PC Mouse"
+summary = "Use your watch as a trackpad for your PC: move the pointer, click, drag and scroll"
+version = "0.1.0"
+author = "Anloshka"
+custom_ui = "drawing"
+screenshots = ["shots/pad.png", "shots/drag.png"]
