@@ -1,0 +1,42 @@
+# Wrist Deck: four macro pads per page on the CMF Watch Pro 2. See README.md.
+# Copy to ~/.config/wrist-deck/config.toml (or pass `python3 host/deck.py --config FILE`). Changes hot-reload.
+
+[inject]
+# How the `keys` shortcut sends its key chord: the chord is appended as one final argument.
+# Default: xdotool (X11 and XWayland windows). On Wayland (including Bedrock/Monolith) xdotool only
+# reaches a focused XWayland X11 window; prefer `run` with playerctl/wpctl for global media keys.
+# key = ["xdotool", "key", "--clearmodifiers"]
+# Wayland-native choices, if installed and the compositor allows them:
+# key = ["ydotool", "key"]          # needs ydotoold running as a service
+# key = ["wtype"]                   # `wtype <chord>` works for one keysym; pass e.g. keys = "XF86AudioNext"
+# key = ["wlk", "send"]             # shortcut daemon
+# For chords wtype cannot take in one call, use `run` with your own shell pipeline.
+
+[[pages]]
+title = "MEDIA"
+pads = [
+  { label = "PLAY", run = "playerctl play-pause", color = 0 },
+  { label = "NEXT", run = "playerctl next", color = 1 },
+  { label = "PREV", run = "playerctl previous", color = 5 },
+  { label = "MUTE", run = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle", color = 3 },
+]
+
+[[pages]]
+title = "VOLUME"
+pads = [
+  { label = "VOL -", run = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-", color = 1 },
+  { label = "VOL +", run = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+", color = 0 },
+  { label = "MIC MUTE", run = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle", color = 2 },
+  { label = "MUTE ALL", run = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle", color = 3 },
+]
+
+[[pages]]
+title = "DESK"
+pads = [
+  # Monolith/Bedrock unlock: install the unlock helper as ~/.local/bin/wrist-deck-unlock and save your
+  # login password in ~/.config/wrist-deck/unlock-password (chmod 600); see README.md.
+  { label = "UNLOCK", run = "$HOME/.local/bin/wrist-deck-unlock", color = 2, timeout_ms = 7000 },
+  { label = "LOCK", run = "monolith lock", color = 3 },
+  { label = "TERMINAL", run = "x-terminal-emulator", detach = true, color = 5 },
+  { label = "WALLPAPER", run = "monolith wallpaper next", color = 7 },
+]
