@@ -1,0 +1,18 @@
+[package]
+name = "scramble"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-wp2-app.workspace = true
+
+
+[[bin]]
+name = "scramble"
+bench = false
+
+[features]
+default = ["performance-boost"]
+direct-display = []
+performance-boost = []

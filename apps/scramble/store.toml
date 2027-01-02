@@ -1,0 +1,6 @@
+name = "Scramble"
+summary = "Four interactive watch faces. Tilt to move the shapes, shake to drop the clock into a pile, then tap to put it back."
+version = "0.38.0"
+author = "DuGanTaDa"
+custom_ui = "face"
+screenshots = ["shots/tumble.png", "shots/loop.png", "shots/relay.png", "shots/tide.png", "shots/scrambled.png", "shots/aod.png"]
