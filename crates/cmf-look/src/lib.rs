@@ -23,6 +23,7 @@ pub mod text;
 pub mod dots;
 pub mod glyph;
 mod parts;
+mod tiles;
 
 use cmf_wp2_app::lv::*;
 use cmf_wp2_app::{Event, LV, stock};
@@ -32,6 +33,7 @@ pub use cmf_wp2_app::lv::{Align, Batch, Lv, LvError, Obj, ROOT};
 pub use cmf_wp2_app::stock::{HPager, Music, Pager, hpager, music, pager};
 pub use glyph::Glyph;
 pub use parts::*;
+pub use tiles::*;
 /// The system font (its own batch, first) and every label in it, white (first in the screen batch).
 pub use cmf_wp2_app::stock::theme;
 
@@ -776,8 +778,10 @@ impl Taps {
     }
 }
 
+// The tests share one process and so one set of slots: room for every different button image the whole run draws
+// (glyph, fill and ink), in any order the tests run, so that no test fails for what tests before it took.
 #[cfg(test)]
-glyph_slots!(6);
+glyph_slots!(32);
 
 #[cfg(test)]
 mod tests {

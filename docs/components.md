@@ -90,6 +90,20 @@ included, exist at once.
 
 ![Rows](components/rows.png) ![Slider and action](components/slider.png) ![Delete, fact and note](components/notes.png)
 
+## Tiles
+
+| Component | What it is | Use it for |
+|---|---|---|
+| `tile_grid(b, text, color)` | a list the crown scrolls whose cards sit two to a row, under a title | a screen of devices or toggles. Returns (grid, bar, title): the title can change to say what's wrong |
+| `tile_heading(b, grid, text)` | a small grey heading across the grid | a group of tiles: Favorites, Lights |
+| `tile(b, grid, shape, name, value)` | a rounded square with a round icon chip, a name of up to two lines and its state | one thing to switch. The card and the chip are both targets: the chip for the switch, the card for its page |
+| `set_tile(b, &tile, lit, waits, accent)` | `Lit::On` white with the chip in the accent, `Lit::Off` a card, `Lit::Inactive` faded; `waits` rings it in the accent | its state. Ring it while a change isn't confirmed yet |
+| `dial(b, caption, number, percent, accent)`, `set_dial` | a ring the crown turns, the value big in it, a caption above and a back pill; `b.knob(dial.layer)` sends the turns as `CROWN` | a tile's page for one value: brightness, a speed, a position, a temperature. `set_dial` greys it while the value `waits` for the device |
+
+The icons (`Shape::Bulb`, `Plug`, `Fan`, `Power`, `Sparkle`, `Thermometer`, `Blinds`, `Sensor`, `Door`) are drawn from
+LVGL shapes, not bitmaps, so they take the tile's colors and a grid can hold more than 8. `Shape::from(n)` is the one
+stored as `n`. A tile takes about 1 KiB of a batch: submit after each one; `set_tile` takes under 200 bytes.
+
 ## On a layer
 
 | Component | What it is | Use it for |

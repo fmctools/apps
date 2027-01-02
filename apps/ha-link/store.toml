@@ -1,0 +1,6 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "HA Link"
+summary = "Your Home Assistant lights, switches, scenes, thermostats, blinds, fans and sensors as tiles on the wrist"
+version = "0.1.0"
+author = "rolontloss"
+screenshots = ["shots/tiles.png", "shots/dimmer.png", "shots/thermostat.png", "shots/more.png"]

@@ -537,6 +537,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ha-link"
+version = "0.1.0"
+dependencies = [
+ "cmf-look",
+ "cmf-wp2-app 0.1.0",
+ "companion-rpc",
+ "wp2-core",
+]
+
+[[package]]
 name = "ha-remote"
 version = "0.1.0"
 dependencies = [
