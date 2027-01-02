@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Mood Ring"
+summary = "A watch face ring that glows from settled blue to keyed-up red, with the mood you pick under the time"
+version = "0.1.0"
+author = "rolontloss"
+custom_ui = "face"
+screenshots = ["shots/settled.png", "shots/mood.png", "shots/picker.png"]
