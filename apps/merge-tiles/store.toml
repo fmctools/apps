@@ -1,0 +1,7 @@
+# The app's listing in the FMC store (README.md, "store.toml"). The page's body is store.md.
+name = "Merge"
+summary = "Slide the tiles, join the matching ones and keep doubling, on the whole round screen"
+version = "0.1.2"
+author = "Fahim Ahmad"
+custom_ui = "game"
+screenshots = ["shots/playing.png", "shots/board.png"]
