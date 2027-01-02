@@ -9,4 +9,5 @@ that it works without the phone. The cafe hears about the tuck-ins when both app
 
 ## Requirements
 
-The [patched firmware](/firmware), the [App Loader](/firmware) and the Slumber Cafe app on an iPhone.
+The [patched firmware](/firmware), the [App Loader](/firmware) and the [Slumber Cafe](https://moodybrands.co/slumbercafe/) app on an iPhone. It is in public testing:
+[join the beta on TestFlight](https://testflight.apple.com/join/T11yfrSd).
