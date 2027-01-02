@@ -1,0 +1,13 @@
+[package]
+name = "oxygenmove"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+cmf-look.workspace = true
+cmf-wp2-app.workspace = true
+
+[[bin]]
+name = "oxygenmove"
+bench = false
