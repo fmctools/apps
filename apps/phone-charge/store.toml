@@ -1,0 +1,5 @@
+name = "Phone Charge"
+summary = "The watch shows the phone battery percent and charging status"
+version = "0.1.2"
+author = "DimaErmol"
+screenshots = ["shots/waiting.png", "shots/charging.png", "shots/not-charging.png", "shots/full.png", "shots/widget.png", "shots/charging-en.png"]
