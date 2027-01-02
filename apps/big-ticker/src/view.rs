@@ -89,7 +89,6 @@ impl Screen {
         }
         let mut title = Buf::<24>::new();
         title.str(m.settings.symbol(m.settings.active));
-        title.str(" USD");
         b.text(self.symbol, title.as_str())?;
 
         let q = m.active_quote();
