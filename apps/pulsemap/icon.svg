@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <defs>
+    <!-- Clean crisp white circular badge (Google Maps Wear OS style) -->
+    <radialGradient id="badgeBg" cx="45%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="78%" stop-color="#F1F5F9"/>
+      <stop offset="100%" stop-color="#E2E8F0"/>
+    </radialGradient>
+    <radialGradient id="pinShadow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#0F172A" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#CBD5E1" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.7"/>
+    </linearGradient>
+    <clipPath id="pinClip">
+      <path d="M48 80 C44 74, 24 54, 24 38 A24 24 0 1 1 72 38 C72 54, 52 74, 48 80 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- Outer circular icon body -->
+  <circle cx="48" cy="48" r="46" fill="url(#badgeBg)"/>
+
+  <!-- Subtle light-mode map street ribbons inside badge -->
+  <g opacity="0.55">
+    <clipPath id="circleClip">
+      <circle cx="48" cy="48" r="45"/>
+    </clipPath>
+    <g clip-path="url(#circleClip)">
+      <path d="M-2 30 L98 52" fill="none" stroke="#DBEAFE" stroke-width="5"/>
+      <path d="M-2 66 L98 40" fill="none" stroke="#DCFCE7" stroke-width="5.5"/>
+      <path d="M30 -2 L18 98" fill="none" stroke="#E2E8F0" stroke-width="4.5"/>
+      <path d="M70 -2 L76 98" fill="none" stroke="#E2E8F0" stroke-width="4.5"/>
+    </g>
+  </g>
+
+  <!-- Soft ground shadow beneath map pin -->
+  <ellipse cx="48" cy="80" rx="14" ry="4" fill="url(#pinShadow)"/>
+
+  <!-- Vibrant 4-color teardrop map pin (original diagonal ribbon geometry) -->
+  <g clip-path="url(#pinClip)">
+    <!-- Base bright blue (right / top-right) -->
+    <rect x="20" y="10" width="56" height="72" fill="#2563EB"/>
+    <!-- Sky cyan highlight arc (upper right) -->
+    <path d="M48 10 L76 10 L76 46 L48 40 Z" fill="#3B82F6"/>
+    <!-- Warm coral red (top-left shoulder) -->
+    <path d="M18 10 L58 10 L46 42 L18 32 Z" fill="#EA4335"/>
+    <!-- Golden amber (left side wedge) -->
+    <path d="M18 28 L52 40 L36 62 L18 52 Z" fill="#FBBC04"/>
+    <!-- Crisp emerald green (lower teardrop tail) -->
+    <path d="M18 56 L78 36 L78 84 L18 84 Z" fill="#34A853"/>
+    <!-- Clean diagonal highlight ribbon joining the segments -->
+    <path d="M18 57 L78 36" fill="none" stroke="#34A853" stroke-width="4"/>
+  </g>
+
+  <!-- Subtle crisp inner pin rim -->
+  <path d="M48 80 C44 74, 24 54, 24 38 A24 24 0 1 1 72 38 C72 54, 52 74, 48 80 Z"
+        fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>
+
+  <!-- White inner aperture with crisp blue live navigation arrow -->
+  <circle cx="48" cy="38" r="11.5" fill="#FFFFFF"/>
+  <g transform="translate(48 38.5)">
+    <path d="M0 -7.2 L5.8 5.4 L0 2.6 L-5.8 5.4 Z" fill="#1A73E8"/>
+  </g>
+
+  <!-- Crisp circular outer rim -->
+  <circle cx="48" cy="48" r="45.25" fill="none" stroke="url(#rim)" stroke-width="1.5"/>
+</svg>
