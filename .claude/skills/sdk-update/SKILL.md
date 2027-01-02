@@ -23,9 +23,10 @@ whether the simulator models it.
 On a branch, set `WP2_APPS_REV` in the Makefile to the new full commit hash, then:
 
 ```bash
-make sdk && make test && make build && make check
+make sdk && make build && make test && make check && make test-sideload
 ```
 
+Build first so apps with bitmap assets have `src/bitmaps.gen.rs` for host tests.
 Every app must build and pass. A break in an app is fixed in this PR only if it's mechanical (a renamed call);
 otherwise stop and tell the owner. Apps do not raise their `version` for an SDK bump: the store publishes only
 version changes, so a rebuild alone ships nothing.

@@ -163,19 +163,17 @@ limits: [apps.md](https://github.com/fmctools/companion/blob/main/docs/apps.md),
 
 ### Sideload a settings page
 
-This needs an SDK with `wp2apps pack --settings` and `--bundle-output`. To try a page before it reaches
-`main`, run `make sideload APP=before-i-go` and open
+To try a page before it reaches `main`, run `make sideload APP=before-i-go` and open
 `target/sideload/before-i-go-sideload.wp2app` in a version of FMC Companion that supports bundled settings.
 Companion keeps the page on the phone and strips it before sending the app to the watch. Only native apps
 can bundle a page. For figOS, use `make build` as usual.
 
 A bundled page can use only `fmc.get`, `fmc.set` and `fmc.haptic`. Accent, Before I Go, Did I Already and Wallet work
-with those calls. Use the store page for Claude Usage and Home Assistant (requests and sign-in) and Fall Alert
-(the optional token field checks saved headers even when the token is blank). The build checks for header fields
-and direct calls to restricted methods. Companion enforces the limit.
+with those calls. Use the store page for Ask Claude (API key header), Claude Usage and Home Assistant
+(requests and sign-in), and Fall Alert (the optional token field checks saved headers even when blank).
+The build checks for header fields and direct calls to restricted methods. Companion enforces the limit.
 
-Run `make test-sideload` to check the native examples. To try an SDK revision before the pin moves, fetch it
-in `.sdk/wp2-apps` and pass `WP2_APPS_REV=<full commit hash>` to either make command.
+Run `make test-sideload` to check the native examples.
 
 Use the plain `target/before-i-go.wp2app` for the web installer or `wp2apps`. The store and `make run` use that
 file too. The bundle starts with those exact bytes, including any widget icons, followed by the UTF-8 bytes of
