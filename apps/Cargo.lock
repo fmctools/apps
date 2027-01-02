@@ -486,6 +486,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "game-day"
+version = "0.1.0"
+dependencies = [
+ "cmf-look",
+ "cmf-wp2-app 0.1.0",
+ "cmf-wp2-ui",
+ "companion-rpc",
+ "wp2-core",
+]
+
+[[package]]
 name = "gemini-watch"
 version = "0.1.0"
 dependencies = [
